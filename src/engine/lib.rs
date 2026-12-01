@@ -1,0 +1,26 @@
+//! Moteur de Nexus : la logique du réseau, sans rien du jeu.
+//!
+//! Ce crate ne dépend pas d'Horizon. Il reçoit des positions, des appareils et des quantités, et
+//! calcule le réseau, le débit, le stockage et l'énergie. Le crate racine du mod lui transmet les
+//! événements du monde et applique ses décisions. Règles : `docs/spec.md` ; architecture :
+//! `docs/conception.md`.
+//!
+//! Garantie centrale : un objet ne bouge que par un déplacement atomique (retrait puis dépôt de la
+//! même quantité dans le même appel, sur le thread de tick). Rien n'est donc jamais dupliqué ni
+//! perdu, et les tests le vérifient sur des séquences aléatoires.
+
+pub mod balance;
+pub mod engine;
+pub mod flow;
+pub mod medium;
+pub mod resource;
+pub mod topology;
+
+pub use balance::{Balance, ITEM_COST, TICKS_PER_SECOND, Tier};
+pub use engine::{
+    Blocked, Device, Direction, Engine, ExternalId, Externals, PlaceError, RemovedDevice, Slot,
+    TickReport, Transfer, TransferId,
+};
+pub use medium::{Medium, MediumFamily};
+pub use resource::{Interner, ResourceKey};
+pub use topology::{CableKind, DeviceId, DeviceKind, Network, NetworkId, Pos, Topology};

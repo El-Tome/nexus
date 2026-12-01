@@ -39,6 +39,7 @@ Le réseau transporte des objets entre appareils ; sa seule limite est le débit
 
 - Câble cuivre en trois niveaux de débit (10 Mo/s, 100 Mo/s, 1 Go/s) ; fibre en deux niveaux (10 Go/s, 100 Go/s). Valeurs en section 13.
 - Le cuivre a une **longueur max**, comptée en blocs de câble par le plus court chemin depuis l'origine la plus proche. Une origine est un switch, une baie, un PC de bureau ou un lecteur de bureau. Au-delà, le câble ne transmet plus et affiche un voyant rouge ; rien ne se casse.
+- Seuls les blocs de câble comptent dans la longueur. Un appareil qui n'est pas une origine (un port, par exemple) relie les câbles qui le touchent, mais ne relance pas le compte.
 - La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants.
 - Un objet transféré compte pour 1 Mo de débit, quel que soit l'objet : un câble de 10 Mo/s fait passer 10 objets par seconde.
 
@@ -53,6 +54,7 @@ Le réseau transporte des objets entre appareils ; sa seule limite est le débit
 
 - Un appareil inactif ne consomme aucun débit. Un appareil actif demande le débit qu'il lui faut pour son opération.
 - Quand un lien est saturé, son débit est réparti équitablement entre les appareils qui le demandent (partage max-min). Les transferts ralentissent ; aucun n'est annulé.
+- Un transfert qui ne traverse aucun câble (dans un même appareil, ou entre deux appareils collés) n'est pas limité par le réseau : seule la vitesse des appareils compte.
 - Le calcul tourne sur un worker à chaque changement de topologie et toutes les 20 ticks, à partir de l'instantané.
 - **Le débit se compte en entiers, sans arrondi.** À chaque tick, un appareil gagne un crédit égal à son débit alloué en Mo/s, et chaque objet coûte 20 crédits (1 Mo pendant 20 ticks). Le reste passe au tick suivant : à 10 Mo/s, un objet part tous les 2 ticks.
 
@@ -66,6 +68,7 @@ Le réseau transporte des objets entre appareils ; sa seule limite est le débit
 Nexus n'a pas d'unité à lui : il consomme l'énergie commune aux mods d'Horizon (capacité `ENERGY`, équivalent FE), et un onduleur la stocke.
 
 - **Entrée** : n'importe quel câble d'énergie d'un autre mod branché sur une baie, un onduleur, un switch, un PC de bureau ou un lecteur de bureau alimente tout le réseau. On peut ainsi démarrer avec un seul lecteur de bureau, sans baie.
+- **Tampon** : chaque appareil qui reçoit l'énergie garde un petit tampon (section 13). Les tampons d'un réseau s'additionnent à ses onduleurs pour former sa réserve.
 - **Onduleur** : existe en bloc posé n'importe où sur le réseau, et en module qui occupe un emplacement de baie. Les capacités s'additionnent en une seule réserve par réseau.
 - **Consommation** : chaque appareil a une consommation de veille et une consommation en activité (section 13). Un câble ne consomme rien.
 - **Manque d'énergie** : quand la réserve est vide, les appareils se mettent en pause dans cet ordre : ports d'entrée et de sortie, fabricateurs et automates, serveurs de calcul, puis le reste. Le stockage reste toujours lisible depuis le PC. Rien n'est perdu ; tout reprend quand l'énergie revient.
@@ -129,7 +132,7 @@ Le stockage du réseau est la somme de tous les supports insérés (lecteurs, se
 **5.2 Où vont les objets**
 
 1. Un objet entrant va d'abord vers le stockage de priorité la plus haute.
-2. À priorité égale, vers un support qui contient déjà cet objet ; sinon vers le support le moins rempli.
+2. À priorité égale, vers un support qui contient déjà cet objet ; sinon vers le support le moins rempli, en proportion de sa capacité.
 3. Un objet sortant est pris dans le stockage de priorité la plus basse.
 4. À égalité complète, ordre déterministe (identifiant de l'appareil), pour que les tests soient reproductibles.
 
@@ -363,6 +366,7 @@ Exemple : une baie avec deux serveurs de calcul à deux processeurs « Serveur �
 | Module d'échangeur | 1 | 1 (watercooling : 4) |
 | Antenne satellite | 0 | 128 |
 
+- Tampon d'un appareil qui reçoit l'énergie (lecteur de bureau, PC, baie, switch) : 1 000 FE.
 - Onduleur : bloc 100 000 FE puis 1 000 000 FE ; module de baie 50 000 FE puis 500 000 FE.
 - Smartphone : batterie de 50 000 FE, 1 FE par tick quand il est ouvert.
 - Note technique : la capacité `ENERGY` d'Horizon travaille en `u32` ; la réserve interne de Nexus peut dépasser cette limite, mais chaque transfert avec un autre mod doit rester dans un `u32`.
