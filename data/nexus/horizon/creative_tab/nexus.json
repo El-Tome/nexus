@@ -1,0 +1,13 @@
+{
+  "title": "Nexus",
+  "icon": "nexus:desktop_drive",
+  "items": [
+    "nexus:desktop_drive",
+    "nexus:copper_cable_1",
+    "nexus:copper_cable_2",
+    "nexus:copper_cable_3",
+    "nexus:floppy_disk_1",
+    "nexus:floppy_disk_2",
+    "nexus:floppy_disk_3"
+  ]
+}

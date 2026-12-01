@@ -52,7 +52,7 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
 
 ## En jeu (jalon 0)
 
-- **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. **Objets** : `nexus:floppy_disk_1` à `_3`. Pas encore de recettes : on les obtient avec `/give`.
+- **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. **Objets** : `nexus:floppy_disk_1` à `_3`. Pas encore de recettes : on les prend dans l'onglet créatif « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet.
 - **Disquettes** : clic droit sur un lecteur avec une disquette en main pour l'insérer, clic droit main vide pour éjecter la dernière. Une disquette éjectée, ou tombée d'un lecteur cassé, garde son contenu.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur).
 - **Commandes** :
