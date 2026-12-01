@@ -1,14 +1,14 @@
 //! L'état d'un niveau (appareils, câbles, transferts) et le tick qui le fait avancer.
 //!
-//! Le tick suit la conception : la topologie et la répartition du débit se calculent sur une vue
-//! figée, puis les déplacements s'appliquent un par un, dans l'ordre des transferts. Chaque
-//! déplacement retire et dépose la même quantité dans le même appel : c'est la file de
+//! Le tick suit la conception : la topologie et le partage de la bande passante se calculent sur
+//! une vue figée, puis les déplacements s'appliquent un par un, dans l'ordre des transferts.
+//! Chaque déplacement retire et dépose la même quantité dans le même appel : c'est la file de
 //! transactions, seul endroit où des objets changent de place.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::balance::{Balance, ITEM_COST};
-use crate::flow::{self, FlowRequest, Rate};
+use crate::balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND};
+use crate::flow::{self, FlowRequest};
 use crate::medium::Medium;
 use crate::resource::ResourceKey;
 use crate::topology::{CableKind, DeviceId, DeviceKind, DeviceView, NetworkId, Pos, Topology};
@@ -52,19 +52,38 @@ pub enum Blocked {
     Unpowered,
 }
 
-/// Une demande de déplacement entre un inventaire extérieur et le réseau, via un appareil.
+/// La bande passante d'un transfert au dernier tick, en Ko/s (1 Mo/s = 1 024 Ko/s).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bandwidth {
+    /// Ce que la machine prend quand elle travaille.
+    pub demand: u64,
+    /// Ce que les câbles lui ont laissé : toute sa demande, ou moins si un câble est saturé.
+    pub granted: u64,
+    /// Vitesse de la machine à pleine bande passante, en objets par seconde.
+    pub speed: u64,
+}
+
+impl Bandwidth {
+    /// Vitesse réelle, en dixièmes d'objet par seconde : la vitesse de la machine, réduite au
+    /// prorata de la bande passante obtenue.
+    pub fn tenths_per_second(&self) -> u64 {
+        self.speed * self.granted * 10 / self.demand.max(1)
+    }
+}
+
+/// Une demande de déplacement entre un inventaire extérieur et le réseau, via une machine.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Transfer {
     pub direction: Direction,
-    /// L'appareil par lequel les objets entrent ou sortent du réseau.
+    /// La machine par laquelle les objets entrent ou sortent du réseau.
     pub device: DeviceId,
     pub external: ExternalId,
     pub key: ResourceKey,
     pub remaining: u128,
     pub moved: u128,
     pub blocked: Option<Blocked>,
-    /// Débit alloué au dernier tick ; `None` quand le transfert était bloqué.
-    pub rate: Option<Rate>,
+    /// Bande passante au dernier tick ; `None` quand le transfert était bloqué.
+    pub bandwidth: Option<Bandwidth>,
     credit: u64,
     peer: Option<DeviceId>,
 }
@@ -162,6 +181,7 @@ struct Plan {
     id: TransferId,
     slot: Slot,
     links: Vec<Pos>,
+    machine: Machine,
 }
 
 /// L'état de Nexus dans un niveau.
@@ -373,13 +393,13 @@ impl Engine {
     // --- Transferts ------------------------------------------------------------------------------
 
     /// Demande de faire entrer `amount` objets `key` de l'inventaire `external` dans le réseau,
-    /// par l'appareil `device`.
+    /// par la machine `device`. `None` si `device` n'est pas une machine (une baie).
     pub fn import(&mut self, device: DeviceId, external: ExternalId, key: ResourceKey, amount: u128) -> Option<TransferId> {
         self.start(Direction::Import, device, external, key, amount)
     }
 
     /// Demande de faire sortir `amount` objets `key` du réseau vers l'inventaire `external`, par
-    /// l'appareil `device`.
+    /// la machine `device`. `None` si `device` n'est pas une machine (une baie).
     pub fn export(&mut self, device: DeviceId, external: ExternalId, key: ResourceKey, amount: u128) -> Option<TransferId> {
         self.start(Direction::Export, device, external, key, amount)
     }
@@ -399,7 +419,8 @@ impl Engine {
     }
 
     fn start(&mut self, direction: Direction, device: DeviceId, external: ExternalId, key: ResourceKey, amount: u128) -> Option<TransferId> {
-        if amount == 0 || !self.devices.contains_key(&device) {
+        let kind = self.devices.get(&device)?.kind;
+        if amount == 0 || self.balance.machine(kind).is_none() {
             return None;
         }
         let id = TransferId(self.next_transfer);
@@ -412,7 +433,7 @@ impl Engine {
             remaining: amount,
             moved: 0,
             blocked: None,
-            rate: None,
+            bandwidth: None,
             credit: 0,
             peer: None,
         };
@@ -422,8 +443,8 @@ impl Engine {
 
     // --- Tick -------------------------------------------------------------------------------------
 
-    /// Un tick serveur : topologie, énergie, choix des supports, répartition du débit, puis
-    /// déplacements dans l'ordre des transferts.
+    /// Un tick serveur : topologie, énergie, choix des supports, partage de la bande passante,
+    /// puis déplacements dans l'ordre des transferts.
     pub fn tick(&mut self, externals: &mut dyn Externals) -> TickReport {
         self.ticks += 1;
         self.refresh_topology();
@@ -442,22 +463,25 @@ impl Engine {
                 }
                 Err(blocked) => {
                     transfer.blocked = Some(blocked);
-                    transfer.rate = None;
+                    transfer.bandwidth = None;
                     transfer.peer = None;
                 }
             }
         }
 
-        let requests: Vec<FlowRequest> =
-            plans.iter().map(|plan| FlowRequest { links: plan.links.clone(), demand: None }).collect();
-        let rates = flow::allocate(&requests, |pos| {
-            self.cables.get(&pos).map_or(0, |cable| cable.rate(&self.balance))
+        let requests: Vec<FlowRequest> = plans
+            .iter()
+            .map(|plan| FlowRequest { links: plan.links.clone(), demand: demand(plan.machine) })
+            .collect();
+        let granted = flow::allocate(&requests, |pos| {
+            self.cables.get(&pos).map_or(0, |cable| cable.bandwidth(&self.balance) * KO_PER_MO)
         });
 
         let mut report = TickReport::default();
-        for (plan, rate) in plans.into_iter().zip(rates) {
-            self.transfers.get_mut(&plan.id).expect("transfert planifié").rate = Some(rate);
-            let moved = self.apply(&plan, rate, externals);
+        for (plan, granted) in plans.into_iter().zip(granted) {
+            let bandwidth = Bandwidth { demand: demand(plan.machine), granted, speed: plan.machine.speed };
+            self.transfers.get_mut(&plan.id).expect("transfert planifié").bandwidth = Some(bandwidth);
+            let moved = self.apply(&plan, bandwidth, externals);
             if moved > 0 {
                 report.moved.push((plan.id, moved));
             }
@@ -549,6 +573,7 @@ impl Engine {
         if !entry.powered {
             return Err(Blocked::Unpowered);
         }
+        let machine = self.balance.machine(entry.kind).expect("seule une machine reçoit un transfert");
         let network = self.topology.network_index(transfer.device).ok_or(Blocked::Unpowered)?;
         let slot = match transfer.direction {
             Direction::Import => {
@@ -568,7 +593,7 @@ impl Engine {
             .topology
             .path(entry.pos, self.devices[&slot.device].pos)
             .expect("un support du même réseau est toujours joignable");
-        Ok(Plan { id, slot, links })
+        Ok(Plan { id, slot, links, machine })
     }
 
     /// Où entre un objet (spec 5.2) : priorité la plus haute, puis un support qui contient déjà
@@ -629,16 +654,17 @@ impl Engine {
     }
 
     /// Le déplacement d'un transfert pour ce tick. Retrait et dépôt portent sur la même quantité.
-    fn apply(&mut self, plan: &Plan, rate: Rate, externals: &mut dyn Externals) -> u128 {
+    ///
+    /// En entiers, sans arrondi (spec 1.4) : chaque tick, la machine gagne `granted × speed`
+    /// crédits, et un objet en coûte `20 × demand`. À pleine bande passante, elle déplace donc
+    /// `speed` objets par seconde ; avec la moitié, la moitié.
+    fn apply(&mut self, plan: &Plan, bandwidth: Bandwidth, externals: &mut dyn Externals) -> u128 {
         let balance = &self.balance;
         let transfer = self.transfers.get_mut(&plan.id).expect("transfert planifié");
-        let allowed = match rate {
-            Rate::Unlimited => u128::MAX,
-            Rate::PerSecond(rate) => {
-                transfer.credit = (transfer.credit + rate).min(rate + ITEM_COST);
-                u128::from(transfer.credit / ITEM_COST)
-            }
-        };
+        let gain = bandwidth.granted * bandwidth.speed;
+        let cost = TICKS_PER_SECOND * bandwidth.demand;
+        transfer.credit = (transfer.credit + gain).min(gain + cost);
+        let allowed = u128::from(transfer.credit / cost);
         let medium = self
             .devices
             .get_mut(&plan.slot.device)
@@ -673,12 +699,14 @@ impl Engine {
                 }
             }
         };
-        if let Rate::PerSecond(_) = rate {
-            let cost = u64::try_from(moved).expect("borné par le crédit") * ITEM_COST;
-            transfer.credit -= cost;
-        }
+        transfer.credit -= u64::try_from(moved).expect("borné par le crédit") * cost;
         transfer.remaining -= moved;
         transfer.moved += moved;
         moved
     }
+}
+
+/// La bande passante d'une machine en Ko/s, jamais nulle.
+fn demand(machine: Machine) -> u64 {
+    machine.bandwidth.max(1) * KO_PER_MO
 }

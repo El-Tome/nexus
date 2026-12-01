@@ -84,10 +84,10 @@ pub enum CableKind {
 }
 
 impl CableKind {
-    /// Débit du câble en Mo/s.
-    pub fn rate(self, balance: &Balance) -> u64 {
+    /// Bande passante du câble en Mo/s.
+    pub fn bandwidth(self, balance: &Balance) -> u64 {
         match self {
-            CableKind::Copper(tier) => balance.copper(tier).rate,
+            CableKind::Copper(tier) => balance.copper(tier).bandwidth,
         }
     }
 

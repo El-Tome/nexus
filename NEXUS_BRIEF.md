@@ -15,7 +15,7 @@ Version de travail partagée (commentable) : le doc « Nexus — conception d'un
 
 1. **Inspiré du réel, jamais compliqué** : on garde l'image et la logique (un disque stocke, un processeur calcule) sans faire monter un PC ni installer de système.
 2. **Des objets ciblés** : chaque objet a un rôle clair ; les serveurs arrivent pré-assemblés et fonctionnent dès qu'on les glisse dans la baie.
-3. **Jamais frustrant** : pas de latence, jamais de perte ni de destruction d'objets. Une contrainte (débit, distance, chaleur, énergie) ralentit ou met en pause, elle ne punit pas.
+3. **Jamais frustrant** : pas de latence, jamais de perte ni de destruction d'objets. Une contrainte (bande passante, distance, chaleur, énergie) ralentit ou met en pause, elle ne punit pas.
 
 ## Décisions tranchées (ne pas rouvrir sans l'auteur)
 
@@ -23,7 +23,7 @@ Version de travail partagée (commentable) : le doc « Nexus — conception d'un
 | --- | --- |
 | Nom | Nexus (vérifier qu'il est libre dans le registre Horizon) |
 | Rapport à AE2 | Nouveau mod inspiré d'AE2 ; **pas de mode « canaux façon AE2 »** |
-| Réseau | Débit par câble au lieu de canaux. Cuivre 10 Mo/s → 100 Mo/s → 1 Go/s avec longueur max comptée depuis le switch ; fibre sans limite de longueur |
+| Réseau | Bande passante par câble au lieu de canaux. Cuivre 10 Mo/s → 100 Mo/s → 1 Go/s avec longueur max comptée depuis le switch ; fibre sans limite de longueur. Chaque machine prend une bande passante fixe quand elle travaille ; un câble surchargé les ralentit toutes au prorata |
 | Switch | Entrée en fibre ou en cuivre (on peut chaîner) ; sortie en **faisceau** : un seul bloc de câble, chaque machine branchée prend un brin, le faisceau s'amincit visiblement |
 | Latence | Aucune, nulle part |
 | Perte d'objets | Jamais de destruction ni de volatilité |
@@ -36,8 +36,8 @@ Version de travail partagée (commentable) : le doc « Nexus — conception d'un
 | Terminaux | PC de bureau ; smartphone comme terminal sans fil via bornes Wi-Fi (pas d'ordinateur portable, pas d'atténuation par les murs) |
 | Distance | Fibre dans une dimension ; antenne satellite entre dimensions |
 | Multijoueur | Partage entre amis via le serveur réseau : objets, machines, puissance de calcul ; coupure à tout moment |
-| Unités affichées | Mo/Go/To, Mo/s / Go/s, FE, °C |
-| Unité commune | 1 objet = 1 Mo partout : stockage, débit et RAM ; multiples binaires (1 Go = 1 024 Mo) |
+| Unités affichées | Mo/Go/To, Mo/s / Go/s pour la bande passante, objets/s pour la vitesse, FE, °C |
+| Unité commune | 1 objet = 1 Mo de stockage et de RAM ; multiples binaires (1 Go = 1 024 Mo). La bande passante est à part : la vitesse en objets/s est celle de la machine |
 | Identifiant de réseau | Porté par les baies et les PC ; un réseau sans baie ni PC n'en a pas et le reprend à la reconnexion |
 | Longueur du cuivre | Plus court chemin depuis l'origine la plus proche : switch, baie, PC ou lecteur de bureau |
 | Usure des supports | Possible, désactivée par défaut |
@@ -74,7 +74,7 @@ Version de travail partagée (commentable) : le doc « Nexus — conception d'un
 | Automate | Piloter les machines, crafts à probabilité | Pattern provider |
 | Fabricateur | Exécuter les crafts | Molecular assembler |
 | Programme (clé USB) | Recette encodée | Pattern |
-| Testeur réseau | Débit actuel et charge max théorique | Network tool |
+| Testeur réseau | Bande passante utilisée et charge max théorique | Network tool |
 | Planificateur | Règles « quand … alors … » | Level emitter + crafting card |
 
 ## Progression
@@ -105,9 +105,9 @@ Créer le projet (`cargo horizon-mod new nexus --template native`, Rust ≥ 1.95
 
 - câble cuivre niveau 1 (10 Mo/s, 16 blocs) et formation du réseau ;
 - lecteur de bureau avec 2 emplacements, disquettes 3 niveaux ;
-- calcul du débit sur un worker, file de transactions appliquée au tick ;
+- partage de la bande passante sur un worker, file de transactions appliquée au tick ;
 - énergie via la capacité `ENERGY`, branchée directement sur le lecteur de bureau ;
 - persistance des supports (Attachments) ;
-- commandes `/nexus` de debug (lister le stock, insérer, extraire, afficher le débit).
+- commandes `/nexus` de debug (lister le stock, insérer, extraire, afficher la vitesse et la bande passante).
 
 Pas d'écran au jalon 0 : le PC arrive au jalon 1. Tests de non-régression dès le départ (aucune duplication ni perte d'objet, y compris en coupant un câble pendant un transfert).

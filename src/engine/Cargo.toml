@@ -2,7 +2,7 @@
 name = "nexus-engine"
 version = "0.1.0"
 edition = "2024"
-description = "Moteur de Nexus : réseau, débit, stockage et énergie, sans dépendance au jeu"
+description = "Moteur de Nexus : réseau, bande passante, stockage et énergie, sans dépendance au jeu"
 
 [lib]
 path = "lib.rs"

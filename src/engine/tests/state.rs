@@ -15,7 +15,7 @@ fn a_saved_world_reloads_identically_and_keeps_working() {
     engine.set_priority(storage, 3);
     let mut chests = Chests::with(CHEST, STONE, 40);
     engine.import(storage, CHEST, STONE, 40).unwrap();
-    engine.tick(&mut chests);
+    run(&mut engine, &mut chests, 80);
     let network = engine.topology().network_of(pc).unwrap().id;
 
     let saved = engine.state();
@@ -30,7 +30,7 @@ fn a_saved_world_reloads_identically_and_keeps_working() {
 
     // Et le réseau rechargé fonctionne : on ressort la pierre.
     reloaded.export(storage, CHEST, STONE, 40).unwrap();
-    reloaded.tick(&mut chests);
+    run(&mut reloaded, &mut chests, 80);
     assert_eq!(chests.amount(CHEST, STONE), 40);
 }
 

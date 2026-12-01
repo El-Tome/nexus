@@ -5,8 +5,8 @@ Ce document couvre le « comment » : plateforme Horizon, architecture multithre
 ## Objectifs techniques
 
 - Tenir 1 000 000 de types d'objets et 10 000 machines sans dépasser 2 ms par tick serveur (cible à valider par benchmark).
-- Tout le travail lourd (calcul du débit, planification de craft, recherche, tri) hors du thread principal.
-- Toutes les valeurs (débits, capacités, chaleur, recettes) réglables en config et en data pack.
+- Tout le travail lourd (partage de la bande passante, planification de craft, recherche, tri) hors du thread principal.
+- Toutes les valeurs (bandes passantes, vitesses des machines, capacités, chaleur, recettes) réglables en config et en data pack.
 - Une API stable pour les addons.
 - Hors périmètre v1 : compatibilité avec les addons Java d'AE2, déplacement de volumes de blocs (façon spatial IO), fluides d'autres mods tant qu'Horizon n'a pas d'API de fluides commune.
 
@@ -50,7 +50,7 @@ flowchart LR
     end
     subgraph Workers["Serveur · pool de workers (rayon)"]
         P["Planificateur de craft"]
-        G["Topologie et débit"]
+        G["Topologie et bande passante"]
         I["Index et ports E/S"]
     end
     S -- lecture --> Workers
@@ -65,7 +65,7 @@ La file de transactions est le seul point d'écriture : c'est elle qui garantit 
 
 - `ResourceKey` : identifiant `u32` internalisé d'un type (objet + composants), partagé par tout le réseau.
 - `Medium` (support) : famille (disquette, CD, disque dur, SSD), niveau, capacité, types max, contenu en `HashMap<ResourceKey, u128>` ; persisté par Attachment sur le serveur ou le lecteur qui le contient.
-- `Grid` : graphe des nœuds, câbles et switchs, avec le débit max de chaque lien, la longueur de cuivre depuis chaque origine (switch, baie, PC ou lecteur de bureau, par le plus court chemin), les ancrages qui portent l'identifiant (baies, PC), l'énergie et la chaleur.
+- `Grid` : graphe des nœuds, câbles et switchs, avec la bande passante de chaque lien, la longueur de cuivre depuis chaque origine (switch, baie, PC ou lecteur de bureau, par le plus court chemin), les ancrages qui portent l'identifiant (baies, PC), l'énergie et la chaleur.
 - `CraftJob` : plan, réservations, progression et essais restants pour les crafts à probabilité ; reprend au rechargement du monde.
 
 **Persistance** : chaque support s'écrit avec le bloc qui le contient, donc une sauvegarde ne réécrit que les supports modifiés depuis la précédente.
@@ -77,7 +77,7 @@ Règle de base : le thread de tick ne fait que lire un instantané et appliquer 
 1. **Inventaire du réseau, index par shards** : quantités par type réparties en N shards (N = 2 × cœurs par défaut), `dashmap` ou équivalent ; clés internalisées en `u32` ; les supports gardent leur propre stockage, l'index n'est qu'un agrégat mis à jour de façon incrémentale.
 2. **Lectures sans blocage** : instantané immuable publié à chaque tick via `arc-swap` ; les écritures passent par la file de transactions, appliquée en une passe dans un ordre déterministe.
 3. **Autocraft** : calcul de l'arbre sur un pool `rayon`, mémoïsation, budget de temps ; réservation atomique au lancement (sinon replanification) ; chaque cœur des serveurs de calcul avance indépendamment, seules ses insertions/extractions passent par la file.
-4. **Topologie** : poser ou casser un câble marque le réseau « sale » ; débit max par lien et répartition max-min recalculés sur un worker, l'ancien état reste actif jusqu'au nouveau ; réseaux indépendants en parallèle.
+4. **Topologie** : poser ou casser un câble marque le réseau « sale » ; bande passante par lien et partage max-min recalculés sur un worker, l'ancien état reste actif jusqu'au nouveau ; réseaux indépendants en parallèle.
 5. **Ports** : regroupés par réseau et par chunk, traités par lots, cadence adaptative ; l'accès aux inventaires externes reste sur le thread de tick, la décision « quoi déplacer » est pré-calculée.
 6. **Terminal côté client** : le serveur envoie des deltas (type, quantité) ; tri et recherche floue sur un index client.
 7. **Garde-fous** : budget de temps par tick, mode mono-thread déterministe pour le débogage et les tests, métriques par commande.
@@ -87,12 +87,12 @@ Règle de base : le thread de tick ne fait que lire un instantané et appliquer 
 | Couche | Format et emplacement | Qui la modifie | Exemples de clés |
 | --- | --- | --- | --- |
 | Performances | `config/nexus/performance.toml`, rechargeable à chaud | Admin serveur | `threads.workers`, `tick.budget_ms`, `index.shards`, `crafting.plan_timeout_ms`, `io.adaptive_interval` |
-| Équilibrage | `config/nexus/balance.toml` + surcharge par data pack | Créateur de modpack | `cables.tiers[]` (débit, longueur max), `media.tiers[]` (capacité, types), `heat.*`, `energy.cost_per_device`, `wifi.range` |
+| Équilibrage | `config/nexus/balance.toml` + surcharge par data pack | Créateur de modpack | `cables.tiers[]` (bande passante, longueur max), `machines.*` (vitesse, bande passante), `media.tiers[]` (capacité, types), `heat.*`, `energy.cost_per_device`, `wifi.range` |
 | Contenu | Data pack `data/nexus/` (JSON) | Créateur de modpack | Recettes, nouveaux supports, processeurs, modules d'échangeur, types de ressources |
 | Par monde | Commande `/nexus config` + Attachment de niveau | Admin en jeu | Quotas de craft par joueur, règles de partage entre joueurs |
 
 - Valeurs par défaut = section 13 de `spec.md`.
-- La règle 1 objet = 1 Mo (stockage, débit, RAM) n'est pas réglable : c'est elle qui rend les chiffres comparables entre eux.
+- La règle 1 objet = 1 Mo (stockage, RAM) n'est pas réglable : c'est elle qui rend les capacités comparables entre elles. La bande passante est une grandeur à part, réglée par câble et par machine.
 - Schéma validé au démarrage ; clé inconnue = avertissement, pas d'erreur bloquante.
 - Préréglages : `preset = "standard" | "expert" | "casual"`.
 - La config d'équilibrage est envoyée au client à la connexion (infobulles justes).
@@ -102,7 +102,7 @@ Règle de base : le thread de tick ne fait que lire un instantané et appliquer 
 Crate séparé `nexus-api`, versionné indépendamment :
 
 - `ResourceType` : déclarer un type stockable (énergie, gaz, mana) avec ses unités.
-- `NetworkDevice` : un bloc d'un autre mod rejoint le réseau (débit, énergie, inventaire exposé).
+- `NetworkDevice` : un bloc d'un autre mod rejoint le réseau (vitesse et bande passante de machine, énergie, inventaire exposé).
 - Machines d'autres mods utilisables comme cibles d'automate sans code spécifique.
 - Événements : commande lancée, terminée, échouée ; stock franchissant un seuil.
 
@@ -114,7 +114,7 @@ Chaque jalon est livrable et testable seul ; on passe au suivant une fois la por
 
 | Jalon | Contenu | Porte |
 | --- | --- | --- |
-| 0 · Moteur serveur | Câbles cuivre, lecteur de bureau, disquettes, calcul du débit, énergie, file de transactions, commandes `/nexus` de debug | 1 M types et 10 000 machines sous le budget de tick (benchmark) |
+| 0 · Moteur serveur | Câbles cuivre, lecteur de bureau, disquettes, partage de la bande passante, énergie, file de transactions, commandes `/nexus` de debug | 1 M types et 10 000 machines sous le budget de tick (benchmark) |
 | 1 · Premier jouable | PC de bureau, switch à faisceau, fibre, baie et serveur de stockage, CD et disques durs, ports E/S, config | Écran du PC fluide avec des milliers d'objets |
 | 2 · Autocraft | Programmes, serveur de calcul, fabricateur, automates, crafts à probabilité, planificateur | Zéro duplication ou perte d'objet en fuzzing |
 | 3 · Grande base | Smartphone et Wi-Fi, chaleur et échangeur, onduleur, SSD, partage entre amis | Trois modpacks de test jouables de bout en bout |

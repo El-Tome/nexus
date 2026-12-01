@@ -4,7 +4,7 @@ use mod_api::{
     Command, CommandArgumentValue, CommandSource, Flow, ItemResource, RegisterCommandsEvent,
     RunModCommandEvent, ServerHost, Text,
 };
-use nexus_engine::{Blocked, Direction, Pos, Rate};
+use nexus_engine::{Bandwidth, Blocked, Direction, KO_PER_MO, Pos};
 
 use crate::world::World;
 
@@ -84,11 +84,24 @@ fn stock(world: &World, dimension: &str, pos: Pos) -> String {
         .unwrap_or_else(|| "Niveau pas encore chargé.".to_owned())
 }
 
-fn rate_text(rate: Option<Rate>) -> String {
-    match rate {
-        Some(Rate::Unlimited) => "sans câble".to_owned(),
-        Some(Rate::PerSecond(rate)) => format!("{rate} Mo/s"),
-        None => "—".to_owned(),
+/// Un nombre en dixièmes, avec une virgule : 83 → « 8,3 », 100 → « 10 ».
+fn tenths(value: u64) -> String {
+    match value % 10 {
+        0 => format!("{}", value / 10),
+        rest => format!("{},{rest}", value / 10),
+    }
+}
+
+/// « 10 objets/s, 2 Mo/s », ou « 8,3 objets/s, 1,6/2 Mo/s (câble saturé) » quand la machine
+/// n'obtient pas toute sa bande passante.
+fn bandwidth_text(bandwidth: Bandwidth) -> String {
+    let speed = tenths(bandwidth.tenths_per_second());
+    let demand = tenths(bandwidth.demand * 10 / KO_PER_MO);
+    if bandwidth.granted >= bandwidth.demand {
+        format!("{speed} objets/s, {demand} Mo/s")
+    } else {
+        let granted = tenths(bandwidth.granted * 10 / KO_PER_MO);
+        format!("{speed} objets/s, {granted}/{demand} Mo/s (câble saturé)")
     }
 }
 
@@ -111,7 +124,7 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                 let nexus_engine::CableKind::Copper(tier) = cable;
                 let limit = engine.balance().copper(tier);
                 lines.push(match distance {
-                    Some(d) => format!("Câble cuivre {} : {} Mo/s, longueur {d}/{}", tier.number(), limit.rate, limit.max_length),
+                    Some(d) => format!("Câble cuivre {} : {} Mo/s, longueur {d}/{}", tier.number(), limit.bandwidth, limit.max_length),
                     None => format!("Câble cuivre {} : hors de portée (au-delà de {} blocs), ne transmet pas", tier.number(), limit.max_length),
                 });
             }
@@ -148,7 +161,11 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                 ));
             }
             for (id, transfer) in engine.transfers().filter(|(_, t)| network.devices.contains(&t.device)) {
-                let state = transfer.blocked.map_or_else(|| rate_text(transfer.rate), |b| format!("bloqué : {}", blocked_text(b)));
+                let state = match (transfer.blocked, transfer.bandwidth) {
+                    (Some(blocked), _) => format!("bloqué : {}", blocked_text(blocked)),
+                    (None, Some(bandwidth)) => bandwidth_text(bandwidth),
+                    (None, None) => "en attente".to_owned(),
+                };
                 lines.push(format!(
                     "Transfert {} {} {} : {} déplacés, {} restants, {state}",
                     id.0,

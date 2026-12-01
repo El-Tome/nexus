@@ -1,9 +1,9 @@
-//! Débit, placement des objets et énergie (spec 1.4, 2, 5.2).
+//! Bande passante, placement des objets et énergie (spec 1.4, 2, 5.2).
 
 mod common;
 
 use common::*;
-use nexus_engine::{Blocked, ExternalId, Medium, MediumFamily, Tier};
+use nexus_engine::{Blocked, DeviceKind, ExternalId, Medium, MediumFamily, Pos, Tier};
 
 /// Lecteur d'entrée vide en 0, câble cuivre 1 de 1 à 3, lecteur avec une disquette en 4.
 fn two_drives() -> (nexus_engine::Engine, nexus_engine::DeviceId, nexus_engine::DeviceId) {
@@ -15,7 +15,7 @@ fn two_drives() -> (nexus_engine::Engine, nexus_engine::DeviceId, nexus_engine::
 }
 
 #[test]
-fn copper_tier_one_moves_ten_items_per_second() {
+fn a_drive_moves_ten_items_per_second() {
     let (mut engine, entry, _) = two_drives();
     let mut chests = Chests::with(CHEST, STONE, 100);
     engine.import(entry, CHEST, STONE, 100).unwrap();
@@ -28,10 +28,11 @@ fn copper_tier_one_moves_ten_items_per_second() {
 }
 
 #[test]
-fn two_transfers_share_a_cable() {
+fn two_machines_that_fit_in_the_cable_both_run_at_full_speed() {
     let (mut engine, entry, _) = two_drives();
-    // Un second lecteur d'entrée branché sur le même câble, au-dessus du premier bloc.
-    let other = drive(&mut engine, nexus_engine::Pos::new(1, 1, 0), 0);
+    // Un second lecteur d'entrée branché sur le même câble, au-dessus du premier bloc :
+    // 2 + 2 Mo/s tiennent dans les 10 Mo/s du cuivre 1.
+    let other = drive(&mut engine, Pos::new(1, 1, 0), 0);
     let other_chest = ExternalId(2);
     let mut chests = Chests::with(CHEST, STONE, 100);
     chests.items.insert((other_chest, DIRT), 100);
@@ -40,19 +41,55 @@ fn two_transfers_share_a_cable() {
 
     run(&mut engine, &mut chests, 40);
     let stock = engine.network_stock(entry);
-    assert_eq!(stock[&STONE], 10, "5 Mo/s chacun pendant 2 secondes");
-    assert_eq!(stock[&DIRT], 10);
+    assert_eq!(stock[&STONE], 20, "10 objets/s chacun pendant 2 secondes");
+    assert_eq!(stock[&DIRT], 20);
 }
 
 #[test]
-fn items_into_the_entry_drive_itself_need_no_cable() {
+fn an_overloaded_cable_slows_every_machine_in_proportion() {
+    // Un PC (8 Mo/s, 64 objets/s) en 0, cuivre 1 (10 Mo/s) de 1 à 3, le stockage en 4.
+    let mut engine = engine();
+    let pc = engine.place_device(at(0), DeviceKind::Pc).unwrap();
+    engine.receive_energy(pc, 1_000);
+    copper(&mut engine, 1, 3, Tier::One);
+    let storage = drive(&mut engine, at(4), 2);
+    let other_chest = ExternalId(2);
+    let mut chests = Chests::with(CHEST, STONE, 1_000);
+    chests.items.insert((other_chest, DIRT), 1_000);
+    let first = engine.import(pc, CHEST, STONE, 1_000).unwrap();
+    run(&mut engine, &mut chests, 20);
+    assert_eq!(engine.network_stock(storage)[&STONE], 64, "seul, il tient dans le câble");
+
+    // Un second PC sur le même câble : 16 Mo/s demandés pour 10, soit 5 chacun et 40 objets/s.
+    let other = engine.place_device(Pos::new(1, 1, 0), DeviceKind::Pc).unwrap();
+    engine.import(other, other_chest, DIRT, 1_000).unwrap();
+    run(&mut engine, &mut chests, 20);
+    let stock = engine.network_stock(storage);
+    assert_eq!(stock[&STONE], 64 + 40);
+    assert_eq!(stock[&DIRT], 40);
+    let bandwidth = engine.transfer(first).unwrap().bandwidth.unwrap();
+    assert_eq!((bandwidth.granted, bandwidth.demand), (5 * 1_024, 8 * 1_024));
+    assert_eq!(bandwidth.tenths_per_second(), 400);
+}
+
+#[test]
+fn without_a_cable_only_the_machine_speed_counts() {
     let mut engine = engine();
     let entry = drive(&mut engine, at(0), 1);
     let mut chests = Chests::with(CHEST, STONE, 100);
     let transfer = engine.import(entry, CHEST, STONE, 100).unwrap();
-    let report = engine.tick(&mut chests);
-    assert_eq!(report.moved, [(transfer, 100)]);
-    assert_eq!(report.finished, [transfer]);
+    run(&mut engine, &mut chests, 20);
+    assert_eq!(stored(&engine), 10);
+    let bandwidth = engine.transfer(transfer).unwrap().bandwidth.unwrap();
+    assert_eq!(bandwidth.granted, bandwidth.demand);
+    assert_eq!(bandwidth.tenths_per_second(), 100);
+}
+
+#[test]
+fn a_rack_is_not_a_machine() {
+    let mut engine = engine();
+    let rack = engine.place_device(at(0), DeviceKind::Rack).unwrap();
+    assert!(engine.import(rack, CHEST, STONE, 1).is_none());
 }
 
 #[test]
@@ -68,7 +105,7 @@ fn items_join_their_kind_then_the_least_full_medium() {
 
     engine.import(entry, CHEST, STONE, 10).unwrap();
     engine.import(entry, CHEST, DIRT, 10).unwrap();
-    engine.tick(&mut chests);
+    run(&mut engine, &mut chests, 20);
     let slots = engine.device(entry).unwrap().slots();
     assert_eq!(slots[1].as_ref().unwrap().amount(STONE), 110, "la pierre rejoint la pierre");
     assert_eq!(slots[0].as_ref().unwrap().amount(DIRT), 10, "la terre va au moins rempli");
@@ -82,7 +119,7 @@ fn the_highest_priority_fills_first_and_empties_last() {
     engine.set_priority(high, 5);
     let mut chests = Chests::with(CHEST, STONE, 10);
     engine.import(low, CHEST, STONE, 10).unwrap();
-    engine.tick(&mut chests);
+    run(&mut engine, &mut chests, 20);
     assert_eq!(engine.device(high).unwrap().slots()[0].as_ref().unwrap().amount(STONE), 10);
 
     // Un peu de pierre aussi dans le lecteur bas, puis on en ressort 4 : elles viennent du bas.
@@ -90,7 +127,7 @@ fn the_highest_priority_fills_first_and_empties_last() {
     medium.insert(engine.balance(), STONE, 4);
     engine.insert_medium(low, 0, medium).unwrap();
     engine.export(high, CHEST, STONE, 4).unwrap();
-    engine.tick(&mut chests);
+    run(&mut engine, &mut chests, 20);
     assert_eq!(engine.device(low).unwrap().slots()[0].as_ref().unwrap().amount(STONE), 0);
     assert_eq!(engine.device(high).unwrap().slots()[0].as_ref().unwrap().amount(STONE), 10);
 }
@@ -99,10 +136,13 @@ fn the_highest_priority_fills_first_and_empties_last() {
 fn when_storage_is_full_items_stay_in_their_chest() {
     let mut engine = engine();
     let entry = drive(&mut engine, at(0), 1);
-    let mut chests = Chests::with(CHEST, STONE, 600);
-    let transfer = engine.import(entry, CHEST, STONE, 600).unwrap();
-    run(&mut engine, &mut chests, 3);
-    assert_eq!(chests.amount(CHEST, STONE), 600 - 512);
+    let mut floppy = engine.take_medium(entry, 0).unwrap();
+    floppy.insert(engine.balance(), STONE, 505);
+    engine.insert_medium(entry, 0, floppy).unwrap();
+    let mut chests = Chests::with(CHEST, STONE, 20);
+    let transfer = engine.import(entry, CHEST, STONE, 20).unwrap();
+    run(&mut engine, &mut chests, 30);
+    assert_eq!(chests.amount(CHEST, STONE), 20 - 7, "la disquette de 512 est pleine");
     assert_eq!(engine.transfer(transfer).unwrap().blocked, Some(Blocked::NoRoom));
 }
 
@@ -118,7 +158,7 @@ fn without_energy_nothing_moves_and_it_resumes_when_power_returns() {
     assert_eq!(chests.amount(CHEST, STONE), 10);
 
     engine.receive_energy(entry, 100);
-    engine.tick(&mut chests);
+    run(&mut engine, &mut chests, 20);
     assert_eq!(chests.amount(CHEST, STONE), 0);
 }
 
@@ -183,14 +223,15 @@ fn breaking_a_drive_returns_its_media_with_their_contents() {
 fn an_export_stops_when_the_chest_is_full() {
     let mut engine = engine();
     let entry = drive(&mut engine, at(0), 1);
-    let mut chests = Chests::with(CHEST, STONE, 50);
-    engine.import(entry, CHEST, STONE, 50).unwrap();
-    engine.tick(&mut chests);
+    let mut floppy = engine.take_medium(entry, 0).unwrap();
+    floppy.insert(engine.balance(), STONE, 50);
+    engine.insert_medium(entry, 0, floppy).unwrap();
+    let mut chests = Chests::default();
 
     let target = ExternalId(7);
     chests.limit.insert(target, 20);
     let transfer = engine.export(entry, target, STONE, 50).unwrap();
-    run(&mut engine, &mut chests, 3);
+    run(&mut engine, &mut chests, 60);
     assert_eq!(chests.amount(target, STONE), 20);
     assert_eq!(stored(&engine), 30);
     assert_eq!(engine.transfer(transfer).unwrap().blocked, Some(Blocked::NoRoom));

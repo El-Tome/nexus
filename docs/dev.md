@@ -4,7 +4,7 @@
 
 | Dossier | Contenu |
 | --- | --- |
-| `src/engine/` | Le moteur (crate `nexus-engine`) : réseau, débit, supports, énergie, sauvegarde. Rust pur, sans dépendance au jeu. |
+| `src/engine/` | Le moteur (crate `nexus-engine`) : réseau, bande passante, supports, énergie, sauvegarde. Rust pur, sans dépendance au jeu. |
 | `src/` | Le mod : blocs, énergie, disquettes, sauvegarde par Attachment, commandes `/nexus`. Relie le jeu au moteur. |
 | `assets/`, `data/` | Blocs, objets, modèles, traductions, loot, tags. |
 | `docs/` | `spec.md` (règles), `conception.md` (architecture), ce fichier. |
@@ -57,12 +57,12 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur).
 - **Commandes** :
   - `/nexus stock <pos>` : le stock du réseau ;
-  - `/nexus info <pos>` : le réseau, l'énergie, les supports, les transferts et leur débit ; la longueur de cuivre sur un câble ;
+  - `/nexus info <pos>` : le réseau, l'énergie, les supports, les transferts avec leur vitesse et leur bande passante ; la longueur de cuivre sur un câble ;
   - `/nexus insert <pos> <objet> <quantité>` : de l'inventaire du joueur vers le réseau ;
   - `/nexus extract <pos> <objet> <quantité>` : du réseau vers l'inventaire du joueur.
 
 ## Reste à faire pour fermer le jalon 0
 
-- Faire tourner la topologie et la répartition du débit sur un worker. Pour l'instant, tout se calcule sur le thread de tick, en mode déterministe.
+- Faire tourner la topologie et le partage de la bande passante sur un worker. Pour l'instant, tout se calcule sur le thread de tick, en mode déterministe.
 - Le benchmark de la porte du jalon : 1 M types et 10 000 machines sous le budget de tick.
 - Le voyant rouge d'un câble hors de portée. L'information n'est visible pour l'instant que via `/nexus info`.

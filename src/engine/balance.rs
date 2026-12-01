@@ -8,9 +8,9 @@ use crate::topology::DeviceKind;
 /// Ticks serveur par seconde.
 pub const TICKS_PER_SECOND: u64 = 20;
 
-/// Crédits de débit que coûte un objet : 1 Mo pendant 20 ticks (spec 1.4). Un appareil gagne
-/// chaque tick un crédit égal à son débit alloué en Mo/s.
-pub const ITEM_COST: u64 = TICKS_PER_SECOND;
+/// Ko par Mo. La bande passante se configure en Mo/s mais se partage au Ko/s près, pour que
+/// beaucoup de machines sur un petit câble reçoivent toutes une part égale (spec 1.4).
+pub const KO_PER_MO: u64 = 1_024;
 
 /// Niveau d'un objet qui en a trois (câble cuivre, support…).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -57,8 +57,8 @@ impl Tier {
 /// Un niveau de câble cuivre.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CopperTier {
-    /// Débit en Mo/s, c'est-à-dire en objets par seconde.
-    pub rate: u64,
+    /// Bande passante en Mo/s.
+    pub bandwidth: u64,
     /// Longueur max, en blocs de câble depuis l'origine la plus proche.
     pub max_length: u32,
 }
@@ -70,6 +70,16 @@ pub struct MediumTier {
     pub capacity: u128,
     /// Nombre max de types différents.
     pub max_types: usize,
+}
+
+/// Ce qu'une machine prend sur le réseau quand elle déplace des objets (spec 1.4). Sa vitesse
+/// est la sienne ; la bande passante ne fait que la freiner quand un câble est saturé.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Machine {
+    /// Bande passante prise pendant qu'elle travaille, en Mo/s (au moins 1).
+    pub bandwidth: u64,
+    /// Vitesse à pleine bande passante, en objets par seconde.
+    pub speed: u64,
 }
 
 /// Consommation d'un appareil, en FE par tick.
@@ -90,6 +100,8 @@ pub struct Balance {
     /// Tampon d'énergie de chaque appareil qui reçoit l'énergie d'un autre mod, en FE. Les
     /// tampons d'un réseau forment sa réserve commune.
     pub energy_buffer: u64,
+    pub desktop_drive_machine: Machine,
+    pub pc_machine: Machine,
     pub desktop_drive_power: Power,
     pub pc_power: Power,
     pub rack_power: Power,
@@ -112,6 +124,16 @@ impl Balance {
         }
     }
 
+    /// La machine qu'est un appareil, s'il déplace des objets. La baie n'en déplace pas : elle
+    /// stocke, et ses serveurs sont lus par les machines du réseau.
+    pub fn machine(&self, kind: DeviceKind) -> Option<Machine> {
+        match kind {
+            DeviceKind::DesktopDrive => Some(self.desktop_drive_machine),
+            DeviceKind::Pc => Some(self.pc_machine),
+            DeviceKind::Rack => None,
+        }
+    }
+
     /// Emplacements de support d'un appareil. La baie reçoit des serveurs au jalon 1 ; d'ici
     /// là, elle n'a pas de support.
     pub fn slots(&self, kind: DeviceKind) -> usize {
@@ -127,8 +149,8 @@ impl Default for Balance {
         const fn medium(capacity: u128, max_types: usize) -> MediumTier {
             MediumTier { capacity, max_types }
         }
-        const fn copper(rate: u64, max_length: u32) -> CopperTier {
-            CopperTier { rate, max_length }
+        const fn copper(bandwidth: u64, max_length: u32) -> CopperTier {
+            CopperTier { bandwidth, max_length }
         }
         Balance {
             copper: [copper(10, 16), copper(100, 32), copper(1_024, 64)],
@@ -140,6 +162,8 @@ impl Default for Balance {
             ],
             desktop_drive_slots: 2,
             energy_buffer: 1_000,
+            desktop_drive_machine: Machine { bandwidth: 2, speed: 10 },
+            pc_machine: Machine { bandwidth: 8, speed: 64 },
             desktop_drive_power: Power { idle: 1, active: 2 },
             pc_power: Power { idle: 1, active: 2 },
             rack_power: Power { idle: 2, active: 2 },

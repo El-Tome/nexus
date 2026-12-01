@@ -7,8 +7,9 @@ Cette spec décrit chaque règle de Nexus telle qu'elle sera codée : comporteme
 - Trois principes s'appliquent partout : pas de latence, jamais de perte ni de destruction d'objets, une contrainte ralentit ou met en pause mais ne punit pas.
 - Toute valeur numérique est une clé de config ; la valeur indiquée est le défaut.
 - « Tick » = tick serveur (20 par seconde). Les quantités sont des entiers non signés de 128 bits.
-- **Une seule unité : 1 objet = 1 Mo**, partout. Il occupe 1 Mo sur un support, consomme 1 Mo de débit quand il passe dans un câble et 1 Mo de RAM pendant une commande. Les multiples sont binaires : 1 Go = 1 024 Mo, 1 To = 1 024 Go. Le joueur peut donc raisonner directement : un câble de 10 Mo/s remplit un support de 512 Mo en 51 secondes.
-- Unités affichées : Mo, Go et To pour la capacité et la RAM, Mo/s et Go/s pour le débit, FE pour l'énergie, °C pour la chaleur.
+- **1 objet = 1 Mo de stockage** : il occupe 1 Mo sur un support et 1 Mo de RAM pendant une commande. Les multiples sont binaires : 1 Go = 1 024 Mo, 1 To = 1 024 Go.
+- **La bande passante est une grandeur à part.** Un câble en offre (en Mo/s), une machine en prend une part fixe quand elle travaille, et la vitesse en objets par seconde est celle de la machine (1.4). Un objet ne pèse rien sur un câble.
+- Unités affichées : Mo, Go et To pour la capacité et la RAM, Mo/s et Go/s pour la bande passante, objets/s pour la vitesse des machines, FE pour l'énergie, °C pour la chaleur.
 
 **Glossaire**
 
@@ -16,7 +17,8 @@ Cette spec décrit chaque règle de Nexus telle qu'elle sera codée : comporteme
 | --- | --- |
 | Réseau | Ensemble connexe de câbles, switchs et appareils |
 | Appareil | Tout bloc relié au réseau (lecteur, serveur, port, PC…) |
-| Lien | Un câble ou une fibre entre deux points, avec un débit max |
+| Machine | Un appareil qui déplace des objets (lecteur de bureau, PC, port, fabricateur) : il a sa vitesse et prend de la bande passante quand il travaille |
+| Lien | Un câble ou une fibre entre deux points, avec une bande passante max |
 | Support | Disquette, CD, disque dur ou SSD : contient des objets |
 | Programme | Recette encodée sur une clé USB |
 | Commande | Une demande de fabrication, planifiée puis exécutée par un serveur de calcul |
@@ -24,7 +26,7 @@ Cette spec décrit chaque règle de Nexus telle qu'elle sera codée : comporteme
 
 ## 1. Réseau
 
-Le réseau transporte des objets entre appareils ; sa seule limite est le débit des liens et la longueur du cuivre, jamais un nombre de canaux.
+Le réseau transporte des objets entre appareils ; sa seule limite est la bande passante des liens et la longueur du cuivre, jamais un nombre de canaux.
 
 **1.1 Formation**
 
@@ -37,31 +39,33 @@ Le réseau transporte des objets entre appareils ; sa seule limite est le débit
 
 **1.2 Câbles et fibre**
 
-- Câble cuivre en trois niveaux de débit (10 Mo/s, 100 Mo/s, 1 Go/s) ; fibre en deux niveaux (10 Go/s, 100 Go/s). Valeurs en section 13.
+- Câble cuivre en trois niveaux de bande passante (10 Mo/s, 100 Mo/s, 1 Go/s) ; fibre en deux niveaux (10 Go/s, 100 Go/s). Valeurs en section 13.
 - Le cuivre a une **longueur max**, comptée en blocs de câble par le plus court chemin depuis l'origine la plus proche. Une origine est un switch, une baie, un PC de bureau ou un lecteur de bureau. Au-delà, le câble ne transmet plus et affiche un voyant rouge ; rien ne se casse.
 - Seuls les blocs de câble comptent dans la longueur. Un appareil qui n'est pas une origine (un port, par exemple) relie les câbles qui le touchent, mais ne relance pas le compte.
 - La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants.
-- Un objet transféré compte pour 1 Mo de débit, quel que soit l'objet : un câble de 10 Mo/s fait passer 10 objets par seconde.
+- Un câble ne compte pas des objets : il offre une bande passante que se partagent les machines qui travaillent à travers lui (1.4).
 
 **1.3 Switch et faisceau**
 
 - Un switch accepte en entrée une fibre ou un câble cuivre ; on peut donc chaîner des switchs.
 - En sortie, on tire un **faisceau** depuis le switch : un seul bloc de câble qui contient autant de brins que le switch a de ports (8, 24 ou 48).
 - Chaque appareil branché sur le faisceau prend un brin ; le modèle du faisceau s'amincit à chaque brin pris. Quand tous les brins sont pris, le faisceau ne peut plus alimenter de nouvel appareil.
-- Le switch a un débit interne max (section 13) : la somme du trafic de ses ports ne peut pas le dépasser.
+- Le switch a une bande passante interne max (section 13) : la somme de ce que prennent les machines qui passent par lui ne peut pas la dépasser.
 
-**1.4 Calcul du débit**
+**1.4 Bande passante**
 
-- Un appareil inactif ne consomme aucun débit. Un appareil actif demande le débit qu'il lui faut pour son opération.
-- Quand un lien est saturé, son débit est réparti équitablement entre les appareils qui le demandent (partage max-min). Les transferts ralentissent ; aucun n'est annulé.
-- Un transfert qui ne traverse aucun câble (dans un même appareil, ou entre deux appareils collés) n'est pas limité par le réseau : seule la vitesse des appareils compte.
+- Un câble offre une bande passante, en Mo/s. Une **machine** (lecteur de bureau, PC, port, fabricateur) en prend une part fixe quand elle travaille, sur chaque câble entre elle et le support qu'elle lit ou écrit. Valeurs en section 13.
+- La vitesse en objets par seconde est celle de la machine, quel que soit l'objet. La bande passante ne l'augmente jamais : elle la freine seulement quand un câble est saturé.
+- Une machine sans travail ne prend rien. On peut donc brancher plus de machines qu'un câble n'en fait tourner à la fois ; le testeur réseau montre la charge max théorique (1.5).
+- Quand les machines qui travaillent demandent plus que ce qu'offre un câble, il est partagé équitablement (partage max-min) et chacune ralentit au prorata : une machine qui reçoit la moitié de sa bande passante tourne à mi-vitesse. Rien ne s'arrête et aucun transfert n'est annulé.
+- Un transfert qui ne traverse aucun câble (dans un même appareil, ou entre deux appareils collés) obtient toute sa bande passante : seule la vitesse de la machine compte.
 - Le calcul tourne sur un worker à chaque changement de topologie et toutes les 20 ticks, à partir de l'instantané.
-- **Le débit se compte en entiers, sans arrondi.** À chaque tick, un appareil gagne un crédit égal à son débit alloué en Mo/s, et chaque objet coûte 20 crédits (1 Mo pendant 20 ticks). Le reste passe au tick suivant : à 10 Mo/s, un objet part tous les 2 ticks.
+- **Tout se compte en entiers, sans arrondi.** La bande passante se partage au Ko/s près (1 Mo/s = 1 024 Ko/s), pour que beaucoup de machines sur un petit câble reçoivent chacune une part égale. À chaque tick, une machine gagne `bande passante obtenue × vitesse` crédits, et un objet coûte `20 × bande passante demandée`. À pleine bande passante, elle déplace donc exactement sa vitesse ; le reste passe au tick suivant. Un lecteur de bureau (10 objets/s) envoie ainsi un objet tous les 2 ticks.
 
 **1.5 Testeur réseau**
 
-- Clic sur un câble, un switch ou un appareil : débit actuel, débit max du lien, longueur de cuivre utilisée sur la longueur max.
-- **Charge max théorique** : la somme des débits que demanderaient tous les appareils s'ils travaillaient en même temps, comparée au débit du lien. Affichée en pourcentage, en orange au-delà de 80 %, en rouge au-delà de 100 %.
+- Clic sur un câble, un switch ou un appareil : bande passante utilisée, bande passante du lien, longueur de cuivre utilisée sur la longueur max.
+- **Charge max théorique** : la somme des bandes passantes de toutes les machines qui passent par ce lien, comme si elles travaillaient en même temps, comparée à celle du lien. Affichée en pourcentage, en orange au-delà de 80 %, en rouge au-delà de 100 %. Au-delà de 100 %, les machines ralentissent quand elles travaillent toutes ensemble.
 
 ## 2. Énergie
 
@@ -109,11 +113,11 @@ Tout ce que le réseau manipule passe par un registre de types : objets et fluid
 | `id` | `nexus:item` | `nexus:fluid` |
 | Unité affichée | objet | seau |
 | Place sur un support | 1 Mo par objet | 1 Mo par seau |
-| Débit en transfert | 1 Mo par objet | 1 Mo par seau |
 | RAM pendant une commande | 1 Mo par objet | 1 Mo par seau |
 | Clé d'identité | objet + composants | fluide + composants |
 
 - Les fluides sont comptés au millième de seau près, comme le reste de l'écosystème. Un seau entamé occupe 1 Mo entier.
+- La bande passante ne dépend pas du type : objets et fluides passent à la vitesse de la machine qui les déplace.
 
 - Toute fonction (support, port, programme, planificateur, terminal) est écrite contre l'interface de type, jamais contre « objet » ou « fluide » en dur.
 - Un addon peut déclarer un type (énergie stockée, gaz, mana) avec ses unités ; supports, ports et terminal le gèrent sans code supplémentaire.
@@ -242,7 +246,7 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 - Trois niveaux de port (normal, rapide, très rapide) au lieu de cartes d'amélioration : seul le nombre d'objets par opération change (section 13).
 - Filtres : liste blanche ou noire, par objet, par tag ou par mod.
 - Option du port de sortie : **commander automatiquement** ce qui manque pour maintenir un niveau donné dans l'inventaire voisin.
-- Un port ne consomme du débit et de l'énergie que quand il déplace quelque chose ; sans travail, il ralentit sa cadence jusqu'à une opération par seconde.
+- Un port ne prend de la bande passante et ne consomme de l'énergie que quand il déplace quelque chose ; sans travail, il ralentit sa cadence jusqu'à une opération par seconde.
 
 **9.2 Planificateur**
 
@@ -254,7 +258,7 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 
 ## 10. Terminaux
 
-- **PC de bureau** : un seul bloc pour tout. Onglets : stock (recherche, tri, dépôt et retrait), craft (grille 3×3 qui se recharge depuis le réseau, demandes de fabrication), programmes (écriture sur clé USB), état (énergie, chaleur par baie, débit, commandes en cours).
+- **PC de bureau** : un seul bloc pour tout. Onglets : stock (recherche, tri, dépôt et retrait), craft (grille 3×3 qui se recharge depuis le réseau, demandes de fabrication), programmes (écriture sur clé USB), état (énergie, chaleur par baie, bande passante, commandes en cours).
 - **Recherche** : texte libre tolérant aux fautes, `#` pour un tag, `@` pour un mod ; tri par nom, quantité ou mod ; filtre « en stock » ou « fabricable ». Le tri et la recherche tournent côté client, sur ses propres threads.
 - **Smartphone** : les mêmes onglets, sur soi. Fonctionne à portée d'une borne Wi-Fi du réseau. Batterie rechargeable sur le PC ou un chargeur.
 - **Borne Wi-Fi** : portée en blocs autour d'elle (section 13), trois niveaux. Plusieurs bornes étendent la couverture. Pas d'atténuation par les murs.
@@ -265,7 +269,7 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 **11.1 Longue distance**
 
 - Dans une même dimension : la fibre, sans limite de longueur. Les deux bouts doivent être chargés ; le serveur réseau garde chargés les chunks de ses liaisons.
-- Entre dimensions : une **antenne satellite** de chaque côté, reliée à un serveur réseau. Les deux antennes forment une liaison au débit de la meilleure fibre. Elle consomme beaucoup d'énergie (section 13).
+- Entre dimensions : une **antenne satellite** de chaque côté, reliée à un serveur réseau. Les deux antennes forment une liaison à la bande passante de la meilleure fibre. Elle consomme beaucoup d'énergie (section 13).
 
 **11.2 Partage entre amis**
 
@@ -287,7 +291,7 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 
 ## 13. Valeurs de départ
 
-Ces valeurs servent à coder et à tester ; elles seront rééquilibrées en jouant. Les capacités sont des valeurs de jeu, pas des tailles réelles. Toutes suivent la règle 1 objet = 1 Mo, en multiples binaires.
+Ces valeurs servent à coder et à tester ; elles seront rééquilibrées en jouant. Les capacités sont des valeurs de jeu, pas des tailles réelles. Capacités et RAM suivent la règle 1 objet = 1 Mo, en multiples binaires.
 
 **Supports** (1 Mo = 1 objet ou 1 seau ; pour comparer, un coffre simple contient 1 728 objets)
 
@@ -299,20 +303,36 @@ Ces valeurs servent à coder et à tester ; elles seront rééquilibrées en jou
 | SSD | 4 To (4 194 304) | 16 To (16 777 216) | 64 To (67 108 864) | 128 |
 
 - Chaque niveau double la capacité pour la disquette et le CD, et la multiplie par 4 pour le disque dur et le SSD. Le passage d'une famille à la suivante suit le même rythme.
-- Temps de remplissage : une disquette niveau 1 se remplit en 51 s sur du cuivre niveau 1, et un disque dur niveau 3 en 17 min sur du cuivre niveau 3.
+- Temps de remplissage : une disquette niveau 1 se remplit en 51 s par un lecteur de bureau, et un disque dur niveau 3 en 34 min par un port niveau 3.
 
-**Câbles et switchs** (1 objet transféré = 1 Mo)
+**Câbles et switchs**
 
-| Élément | Débit | Objets par seconde | Longueur max |
-| --- | --- | --- | --- |
-| Cuivre niveau 1 | 10 Mo/s | 10 | 16 blocs |
-| Cuivre niveau 2 | 100 Mo/s | 100 | 32 blocs |
-| Cuivre niveau 3 | 1 Go/s | 1 024 | 64 blocs |
-| Fibre niveau 1 | 10 Go/s | 10 240 | illimitée |
-| Fibre niveau 2 | 100 Go/s | 102 400 | illimitée |
-| Switch 8 ports | 1 Go/s interne | 1 024 | — |
-| Switch 24 ports | 10 Go/s interne | 10 240 | — |
-| Switch 48 ports | 100 Go/s interne | 102 400 | — |
+| Élément | Bande passante | Longueur max |
+| --- | --- | --- |
+| Cuivre niveau 1 | 10 Mo/s | 16 blocs |
+| Cuivre niveau 2 | 100 Mo/s | 32 blocs |
+| Cuivre niveau 3 | 1 Go/s | 64 blocs |
+| Fibre niveau 1 | 10 Go/s | illimitée |
+| Fibre niveau 2 | 100 Go/s | illimitée |
+| Switch 8 ports | 1 Go/s interne | — |
+| Switch 24 ports | 10 Go/s interne | — |
+| Switch 48 ports | 100 Go/s interne | — |
+
+**Machines**
+
+| Machine | Vitesse | Bande passante en activité |
+| --- | --- | --- |
+| Lecteur de bureau | 10 objets/s | 2 Mo/s |
+| PC de bureau (dépôt et retrait) | 64 objets/s | 8 Mo/s |
+| Port niveau 1 | 32 objets/s | 4 Mo/s |
+| Port niveau 2 | 128 objets/s | 16 Mo/s |
+| Port niveau 3 | 512 objets/s | 64 Mo/s |
+| Fabricateur niveau 1 | 1 craft/s | 2 Mo/s |
+| Fabricateur niveau 2 | 4 crafts/s | 8 Mo/s |
+| Fabricateur niveau 3 | 16 crafts/s | 32 Mo/s |
+
+- Les supports, serveurs de stockage et baies ne sont pas des machines : ils ne prennent pas de bande passante. Ce sont les machines qui les lisent et les écrivent.
+- Un cuivre niveau 1 fait tourner à pleine vitesse 5 lecteurs, 2 ports niveau 1 ou 1 PC ; un cuivre niveau 2, 6 ports niveau 2 ; un cuivre niveau 3, 16 ports niveau 3. Au-delà, les machines ralentissent quand elles travaillent toutes en même temps : c'est ce qui pousse à passer au câble suivant.
 
 **Calcul**
 
@@ -330,7 +350,7 @@ Ces valeurs servent à coder et à tester ; elles seront rééquilibrées en jou
 
 **Entrées et sorties**
 
-- Ports : 8, 32 puis 128 objets par opération ; 4 opérations par seconde quand ils travaillent, soit 32, 128 puis 512 Mo/s. Un port niveau 1 sature donc à lui seul un cuivre niveau 1 : c'est ce qui pousse à passer au niveau de câble suivant.
+- Ports : 8, 32 puis 128 objets par opération ; 4 opérations par seconde quand ils travaillent, soit 32, 128 puis 512 objets/s, pour 4, 16 puis 64 Mo/s de bande passante (tableau des machines).
 - Bornes Wi-Fi : portée de 32, 64 puis 128 blocs.
 
 **Chaleur** (1 unité = 1 °C au-dessus de 20 °C)
@@ -377,7 +397,7 @@ Pour éviter de recopier AE2 par réflexe en codant, voici ce qui a été volont
 
 | Dans AE2 | Dans Nexus |
 | --- | --- |
-| Canaux (8 ou 32 par câble) | Débit et longueur de cuivre |
+| Canaux (8 ou 32 par câble) | Bande passante partagée et longueur de cuivre |
 | Contrôleur multibloc | Baie |
 | Cellules avec surcoût par type | Supports à capacité nette et types max |
 | Cartes d'amélioration | Niveaux d'objets et modules d'échangeur |
