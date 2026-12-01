@@ -1,0 +1,99 @@
+# Nexus — brief de reprise
+
+Nexus est un mod de stockage et d'automatisation **natif Horizon** (Rust), inspiré d'Applied Energistics 2 mais **pas un portage** : sa logique vient du vrai matériel informatique (câbles, switchs, disques, serveurs), simplifiée pour qu'un débutant s'y retrouve. Objectif : devenir le mod de stockage de référence des modpacks Horizon.
+
+Documents de référence (dans ce dépôt) :
+
+- `docs/spec.md` — les règles du jeu, système par système, avec les valeurs de départ. **C'est la référence pour coder.**
+- `docs/conception.md` — architecture multithread, configuration, API, feuille de route, vérifications faites dans le code d'Horizon.
+
+Version de travail partagée (commentable) : le doc « Nexus — conception d'un mod de stockage natif Horizon » sur claude.ai. Les fichiers ci-dessus en sont un instantané du 1er décembre 2026 ; si la spec change là-bas, réexporter.
+
+## Trois règles qui priment sur tout
+
+1. **Inspiré du réel, jamais compliqué** : on garde l'image et la logique (un disque stocke, un processeur calcule) sans faire monter un PC ni installer de système.
+2. **Des objets ciblés** : chaque objet a un rôle clair ; les serveurs arrivent pré-assemblés et fonctionnent dès qu'on les glisse dans la baie.
+3. **Jamais frustrant** : pas de latence, jamais de perte ni de destruction d'objets. Une contrainte (débit, distance, chaleur, énergie) ralentit ou met en pause, elle ne punit pas.
+
+## Décisions tranchées (ne pas rouvrir sans l'auteur)
+
+| Sujet | Décision |
+| --- | --- |
+| Nom | Nexus (vérifier qu'il est libre dans le registre Horizon) |
+| Rapport à AE2 | Nouveau mod inspiré d'AE2 ; **pas de mode « canaux façon AE2 »** |
+| Réseau | Débit par câble au lieu de canaux. Cuivre 10 Mo/s → 100 Mo/s → 1 Go/s avec longueur max comptée depuis le switch ; fibre sans limite de longueur |
+| Switch | Entrée en fibre ou en cuivre (on peut chaîner) ; sortie en **faisceau** : un seul bloc de câble, chaque machine branchée prend un brin, le faisceau s'amincit visiblement |
+| Latence | Aucune, nulle part |
+| Perte d'objets | Jamais de destruction ni de volatilité |
+| Stockage | Supports disquette → CD → disque dur → SSD (3 niveaux chacun, améliorables en gardant le contenu) ; d'autres technos plus tard |
+| Serveurs | Pré-assemblés : stockage (slots supports), calcul (processeurs + RAM), réseau (longue distance + partage) |
+| Autocraft | Cœurs = lots en parallèle, RAM = taille des commandes ; automates pour les machines d'autres mods ; **crafts à probabilité** (essais prévus = N ÷ p, essais max réglable) |
+| Planificateur | Un bloc dédié avec des règles « quand … alors … », en plus des commandes automatiques des ports |
+| Énergie | L'énergie commune d'Horizon (capacité `ENERGY`, équivalent FE), qui entre par une baie, un onduleur, un switch, un PC ou un lecteur de bureau ; **onduleur** en bloc sur le réseau ou en module de baie ; panne = pause par priorité, rien perdu |
+| Chaleur | Quasi nulle au début, contrainte légère en fin de partie ; ralentit puis pause ; refroidissement par un seul bloc **échangeur** à modules (ventilateur, radiateur, ventirad, pompe, watercooling). Pas de salle à construire |
+| Terminaux | PC de bureau ; smartphone comme terminal sans fil via bornes Wi-Fi (pas d'ordinateur portable, pas d'atténuation par les murs) |
+| Distance | Fibre dans une dimension ; antenne satellite entre dimensions |
+| Multijoueur | Partage entre amis via le serveur réseau : objets, machines, puissance de calcul ; coupure à tout moment |
+| Unités affichées | Mo/Go/To, Mo/s / Go/s, FE, °C |
+| Unité commune | 1 objet = 1 Mo partout : stockage, débit et RAM ; multiples binaires (1 Go = 1 024 Mo) |
+| Identifiant de réseau | Porté par les baies et les PC ; un réseau sans baie ni PC n'en a pas et le reprend à la reconnexion |
+| Longueur du cuivre | Plus court chemin depuis l'origine la plus proche : switch, baie, PC ou lecteur de bureau |
+| Usure des supports | Possible, désactivée par défaut |
+
+## Écarté volontairement (ne pas reproposer)
+
+- **Copier AE2** : canaux, contrôleur multibloc, cellules avec surcoût par type, cartes d'amélioration, overflow destruction, P2P/quantum bridge, sous-réseaux bricolés, level emitter + redstone, spatial IO, météorites/certus/presses, armes. Voir la section 14 de `docs/spec.md`.
+- **Thème « Lumière »** (couleurs du spectre, relais laser, photolithe) : rejeté par l'auteur.
+- **Réalisme pénible** : latence, RAM volatile, onduleur obligatoire contre les coupures, système d'exploitation à installer, cartes mères et alimentations à assembler, archivage programmé, atténuation Wi-Fi, ordinateur portable.
+
+## Bestiaire (noms provisoires)
+
+| Objet | Rôle | Équivalent AE2 |
+| --- | --- | --- |
+| Baie | Accueille les serveurs, alimente, refroidit | Contrôleur |
+| Serveur de stockage | Contient les supports | ME Drive |
+| Serveur de calcul | Exécute les commandes de craft | CPU de craft |
+| Serveur réseau | Partage entre amis, liaisons longues | Quantum bridge, sous-réseaux |
+| Disquette, CD, disque dur, SSD | Stocker les objets | Cellules |
+| Lecteur de bureau | 2 supports, sans baie (début de partie) | ME Chest |
+| Processeur | Crafts en parallèle | Co-processeurs |
+| Barrette de RAM | Taille des commandes | Crafting storage |
+| Câble cuivre (3 niveaux) | Relier les machines | Câbles |
+| Fibre | Artère principale, longue distance | Câble dense, P2P |
+| Switch | Passer au cuivre, faisceau | (nouveau) |
+| Onduleur | Stocker l'énergie | Energy cell |
+| Échangeur + modules | Refroidir la baie | (nouveau) |
+| PC de bureau | Terminal (stock, craft, programmes, état) | Terminaux |
+| Smartphone | Terminal sans fil | Terminal sans fil |
+| Borne Wi-Fi | Couverture sans fil | Wireless access point |
+| Antenne satellite | Relier deux dimensions | Quantum bridge |
+| Port d'entrée / de sortie | Faire entrer / sortir des objets | Import / export bus |
+| Partage réseau | Brancher un coffre comme un disque | Storage bus |
+| Automate | Piloter les machines, crafts à probabilité | Pattern provider |
+| Fabricateur | Exécuter les crafts | Molecular assembler |
+| Programme (clé USB) | Recette encodée | Pattern |
+| Testeur réseau | Débit actuel et charge max théorique | Network tool |
+| Planificateur | Règles « quand … alors … » | Level emitter + crafting card |
+
+## Progression
+
+| Étape | Stockage | Câbles | Calcul | Chaleur |
+| --- | --- | --- | --- | --- |
+| 1. Bureau | Disquettes dans un lecteur de bureau | Cuivre 10 Mo/s | Pas d'autocraft | Négligeable |
+| 2. Première baie | CD, serveur de stockage | Cuivre 100 Mo/s, premier switch, première fibre | Serveur de calcul, 2 cœurs | Légère |
+| 3. Automatisation | Disques durs | Cuivre 1 Go/s | 4 à 8 cœurs, automates | Échangeur + ventilateurs |
+| 4. Grande base | SSD | Fibre rapide, Wi-Fi, smartphone | Plusieurs serveurs de calcul | Radiateurs, ventirads |
+| 5. Fin de partie | Technos futures | Antenne satellite | Très nombreux cœurs | Watercooling |
+
+## Prochaine étape : jalon 0
+
+Créer le projet (`cargo horizon-mod new nexus --template native`, Rust ≥ 1.95) et coder la plus petite tranche jouable :
+
+- câble cuivre niveau 1 (10 Mo/s, 16 blocs) et formation du réseau ;
+- lecteur de bureau avec 2 emplacements, disquettes 3 niveaux ;
+- calcul du débit sur un worker, file de transactions appliquée au tick ;
+- énergie via la capacité `ENERGY`, branchée directement sur le lecteur de bureau ;
+- persistance des supports (Attachments) ;
+- commandes `/nexus` de debug (lister le stock, insérer, extraire, afficher le débit).
+
+Pas d'écran au jalon 0 : le PC arrive au jalon 1. Tests de non-régression dès le départ (aucune duplication ni perte d'objet, y compris en coupant un câble pendant un transfert).

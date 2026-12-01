@@ -1,0 +1,387 @@
+# Spécification des mécaniques de Nexus
+
+Cette spec décrit chaque règle de Nexus telle qu'elle sera codée : comportements, formules, états et cas limites. Elle suit les décisions de `NEXUS_BRIEF.md` ; les valeurs chiffrées sont regroupées en section 13 et seront ajustées après des tests de jeu.
+
+**Conventions**
+
+- Trois principes s'appliquent partout : pas de latence, jamais de perte ni de destruction d'objets, une contrainte ralentit ou met en pause mais ne punit pas.
+- Toute valeur numérique est une clé de config ; la valeur indiquée est le défaut.
+- « Tick » = tick serveur (20 par seconde). Les quantités sont des entiers non signés de 128 bits.
+- **Une seule unité : 1 objet = 1 Mo**, partout. Il occupe 1 Mo sur un support, consomme 1 Mo de débit quand il passe dans un câble et 1 Mo de RAM pendant une commande. Les multiples sont binaires : 1 Go = 1 024 Mo, 1 To = 1 024 Go. Le joueur peut donc raisonner directement : un câble de 10 Mo/s remplit un support de 512 Mo en 51 secondes.
+- Unités affichées : Mo, Go et To pour la capacité et la RAM, Mo/s et Go/s pour le débit, FE pour l'énergie, °C pour la chaleur.
+
+**Glossaire**
+
+| Terme | Sens |
+| --- | --- |
+| Réseau | Ensemble connexe de câbles, switchs et appareils |
+| Appareil | Tout bloc relié au réseau (lecteur, serveur, port, PC…) |
+| Lien | Un câble ou une fibre entre deux points, avec un débit max |
+| Support | Disquette, CD, disque dur ou SSD : contient des objets |
+| Programme | Recette encodée sur une clé USB |
+| Commande | Une demande de fabrication, planifiée puis exécutée par un serveur de calcul |
+| Instantané | Copie figée de l'état du réseau, publiée à chaque tick (voir `conception.md`) |
+
+## 1. Réseau
+
+Le réseau transporte des objets entre appareils ; sa seule limite est le débit des liens et la longueur du cuivre, jamais un nombre de canaux.
+
+**1.1 Formation**
+
+- Deux éléments adjacents (câble, switch, appareil) se connectent automatiquement. Un ensemble connexe forme un réseau.
+- Couper un câble scinde le réseau ; chaque morceau garde les supports qu'il contient. Rien n'est perdu, les commandes en cours qui ne trouvent plus leurs ressources passent en « bloqué ».
+- **Identifiant** : il est porté par les points d'ancrage du réseau, c'est-à-dire ses baies et ses PC de bureau. Un réseau sans baie ni PC n'a pas d'identifiant ; il en reprend un dès qu'il est reconnecté à un ancrage.
+- Ordre de priorité des ancrages : une baie passe avant un PC ; à égalité, le plus ancien l'emporte.
+- **Scission** : le morceau qui contient l'ancrage prioritaire garde l'identifiant. Les autres morceaux qui ont un ancrage en reçoivent un nouveau ; ceux qui n'en ont pas restent sans identifiant.
+- **Fusion** : le réseau fusionné prend l'identifiant de l'ancrage prioritaire, et tous ses ancrages l'adoptent.
+
+**1.2 Câbles et fibre**
+
+- Câble cuivre en trois niveaux de débit (10 Mo/s, 100 Mo/s, 1 Go/s) ; fibre en deux niveaux (10 Go/s, 100 Go/s). Valeurs en section 13.
+- Le cuivre a une **longueur max**, comptée en blocs de câble par le plus court chemin depuis l'origine la plus proche. Une origine est un switch, une baie, un PC de bureau ou un lecteur de bureau. Au-delà, le câble ne transmet plus et affiche un voyant rouge ; rien ne se casse.
+- La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants.
+- Un objet transféré compte pour 1 Mo de débit, quel que soit l'objet : un câble de 10 Mo/s fait passer 10 objets par seconde.
+
+**1.3 Switch et faisceau**
+
+- Un switch accepte en entrée une fibre ou un câble cuivre ; on peut donc chaîner des switchs.
+- En sortie, on tire un **faisceau** depuis le switch : un seul bloc de câble qui contient autant de brins que le switch a de ports (8, 24 ou 48).
+- Chaque appareil branché sur le faisceau prend un brin ; le modèle du faisceau s'amincit à chaque brin pris. Quand tous les brins sont pris, le faisceau ne peut plus alimenter de nouvel appareil.
+- Le switch a un débit interne max (section 13) : la somme du trafic de ses ports ne peut pas le dépasser.
+
+**1.4 Calcul du débit**
+
+- Un appareil inactif ne consomme aucun débit. Un appareil actif demande le débit qu'il lui faut pour son opération.
+- Quand un lien est saturé, son débit est réparti équitablement entre les appareils qui le demandent (partage max-min). Les transferts ralentissent ; aucun n'est annulé.
+- Le calcul tourne sur un worker à chaque changement de topologie et toutes les 20 ticks, à partir de l'instantané.
+- **Le débit se compte en entiers, sans arrondi.** À chaque tick, un appareil gagne un crédit égal à son débit alloué en Mo/s, et chaque objet coûte 20 crédits (1 Mo pendant 20 ticks). Le reste passe au tick suivant : à 10 Mo/s, un objet part tous les 2 ticks.
+
+**1.5 Testeur réseau**
+
+- Clic sur un câble, un switch ou un appareil : débit actuel, débit max du lien, longueur de cuivre utilisée sur la longueur max.
+- **Charge max théorique** : la somme des débits que demanderaient tous les appareils s'ils travaillaient en même temps, comparée au débit du lien. Affichée en pourcentage, en orange au-delà de 80 %, en rouge au-delà de 100 %.
+
+## 2. Énergie
+
+Nexus n'a pas d'unité à lui : il consomme l'énergie commune aux mods d'Horizon (capacité `ENERGY`, équivalent FE), et un onduleur la stocke.
+
+- **Entrée** : n'importe quel câble d'énergie d'un autre mod branché sur une baie, un onduleur, un switch, un PC de bureau ou un lecteur de bureau alimente tout le réseau. On peut ainsi démarrer avec un seul lecteur de bureau, sans baie.
+- **Onduleur** : existe en bloc posé n'importe où sur le réseau, et en module qui occupe un emplacement de baie. Les capacités s'additionnent en une seule réserve par réseau.
+- **Consommation** : chaque appareil a une consommation de veille et une consommation en activité (section 13). Un câble ne consomme rien.
+- **Manque d'énergie** : quand la réserve est vide, les appareils se mettent en pause dans cet ordre : ports d'entrée et de sortie, fabricateurs et automates, serveurs de calcul, puis le reste. Le stockage reste toujours lisible depuis le PC. Rien n'est perdu ; tout reprend quand l'énergie revient.
+- Le PC affiche l'énergie entrante, consommée et en réserve, avec une estimation du temps restant.
+
+## 3. Chaleur
+
+La chaleur est quasi absente en début de partie et devient une petite contrainte avec le matériel haut de gamme ; elle ralentit puis met en pause, sans aucun dégât.
+
+**3.1 Modèle**
+
+- La chaleur se calcule **par baie**. Chaque composant actif produit une quantité de chaleur fixe par tick (section 13) ; un composant inactif ne chauffe pas.
+- La baie dissipe une quantité de base à l'air libre, plus ce qu'apportent les modules de son échangeur.
+- Température = 20 °C + (chaleur produite − dissipation) × facteur, jamais en dessous de 20 °C. Elle monte et descend progressivement (lissage sur quelques secondes) pour éviter les à-coups.
+- Les appareils hors baie (lecteur de bureau, ports, PC) ne chauffent pas.
+
+**3.2 Effets**
+
+| Température | Effet |
+| --- | --- |
+| Sous 70 °C | Normal |
+| 70 à 90 °C | Vitesse des serveurs réduite progressivement, jusqu'à 50 % à 90 °C |
+| 90 °C et plus | Les serveurs de la baie se mettent en pause |
+| Retour sous 80 °C | Reprise (écart de 10 °C pour éviter les clignotements) |
+
+**3.3 Échangeur**
+
+- Un bloc collé à la baie, avec 4 emplacements de modules : ventilateur, radiateur, ventirad, pompe, watercooling.
+- Le watercooling n'agit que si une pompe est aussi installée. Les modules consomment un peu d'énergie.
+- Pas de bâtiment, pas d'orientation, pas de salle : tout se joue dans l'échangeur.
+
+## 4. Types de ressources
+
+Tout ce que le réseau manipule passe par un registre de types : objets et fluides au départ, d'autres types ajoutés par des addons.
+
+| Champ | Objets | Fluides |
+| --- | --- | --- |
+| `id` | `nexus:item` | `nexus:fluid` |
+| Unité affichée | objet | seau |
+| Place sur un support | 1 Mo par objet | 1 Mo par seau |
+| Débit en transfert | 1 Mo par objet | 1 Mo par seau |
+| RAM pendant une commande | 1 Mo par objet | 1 Mo par seau |
+| Clé d'identité | objet + composants | fluide + composants |
+
+- Les fluides sont comptés au millième de seau près, comme le reste de l'écosystème. Un seau entamé occupe 1 Mo entier.
+
+- Toute fonction (support, port, programme, planificateur, terminal) est écrite contre l'interface de type, jamais contre « objet » ou « fluide » en dur.
+- Un addon peut déclarer un type (énergie stockée, gaz, mana) avec ses unités ; supports, ports et terminal le gèrent sans code supplémentaire.
+
+## 5. Stockage
+
+Le stockage du réseau est la somme de tous les supports insérés (lecteurs, serveurs de stockage) et de tous les coffres partagés.
+
+**5.1 Supports**
+
+- Quatre familles : disquette, CD, disque dur, SSD ; chacune en trois niveaux (section 13). D'autres familles pourront s'ajouter en fin de partie.
+- Un support a une **capacité** (en Mo, 1 Mo par objet) et un **nombre max de types** différents. Pas de surcoût par type : la capacité affichée est celle qu'on obtient.
+- **Amélioration** : on fait passer un support au niveau supérieur de sa famille en le craftant avec un kit d'amélioration ; son contenu est conservé.
+- Un support retiré garde son contenu (affiché dans l'infobulle) et peut être remis dans n'importe quel réseau.
+
+**5.2 Où vont les objets**
+
+1. Un objet entrant va d'abord vers le stockage de priorité la plus haute.
+2. À priorité égale, vers un support qui contient déjà cet objet ; sinon vers le support le moins rempli.
+3. Un objet sortant est pris dans le stockage de priorité la plus basse.
+4. À égalité complète, ordre déterministe (identifiant de l'appareil), pour que les tests soient reproductibles.
+
+- Un support peut être **réservé** à certains objets depuis le PC (liste blanche, par tag ou par mod).
+- Quand tout est plein, l'objet n'entre pas : il reste dans sa source (coffre, machine). Il n'est jamais détruit.
+
+**5.3 Partage réseau d'un coffre**
+
+- Un bloc posé contre un coffre ou un inventaire d'un autre mod l'expose comme un support : en lecture seule, ou en lecture et écriture.
+- Priorité et filtres comme un support. Les inventaires sont mis en cache et relus seulement quand ils changent.
+
+## 6. Baie et serveurs
+
+La baie est le cœur d'une installation ; les serveurs arrivent pré-assemblés et fonctionnent dès qu'on les y glisse.
+
+- **Lecteur de bureau** : avant la baie, un petit bloc avec 2 emplacements de support. Il suffit pour démarrer.
+- **Baie** : un bloc de 2 de haut avec 4 emplacements (baie simple) ou 8 (grande baie). Plusieurs baies sur un même réseau additionnent leurs serveurs.
+- **Serveurs** : chacun occupe un emplacement.
+
+| Serveur | Emplacements internes | Rôle |
+| --- | --- | --- |
+| Serveur de stockage | 4 supports (8 pour la version avancée) | Rend ses supports disponibles au réseau |
+| Serveur de calcul | 2 processeurs, 4 barrettes de RAM | Planifie et exécute les commandes de craft |
+| Serveur réseau | aucun | Liaisons longue distance et partage entre amis |
+| Module onduleur | aucun | Stocke de l'énergie |
+
+- L'échangeur se colle à la baie (section 3). Une baie sans échangeur fonctionne normalement tant qu'elle ne chauffe pas.
+- Casser une baie rend ses serveurs avec leur contenu intact.
+
+## 7. Autocraft
+
+Une commande transforme une demande (« 64 processeurs ») en plan, réserve les ingrédients dans un serveur de calcul, puis envoie des lots aux machines jusqu'au retour de tous les résultats.
+
+**7.1 Programmes**
+
+| Type | Contenu | Exécuté par |
+| --- | --- | --- |
+| Craft | Recette d'établi, tailleur de pierre, forge | Fabricateur |
+| Traitement | Entrées et sorties libres, pour toute machine | Automate |
+| Probabiliste | Traitement dont la sortie n'arrive qu'avec une probabilité p | Automate |
+| Virtuel | Pas d'entrée : l'objet « finira par arriver » (ferme) | Planificateur ou automate |
+
+- Les programmes s'écrivent sur le PC et se rangent sur une clé USB, insérée dans un automate ou un fabricateur.
+- Substitutions par tag possibles sur les programmes de craft. Sous-produits déclarés et rangés dans le réseau.
+
+**7.2 Calcul du plan**
+
+1. Prendre d'abord ce qui est en stock, puis choisir un programme pour le manque (priorité la plus haute d'abord, en sautant ceux dont les ingrédients manquent).
+2. Descendre récursivement ; refuser les cycles sauf via un programme virtuel.
+3. Regrouper les exécutions identiques en lots, calculer la RAM nécessaire.
+4. Résultat : plan réalisable, ou liste des manques par objet. Le joueur voit le plan avant de confirmer.
+
+- Le calcul tourne sur un worker avec un temps max ; dépassement = échec affiché, jamais de gel du serveur.
+
+**7.3 Crafts à probabilité**
+
+- Pour obtenir N objets avec une probabilité p par essai, le plan prévoit **N ÷ p essais** (arrondi au supérieur) et réserve les ingrédients en conséquence. C'est un ordre de grandeur.
+- L'automate relance tant que N n'est pas atteint. Les ingrédients réservés en trop reviennent au réseau à la fin.
+- En cas de malchance, il continue au-delà de N ÷ p jusqu'à un **nombre d'essais max** (par défaut 3 × N ÷ p, réglable par programme). Au-delà, la commande passe en « bloqué : malchance » avec un bouton pour continuer.
+
+**7.4 Serveur de calcul**
+
+- Chaque **cœur** de processeur mène un lot à la fois : 8 cœurs = 8 lots en parallèle, toutes commandes confondues.
+- La **fréquence** fixe le nombre de lots qu'un cœur envoie par seconde.
+- La **RAM** fixe la taille max d'une commande (objets en cours, intermédiaires compris). Plusieurs commandes se partagent la RAM d'un serveur.
+- Plusieurs serveurs de calcul d'un réseau forment un seul ensemble : l'ordonnanceur répartit les lots entre tous les cœurs disponibles.
+
+**7.5 Fabricateur et automate**
+
+- **Fabricateur** : exécute les programmes de craft reçus du réseau, sans machine externe. Vitesse selon son niveau.
+- **Automate** : posé contre une machine d'un autre mod. Il envoie les ingrédients (face choisie par ingrédient), attend le résultat et le renvoie au réseau. Mode « attendre que la machine soit vide » pour les machines sensibles.
+- Un lot part entier ou pas du tout ; un automate ne garde jamais d'ingrédients en stock.
+
+**7.6 Erreurs et annulation**
+
+- Annuler une commande rend au réseau tout ce qu'elle réservait ; les lots en cours sont rangés à leur retour.
+- Une commande sans progrès pendant 30 secondes passe en « bloqué » avec sa cause (machine pleine, énergie, chaleur, ingrédient disparu, malchance).
+- Les commandes sont sauvegardées : un redémarrage du serveur reprend où elles en étaient.
+
+## 8. Cycle de vie d'une commande
+
+```mermaid
+stateDiagram-v2
+    [*] --> Demande
+    Demande --> CalculDuPlan
+    CalculDuPlan --> ManquesAffiches: non réalisable
+    CalculDuPlan --> ReservationAtomique: réalisable
+    ReservationAtomique --> CalculDuPlan: ingrédients disparus entre-temps
+    ReservationAtomique --> EnCours: réservé
+    EnCours --> Bloque: sans progrès (cause)
+    Bloque --> EnCours: reprise
+    EnCours --> Termine: tous les lots revenus
+    Bloque --> Annule: annuler
+    EnCours --> Annule: annuler
+    Termine --> [*]
+    Annule --> [*]
+    ManquesAffiches --> [*]
+```
+
+Une commande peut être annulée à tout moment depuis « En cours » ou « Bloqué » ; tout ce que le serveur de calcul contient revient au réseau, et les lots déjà poussés sont rangés à leur retour.
+
+## 9. Entrées, sorties et planificateur
+
+**9.1 Ports**
+
+- **Port d'entrée** : posé contre un inventaire, il en aspire les objets vers le réseau. **Port de sortie** : il pousse des objets choisis vers l'inventaire voisin.
+- Trois niveaux de port (normal, rapide, très rapide) au lieu de cartes d'amélioration : seul le nombre d'objets par opération change (section 13).
+- Filtres : liste blanche ou noire, par objet, par tag ou par mod.
+- Option du port de sortie : **commander automatiquement** ce qui manque pour maintenir un niveau donné dans l'inventaire voisin.
+- Un port ne consomme du débit et de l'énergie que quand il déplace quelque chose ; sans travail, il ralentit sa cadence jusqu'à une opération par seconde.
+
+**9.2 Planificateur**
+
+- Un bloc dédié qui contient jusqu'à 16 règles « quand … alors … », écrites depuis le PC ou son propre écran.
+- Déclencheurs : niveau d'un objet (au-dessus ou en dessous d'un seuil), intervalle de temps, signal redstone, état du réseau (énergie, chaleur).
+- Actions : lancer une commande de N objets, activer ou couper un port, émettre un signal redstone.
+- Seuils avec un écart haut et bas pour éviter qu'une règle se déclenche en boucle. Une règle ne relance pas une commande déjà en cours pour le même objet.
+- Les règles sont évaluées sur l'instantané, une fois par seconde, sur un worker.
+
+## 10. Terminaux
+
+- **PC de bureau** : un seul bloc pour tout. Onglets : stock (recherche, tri, dépôt et retrait), craft (grille 3×3 qui se recharge depuis le réseau, demandes de fabrication), programmes (écriture sur clé USB), état (énergie, chaleur par baie, débit, commandes en cours).
+- **Recherche** : texte libre tolérant aux fautes, `#` pour un tag, `@` pour un mod ; tri par nom, quantité ou mod ; filtre « en stock » ou « fabricable ». Le tri et la recherche tournent côté client, sur ses propres threads.
+- **Smartphone** : les mêmes onglets, sur soi. Fonctionne à portée d'une borne Wi-Fi du réseau. Batterie rechargeable sur le PC ou un chargeur.
+- **Borne Wi-Fi** : portée en blocs autour d'elle (section 13), trois niveaux. Plusieurs bornes étendent la couverture. Pas d'atténuation par les murs.
+- Le smartphone est lié à un réseau en le posant sur le PC de ce réseau.
+
+## 11. Longue distance et partage entre amis
+
+**11.1 Longue distance**
+
+- Dans une même dimension : la fibre, sans limite de longueur. Les deux bouts doivent être chargés ; le serveur réseau garde chargés les chunks de ses liaisons.
+- Entre dimensions : une **antenne satellite** de chaque côté, reliée à un serveur réseau. Les deux antennes forment une liaison au débit de la meilleure fibre. Elle consomme beaucoup d'énergie (section 13).
+
+**11.2 Partage entre amis**
+
+- Deux réseaux de joueurs différents se relient par un **serveur réseau** de chaque côté (par fibre ou satellite). Chacun garde son propre réseau.
+- Chaque joueur choisit ce qu'il partage :
+  - des **objets** : une liste, en lecture seule ou en lecture et écriture, avec un plafond optionnel ;
+  - des **machines** : certains automates et fabricateurs utilisables par les commandes de l'ami ;
+  - de la **puissance de calcul** : un nombre de cœurs prêtés à ses commandes.
+- Le partage se coupe à tout moment. Les commandes de l'ami en cours finissent ce qu'elles ont commencé, puis s'arrêtent ; rien ne se perd.
+- Un journal liste ce que chacun a pris ou fabriqué chez l'autre.
+
+## 12. Options désactivées par défaut
+
+| Option | Clé | Effet |
+| --- | --- | --- |
+| Usure des supports | `wear.enabled` | Un support qui a beaucoup écrit passe en lecture seule. Son contenu reste lisible ; on le vide vers un support neuf. |
+| Chaleur renforcée | `heat.multiplier` | Multiplie la chaleur produite (1 par défaut), pour les modpacks qui veulent une vraie contrainte |
+| Sans chaleur | `heat.enabled` | Activée par défaut ; peut être coupée entièrement |
+
+## 13. Valeurs de départ
+
+Ces valeurs servent à coder et à tester ; elles seront rééquilibrées en jouant. Les capacités sont des valeurs de jeu, pas des tailles réelles. Toutes suivent la règle 1 objet = 1 Mo, en multiples binaires.
+
+**Supports** (1 Mo = 1 objet ou 1 seau ; pour comparer, un coffre simple contient 1 728 objets)
+
+| Support | Niveau 1 | Niveau 2 | Niveau 3 | Types max |
+| --- | --- | --- | --- | --- |
+| Disquette | 512 Mo (512 objets) | 1 Go (1 024) | 2 Go (2 048) | 16 |
+| CD | 4 Go (4 096) | 8 Go (8 192) | 16 Go (16 384) | 32 |
+| Disque dur | 64 Go (65 536) | 256 Go (262 144) | 1 To (1 048 576) | 64 |
+| SSD | 4 To (4 194 304) | 16 To (16 777 216) | 64 To (67 108 864) | 128 |
+
+- Chaque niveau double la capacité pour la disquette et le CD, et la multiplie par 4 pour le disque dur et le SSD. Le passage d'une famille à la suivante suit le même rythme.
+- Temps de remplissage : une disquette niveau 1 se remplit en 51 s sur du cuivre niveau 1, et un disque dur niveau 3 en 17 min sur du cuivre niveau 3.
+
+**Câbles et switchs** (1 objet transféré = 1 Mo)
+
+| Élément | Débit | Objets par seconde | Longueur max |
+| --- | --- | --- | --- |
+| Cuivre niveau 1 | 10 Mo/s | 10 | 16 blocs |
+| Cuivre niveau 2 | 100 Mo/s | 100 | 32 blocs |
+| Cuivre niveau 3 | 1 Go/s | 1 024 | 64 blocs |
+| Fibre niveau 1 | 10 Go/s | 10 240 | illimitée |
+| Fibre niveau 2 | 100 Go/s | 102 400 | illimitée |
+| Switch 8 ports | 1 Go/s interne | 1 024 | — |
+| Switch 24 ports | 10 Go/s interne | 10 240 | — |
+| Switch 48 ports | 100 Go/s interne | 102 400 | — |
+
+**Calcul**
+
+| Processeur | Cœurs | Lots par seconde et par cœur | Chaleur en activité |
+| --- | --- | --- | --- |
+| Basique | 2 | 1 | 2 |
+| Standard | 4 | 2 | 4 |
+| Avancé | 8 | 2 | 8 |
+| Pro | 16 | 4 | 16 |
+| Serveur | 64 | 4 | 48 |
+| Fin de partie | 256 | 8 | 160 |
+
+- Barrettes de RAM : 512 Mo, 2 Go, 8 Go, 32 Go, soit 512 à 32 768 objets en cours dans une commande.
+- Fabricateur : 1, 4 puis 16 crafts par seconde selon le niveau.
+
+**Entrées et sorties**
+
+- Ports : 8, 32 puis 128 objets par opération ; 4 opérations par seconde quand ils travaillent, soit 32, 128 puis 512 Mo/s. Un port niveau 1 sature donc à lui seul un cuivre niveau 1 : c'est ce qui pousse à passer au niveau de câble suivant.
+- Bornes Wi-Fi : portée de 32, 64 puis 128 blocs.
+
+**Chaleur** (1 unité = 1 °C au-dessus de 20 °C)
+
+| Source ou module | Valeur |
+| --- | --- |
+| Disque dur actif | +1 |
+| SSD actif | +0,5 |
+| Disquette, CD | 0 |
+| Dissipation à l'air libre (par baie) | −20 |
+| Ventilateur | −20 |
+| Radiateur | −40 |
+| Ventirad | −60 |
+| Watercooling (avec pompe) | −150 |
+
+Exemple : une baie avec deux serveurs de calcul à deux processeurs « Serveur » produit 192, dissipe 20 à l'air libre et monte à 192 °C ; elle se met en pause. Un échangeur avec deux ventirads, un watercooling et une pompe dissipe 270 de plus et la garde à 20 °C.
+
+**Énergie** (FE par tick)
+
+| Appareil | En veille | En activité |
+| --- | --- | --- |
+| Câble, fibre | 0 | 0 |
+| Switch | 2 | 2 |
+| Lecteur de bureau, PC | 1 | 2 |
+| Baie | 2 | 2 |
+| Serveur de stockage | 2 | +1 par support actif |
+| Serveur de calcul | 4 | +1 par cœur actif |
+| Serveur réseau | 8 | 8 |
+| Port | 0 | 4 |
+| Fabricateur | 0 | 16 |
+| Automate | 0 | 2 |
+| Borne Wi-Fi | 4 | 4 |
+| Module d'échangeur | 1 | 1 (watercooling : 4) |
+| Antenne satellite | 0 | 128 |
+
+- Onduleur : bloc 100 000 FE puis 1 000 000 FE ; module de baie 50 000 FE puis 500 000 FE.
+- Smartphone : batterie de 50 000 FE, 1 FE par tick quand il est ouvert.
+- Note technique : la capacité `ENERGY` d'Horizon travaille en `u32` ; la réserve interne de Nexus peut dépasser cette limite, mais chaque transfert avec un autre mod doit rester dans un `u32`.
+
+## 14. Ce qui n'existe pas dans Nexus
+
+Pour éviter de recopier AE2 par réflexe en codant, voici ce qui a été volontairement écarté.
+
+| Dans AE2 | Dans Nexus |
+| --- | --- |
+| Canaux (8 ou 32 par câble) | Débit et longueur de cuivre |
+| Contrôleur multibloc | Baie |
+| Cellules avec surcoût par type | Supports à capacité nette et types max |
+| Cartes d'amélioration | Niveaux d'objets et modules d'échangeur |
+| Overflow destruction, cellules qui détruisent | Rien n'est jamais détruit |
+| Redémarrage du réseau en panne d'énergie | Mise en pause par priorité |
+| P2P et quantum bridge | Fibre et antenne satellite |
+| Sous-réseaux bricolés avec storage bus sur interface | Réseaux séparés et partage entre amis |
+| Level emitter et redstone | Planificateur |
+| Spatial IO | Hors périmètre |
+| Météorites, certus, presses | Progression silicium et électronique |
+| Armes et outils (matter cannon, charged staff) | Hors périmètre |
