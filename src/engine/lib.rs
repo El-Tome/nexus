@@ -14,6 +14,7 @@ pub mod engine;
 pub mod flow;
 pub mod medium;
 pub mod resource;
+pub mod state;
 pub mod topology;
 
 pub use balance::{Balance, ITEM_COST, TICKS_PER_SECOND, Tier};
@@ -21,6 +22,8 @@ pub use engine::{
     Blocked, Device, Direction, Engine, ExternalId, Externals, PlaceError, RemovedDevice, Slot,
     TickReport, Transfer, TransferId,
 };
+pub use flow::Rate;
 pub use medium::{Medium, MediumFamily};
 pub use resource::{Interner, ResourceKey};
+pub use state::{EngineState, SavedDevice, SavedMedium, StateError};
 pub use topology::{CableKind, DeviceId, DeviceKind, Network, NetworkId, Pos, Topology};

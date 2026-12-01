@@ -1,0 +1,136 @@
+//! L'état sauvegardable du moteur, en données simples (sans format imposé).
+//!
+//! La couche de jeu l'écrit avec ses Attachments et traduit chaque [`ResourceKey`], qui ne vaut
+//! que pour la session, en identité d'objet durable. Les transferts en cours ne sont pas
+//! sauvegardés : ce qui n'a pas encore bougé est resté dans sa source, rien ne se perd.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use crate::balance::{Balance, Tier};
+use crate::engine::{Device, Engine};
+use crate::medium::{Medium, MediumFamily};
+use crate::resource::ResourceKey;
+use crate::topology::{CableKind, DeviceId, DeviceKind, NetworkId, Pos};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EngineState {
+    pub cables: Vec<(Pos, CableKind)>,
+    pub devices: Vec<SavedDevice>,
+    /// Prochain identifiant d'appareil : les identifiants ne sont jamais réutilisés.
+    pub next_device: u64,
+    /// Prochain identifiant de réseau.
+    pub next_network: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedDevice {
+    pub id: DeviceId,
+    pub pos: Pos,
+    pub kind: DeviceKind,
+    pub priority: i32,
+    pub energy: u64,
+    pub network_id: Option<NetworkId>,
+    pub slots: Vec<Option<SavedMedium>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedMedium {
+    pub family: MediumFamily,
+    pub tier: Tier,
+    pub contents: Vec<(ResourceKey, u128)>,
+}
+
+impl SavedMedium {
+    pub fn of(medium: &Medium) -> Self {
+        SavedMedium { family: medium.family(), tier: medium.tier(), contents: medium.contents().collect() }
+    }
+
+    pub fn restore(&self) -> Medium {
+        Medium::with_contents(self.family, self.tier, self.contents.iter().copied())
+    }
+}
+
+/// Une sauvegarde incohérente : le moteur refuse de la charger plutôt que de deviner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StateError {
+    /// Deux éléments au même bloc.
+    Overlap(Pos),
+    /// Deux appareils avec le même identifiant.
+    DuplicateDevice(DeviceId),
+    /// Un appareil avec plus de supports que d'emplacements. Les supports en trop sont rendus
+    /// dans l'erreur pour que la couche de jeu les fasse tomber au sol plutôt que de les perdre.
+    TooManySlots(DeviceId, Vec<SavedMedium>),
+}
+
+impl Engine {
+    /// L'état à sauvegarder.
+    pub fn state(&self) -> EngineState {
+        let (next_device, next_network) = self.counters();
+        EngineState {
+            cables: {
+                let mut cables: Vec<(Pos, CableKind)> = self.cables().collect();
+                cables.sort_by_key(|(pos, _)| *pos);
+                cables
+            },
+            devices: self
+                .devices()
+                .map(|(id, device)| SavedDevice {
+                    id,
+                    pos: device.pos(),
+                    kind: device.kind(),
+                    priority: device.priority(),
+                    energy: device.energy(),
+                    network_id: device.network_id(),
+                    slots: device.slots().iter().map(|slot| slot.as_ref().map(SavedMedium::of)).collect(),
+                })
+                .collect(),
+            next_device,
+            next_network,
+        }
+    }
+
+    /// Recharge un état sauvegardé.
+    pub fn from_state(balance: Balance, state: EngineState) -> Result<Engine, StateError> {
+        let mut taken = HashSet::new();
+        for &(pos, _) in &state.cables {
+            if !taken.insert(pos) {
+                return Err(StateError::Overlap(pos));
+            }
+        }
+        let mut devices = BTreeMap::new();
+        let mut occupied = HashMap::new();
+        let mut next_device = state.next_device;
+        for saved in state.devices {
+            if !taken.insert(saved.pos) {
+                return Err(StateError::Overlap(saved.pos));
+            }
+            if devices.contains_key(&saved.id) {
+                return Err(StateError::DuplicateDevice(saved.id));
+            }
+            let capacity = balance.slots(saved.kind);
+            let mut slots: Vec<Option<Medium>> = vec![None; capacity];
+            let mut extra = Vec::new();
+            for (index, medium) in saved.slots.into_iter().enumerate() {
+                match (medium, slots.get_mut(index)) {
+                    (Some(medium), Some(slot)) => *slot = Some(medium.restore()),
+                    (Some(medium), None) => extra.push(medium),
+                    (None, _) => {}
+                }
+            }
+            if !extra.is_empty() {
+                return Err(StateError::TooManySlots(saved.id, extra));
+            }
+            next_device = next_device.max(saved.id.0 + 1);
+            occupied.insert(saved.pos, saved.id);
+            let energy = saved.energy.min(balance.energy_buffer);
+            devices.insert(
+                saved.id,
+                Device::restored(saved.kind, saved.pos, saved.priority, slots, energy, saved.network_id),
+            );
+        }
+        let cables: HashMap<Pos, CableKind> = state.cables.into_iter().collect();
+        let used_networks = devices.values().filter_map(Device::network_id).map(|id| id.0 + 1).max();
+        let next_network = state.next_network.max(used_networks.unwrap_or(1));
+        Ok(Engine::restored(balance, cables, devices, occupied, next_device.max(1), next_network))
+    }
+}

@@ -4,6 +4,8 @@ Nexus est un mod de stockage et d'automatisation **natif Horizon** (Rust), inspi
 
 Documents de référence (dans ce dépôt) :
 
+- `docs/dev.md` — installation, compilation, tests et état du code.
+
 - `docs/spec.md` — les règles du jeu, système par système, avec les valeurs de départ. **C'est la référence pour coder.**
 - `docs/conception.md` — architecture multithread, configuration, API, feuille de route, vérifications faites dans le code d'Horizon.
 
@@ -85,7 +87,19 @@ Version de travail partagée (commentable) : le doc « Nexus — conception d'un
 | 4. Grande base | SSD | Fibre rapide, Wi-Fi, smartphone | Plusieurs serveurs de calcul | Radiateurs, ventirads |
 | 5. Fin de partie | Technos futures | Antenne satellite | Très nombreux cœurs | Watercooling |
 
-## Prochaine étape : jalon 0
+## État au 1er décembre 2026
+
+Le jalon 0 fonctionne en jeu. Le moteur (`src/engine/`, 34 tests) est branché sur Horizon :
+- câbles cuivre 1 à 3 ;
+- lecteur de bureau ;
+- disquettes qui gardent leur contenu ;
+- énergie `ENERGY` ;
+- sauvegarde ;
+- commandes `/nexus`.
+
+Voir `docs/dev.md` pour compiler et tester, et pour ce qui reste avant la porte du jalon 0 (worker, benchmark).
+
+## Jalon 0 (cahier des charges d'origine)
 
 Créer le projet (`cargo horizon-mod new nexus --template native`, Rust ≥ 1.95) et coder la plus petite tranche jouable :
 

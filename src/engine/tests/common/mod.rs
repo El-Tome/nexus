@@ -41,11 +41,11 @@ impl Chests {
 }
 
 impl Externals for Chests {
-    fn available(&self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128 {
+    fn available(&mut self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128 {
         self.amount(inventory, key).min(max)
     }
 
-    fn space(&self, inventory: ExternalId, _key: ResourceKey, max: u128) -> u128 {
+    fn space(&mut self, inventory: ExternalId, _key: ResourceKey, max: u128) -> u128 {
         match self.limit.get(&inventory) {
             Some(limit) => limit.saturating_sub(self.stored(inventory)).min(max),
             None => max,

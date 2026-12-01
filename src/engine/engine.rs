@@ -22,12 +22,13 @@ pub struct TransferId(pub u64);
 
 /// Les inventaires hors du réseau, tels que la couche de jeu les présente au moteur.
 ///
-/// `available` et `space` ne changent rien. `take` et `put` sont appelés juste après, avec au
+/// `available` et `space` ne changent rien (ils prennent `&mut self` parce que la couche de jeu
+/// interroge le monde pour répondre). `take` et `put` sont appelés juste après, avec au
 /// plus la quantité annoncée, et renvoient ce qui a vraiment bougé : le moteur s'aligne dessus,
 /// si bien qu'un inventaire qui refuse au dernier moment ne fait rien perdre.
 pub trait Externals {
-    fn available(&self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128;
-    fn space(&self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128;
+    fn available(&mut self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128;
+    fn space(&mut self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128;
     fn take(&mut self, inventory: ExternalId, key: ResourceKey, amount: u128) -> u128;
     fn put(&mut self, inventory: ExternalId, key: ResourceKey, amount: u128) -> u128;
 }
@@ -62,6 +63,8 @@ pub struct Transfer {
     pub remaining: u128,
     pub moved: u128,
     pub blocked: Option<Blocked>,
+    /// Débit alloué au dernier tick ; `None` quand le transfert était bloqué.
+    pub rate: Option<Rate>,
     credit: u64,
     peer: Option<DeviceId>,
 }
@@ -85,6 +88,17 @@ pub struct Device {
 }
 
 impl Device {
+    pub(crate) fn restored(
+        kind: DeviceKind,
+        pos: Pos,
+        priority: i32,
+        slots: Vec<Option<Medium>>,
+        energy: u64,
+        network_id: Option<NetworkId>,
+    ) -> Self {
+        Device { kind, pos, priority, slots, energy, network_id, powered: false }
+    }
+
     pub fn kind(&self) -> DeviceKind {
         self.kind
     }
@@ -183,6 +197,29 @@ impl Engine {
         }
     }
 
+    pub(crate) fn restored(
+        balance: Balance,
+        cables: HashMap<Pos, CableKind>,
+        devices: BTreeMap<DeviceId, Device>,
+        occupied: HashMap<Pos, DeviceId>,
+        next_device: u64,
+        next_network: u64,
+    ) -> Self {
+        Engine {
+            cables,
+            devices,
+            occupied,
+            topology_dirty: true,
+            next_device,
+            next_network,
+            ..Engine::new(balance)
+        }
+    }
+
+    pub(crate) fn counters(&self) -> (u64, u64) {
+        (self.next_device, self.next_network)
+    }
+
     pub fn balance(&self) -> &Balance {
         &self.balance
     }
@@ -210,6 +247,10 @@ impl Engine {
 
     pub fn cable(&self, pos: Pos) -> Option<CableKind> {
         self.cables.get(&pos).copied()
+    }
+
+    pub fn cables(&self) -> impl Iterator<Item = (Pos, CableKind)> + '_ {
+        self.cables.iter().map(|(&pos, &kind)| (pos, kind))
     }
 
     pub fn place_device(&mut self, pos: Pos, kind: DeviceKind) -> Result<DeviceId, PlaceError> {
@@ -371,6 +412,7 @@ impl Engine {
             remaining: amount,
             moved: 0,
             blocked: None,
+            rate: None,
             credit: 0,
             peer: None,
         };
@@ -400,6 +442,7 @@ impl Engine {
                 }
                 Err(blocked) => {
                     transfer.blocked = Some(blocked);
+                    transfer.rate = None;
                     transfer.peer = None;
                 }
             }
@@ -413,6 +456,7 @@ impl Engine {
 
         let mut report = TickReport::default();
         for (plan, rate) in plans.into_iter().zip(rates) {
+            self.transfers.get_mut(&plan.id).expect("transfert planifié").rate = Some(rate);
             let moved = self.apply(&plan, rate, externals);
             if moved > 0 {
                 report.moved.push((plan.id, moved));
@@ -499,7 +543,7 @@ impl Engine {
         }
     }
 
-    fn plan(&self, id: TransferId, externals: &dyn Externals) -> Result<Plan, Blocked> {
+    fn plan(&self, id: TransferId, externals: &mut dyn Externals) -> Result<Plan, Blocked> {
         let transfer = &self.transfers[&id];
         let entry = &self.devices[&transfer.device];
         if !entry.powered {

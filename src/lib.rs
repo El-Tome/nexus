@@ -1,19 +1,50 @@
-//! The native mod: the launcher compiles this crate against the pinned game and calls `hooks()`.
-//! Each method of `Hooks` is one moment in the game; implement the ones the mod needs
-//! (docs/modding/src/start/writing-hooks.md). Need a moment no hook covers? See
-//! docs/modding/src/concepts/native-route.md.
-use mod_api::{self, Hooks, PlayerLoggedInEvent, ServerHost, Text};
+//! Nexus : stockage et automatisation inspirés du matériel informatique.
+//!
+//! Ce crate relie le jeu au moteur (`src/engine/`, sans dépendance au jeu). Règles :
+//! `docs/spec.md` ; architecture : `docs/conception.md`.
+
+mod blocks;
+mod commands;
+mod items;
+mod persist;
+mod world;
+
+use std::sync::Arc;
+
+use mod_api::{
+    Flow, HostSide, Hooks, LevelTickPostEvent, LevelUnloadEvent, RegisterCommandsEvent, Registrar,
+    RegistrationContext, RunModCommandEvent, ServerHost,
+};
+
+use crate::world::World;
 
 #[derive(Default)]
-struct Mod;
+struct Nexus {
+    world: Arc<World>,
+}
 
 #[mod_api::horizon_mod]
-impl Hooks for Mod {
-    /// A player joined the server (NeoForge's `PlayerLoggedInEvent`): greet them.
-    fn player_logged_in(&self, host: &mut dyn ServerHost, event: &mut PlayerLoggedInEvent<'_>) {
-        let line = format!("nexus says hello, {}!", event.name);
-        if let Some(player) = host.player(event.player) {
-            let _ = player.tell(host, Text::literal(line));
+impl Hooks for Nexus {
+    fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        blocks::register(r, &self.world);
+    }
+
+    /// Le moteur avance une fois par tick serveur et par niveau, après les block entities.
+    fn level_tick_post(&self, host: HostSide, _: &mut LevelTickPostEvent) {
+        if let HostSide::Server(host) = host {
+            self.world.tick(host);
         }
+    }
+
+    fn level_unload(&self, _: &mut dyn ServerHost, event: &mut LevelUnloadEvent<'_>) {
+        self.world.unload(event.dimension);
+    }
+
+    fn register_commands(&self, _: &mut dyn ServerHost, event: &mut RegisterCommandsEvent<'_>) {
+        commands::register(event);
+    }
+
+    fn run_mod_command(&self, host: &mut dyn ServerHost, event: &mut RunModCommandEvent<'_>) -> Flow {
+        commands::run(&self.world, host, event)
     }
 }

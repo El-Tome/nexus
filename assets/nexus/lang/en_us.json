@@ -1,0 +1,9 @@
+{
+  "block.nexus.copper_cable_1": "Copper Cable (10 MB/s)",
+  "block.nexus.copper_cable_2": "Copper Cable (100 MB/s)",
+  "block.nexus.copper_cable_3": "Copper Cable (1 GB/s)",
+  "block.nexus.desktop_drive": "Desktop Drive",
+  "item.nexus.floppy_disk_1": "Floppy Disk (512 MB)",
+  "item.nexus.floppy_disk_2": "Floppy Disk (1 GB)",
+  "item.nexus.floppy_disk_3": "Floppy Disk (2 GB)"
+}

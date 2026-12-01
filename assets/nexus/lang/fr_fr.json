@@ -1,0 +1,9 @@
+{
+  "block.nexus.copper_cable_1": "Câble cuivre (10 Mo/s)",
+  "block.nexus.copper_cable_2": "Câble cuivre (100 Mo/s)",
+  "block.nexus.copper_cable_3": "Câble cuivre (1 Go/s)",
+  "block.nexus.desktop_drive": "Lecteur de bureau",
+  "item.nexus.floppy_disk_1": "Disquette (512 Mo)",
+  "item.nexus.floppy_disk_2": "Disquette (1 Go)",
+  "item.nexus.floppy_disk_3": "Disquette (2 Go)"
+}

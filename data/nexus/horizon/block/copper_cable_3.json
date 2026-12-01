@@ -1,0 +1,8 @@
+{
+  "template": "minecraft:chorus_plant",
+  "connects_to": "#nexus:cable_connects",
+  "thickness": 4,
+  "properties": {
+    "hardness": 0.5
+  }
+}
