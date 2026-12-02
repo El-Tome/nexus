@@ -30,7 +30,7 @@ Le réseau transporte des objets entre appareils ; sa seule limite est la bande 
 
 **1.1 Formation**
 
-- Deux éléments adjacents (câble, switch, appareil) se connectent automatiquement. Un ensemble connexe forme un réseau.
+- Deux éléments adjacents (câble, switch, appareil) se connectent automatiquement, sauf la fibre et le faisceau qui ont leurs règles (1.2 et 1.3). Un ensemble connexe forme un réseau.
 - Couper un câble scinde le réseau ; chaque morceau garde les supports qu'il contient. Rien n'est perdu, les commandes en cours qui ne trouvent plus leurs ressources passent en « bloqué ».
 - **Identifiant** : il est porté par les points d'ancrage du réseau, c'est-à-dire ses baies et ses PC de bureau. Un réseau sans baie ni PC n'a pas d'identifiant ; il en reprend un dès qu'il est reconnecté à un ancrage.
 - Ordre de priorité des ancrages : une baie passe avant un PC ; à égalité, le plus ancien l'emporte.
@@ -43,16 +43,18 @@ Le réseau transporte des objets entre appareils ; sa seule limite est la bande 
 - Le cuivre a une **longueur max**, comptée en blocs de câble par le plus court chemin depuis l'origine la plus proche. Une origine est un switch, une baie, un PC de bureau ou un lecteur de bureau. Au-delà, le câble ne transmet plus et affiche un voyant rouge ; rien ne se casse.
 - Le voyant rouge s'allume sur les câbles au-delà de leur longueur max, et sur ceux qui ne sont reliés au réseau que par eux. Un câble qui ne touche aucune origine, même de loin, reste normal : il ne dépasse rien, il n'est relié à rien. Le voyant s'éteint dès que le câble repasse à portée (une origine plus proche, un câble de niveau supérieur).
 - Seuls les blocs de câble comptent dans la longueur. Un appareil qui n'est pas une origine (un port, par exemple) relie les câbles qui le touchent, mais ne relance pas le compte.
-- La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants. Seuls les switchs et les baies (plus tard l'antenne satellite) s'y branchent : un PC, un port ou un lecteur posé contre une fibre ne s'y connecte pas, il passe par un switch ou par du cuivre. La fibre est l'artère, le cuivre et le faisceau la distribution.
+- La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants. Seuls les switchs et les baies (plus tard l'antenne satellite) s'y branchent : un PC, un port ou un lecteur posé contre une fibre ne s'y connecte pas, il passe par un switch ou par du cuivre. La fibre et le cuivre ne se branchent pas l'un sur l'autre : un switch fait le lien. La fibre est l'artère, le cuivre et le faisceau la distribution.
 - Un câble ne compte pas des objets : il offre une bande passante que se partagent les machines qui travaillent à travers lui (1.4).
 
 **1.3 Switch et faisceau**
 
 - Un switch accepte en entrée une fibre ou un câble cuivre ; on peut donc chaîner des switchs.
 - En sortie, on tire un **faisceau** depuis le switch : on le pose comme un câble, en une seule ligne, sans ramification. Il contient autant de brins que le switch a de ports (8, 24 ou 48).
-- Chaque appareil collé au faisceau prend un brin, et le faisceau s'amincit après lui. Les brins se donnent dans l'ordre de la ligne, du switch vers le bout. Quand tous les brins sont pris, un nouvel appareil collé au faisceau ne s'y connecte pas.
+- **Pose** : un bloc de faisceau se pose seulement contre un switch, ou contre le dernier bloc d'un faisceau ; ailleurs, ou contre un bloc qui a déjà une suite, la pose est refusée. Chaque bloc retient le côté d'où il vient : deux faisceaux posés côte à côte ne se mélangent pas. Une ramification faite autrement (par commande) ne transmet pas : le premier bloc dans l'ordre des côtés (bas, haut, nord, sud, ouest, est) continue la ligne, l'autre reste en rouge avec sa suite.
+- Chaque appareil collé au faisceau prend un brin, et le faisceau s'amincit après lui (quatre épaisseurs, selon les brins encore libres). Les brins se donnent dans l'ordre de la ligne, du switch vers le bout ; un appareil collé à deux blocs n'en prend qu'un. Quand tous les brins sont pris, un nouvel appareil collé au faisceau ne s'y connecte pas. Un switch collé au faisceau n'en prend pas : il entre par la fibre ou le cuivre.
+- Un switch peut tirer plusieurs faisceaux, par ses différentes faces : ils se partagent ses ports, dans l'ordre des faces.
 - Chaque brin est un lien dédié : les appareils d'un même faisceau ne se partagent pas sa bande passante, seulement celle du switch et de son câble d'entrée.
-- Un faisceau mesure au plus 64 blocs, comptés depuis le switch. Un câble cuivre ne se branche pas sur un faisceau.
+- Un faisceau mesure au plus 64 blocs, comptés depuis le switch ; au-delà, il est en rouge et ne transmet pas. Un câble cuivre ou une fibre ne se branche pas sur un faisceau.
 - Le switch a une bande passante interne max (section 13) : la somme de ce que prennent les machines qui passent par lui ne peut pas la dépasser.
 
 **1.4 Bande passante**

@@ -20,7 +20,7 @@ pub mod state;
 pub mod topology;
 mod worker;
 
-pub use balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND, Tier};
+pub use balance::{Balance, KO_PER_MO, Machine, SwitchTier, TICKS_PER_SECOND, Tier};
 pub use engine::{
     Bandwidth, Blocked, CREATIVE_ENERGY, Device, Direction, Engine, ExternalId, Externals, PlaceError, RemovedDevice,
     Slot, StockCursor, TickReport, Transfer, TransferId,
@@ -29,5 +29,5 @@ pub use medium::{Medium, MediumFamily, ServerKind, SERVER_SLOT_MEDIA};
 pub use port::{FilterRule, MatchMode, Port, PortFilter, Side, FILTER_CELLS};
 pub use resource::{Interner, ResourceKey};
 pub use state::{EngineState, SavedDevice, SavedMedium, SavedPort, StateError};
-pub use topology::{CableKind, DeviceId, DeviceKind, Network, NetworkId, Node, Pos, Topology};
+pub use topology::{BundleView, CableKind, DeviceId, DeviceKind, Network, NetworkId, Node, Pos, Topology};
 pub use worker::{Compute, WorkerTimes};

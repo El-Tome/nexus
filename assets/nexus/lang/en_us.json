@@ -40,5 +40,11 @@
   "nexus.port.empty": "Click with an item: copy it here",
   "nexus.port.whitelist_help": "Whitelist: takes only these items",
   "nexus.port.blacklist_help": "Blacklist: takes everything but these items",
-  "nexus.port.looks": "Looks at the inventory"
+  "nexus.port.looks": "Looks at the inventory",
+  "block.nexus.fiber_1": "Fiber (10 GB/s)",
+  "block.nexus.fiber_2": "Fiber (100 GB/s)",
+  "block.nexus.switch_1": "Switch (8 ports)",
+  "block.nexus.switch_2": "Switch (24 ports)",
+  "block.nexus.switch_3": "Switch (48 ports)",
+  "block.nexus.bundle": "Cable Bundle"
 }

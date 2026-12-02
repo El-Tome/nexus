@@ -1,0 +1,11 @@
+{
+  "values": [
+    "nexus:fiber_1",
+    "nexus:fiber_2",
+    "nexus:switch_1",
+    "nexus:switch_2",
+    "nexus:switch_3",
+    "nexus:rack",
+    "nexus:large_rack"
+  ]
+}

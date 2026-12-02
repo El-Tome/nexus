@@ -23,6 +23,9 @@ pub const PC: &str = "nexus:desktop_pc";
 pub const CABLES: [&str; 3] = ["nexus:copper_cable_1", "nexus:copper_cable_2", "nexus:copper_cable_3"];
 /// Débogage : un onduleur à la réserve sans fond.
 pub const CREATIVE_UPS: &str = "nexus:creative_ups";
+pub const FIBERS: [&str; 2] = ["nexus:fiber_1", "nexus:fiber_2"];
+pub const SWITCHES: [&str; 3] = ["switch_1", "switch_2", "switch_3"];
+pub const BUNDLE: &str = "nexus:bundle";
 
 /// Les ports d'entrée puis de sortie, niveaux 1 à 3.
 pub const PORTS: [&str; 6] = [
@@ -101,7 +104,15 @@ pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<Terminal
             },
         );
     }
-    for id in CABLES.into_iter().chain([CREATIVE_UPS]) {
+    let switch_type = r.block_entity_type("switch").blocks(&SWITCHES).build();
+    r.block_entity_part(&switch_type, SwitchPart { world: world.clone() }).expect("type de block entity des switchs");
+    for name in SWITCHES {
+        let block = r.block_key(&format!("nexus:{name}"));
+        r.block_energy(&block, energy_buffer());
+    }
+    let bundle = r.block_key(BUNDLE);
+    r.block_part(bundle, BundlePart { world: world.clone() });
+    for id in CABLES.into_iter().chain(FIBERS).chain([CREATIVE_UPS]) {
         let key = r.block_key(id);
         r.block_part(key, PassivePart { world: world.clone() });
     }
@@ -139,12 +150,12 @@ fn feed_from_buffer(world: &World, host: &mut dyn ServerHost, event: &mut BlockE
 fn notice(world: &World, level: LevelSide<'_>, event: &OnBlockStateChangeEvent) {
     let LevelSide::Server(level) = level else { return };
     let old = level.state_block(event.old).and_then(Element::of_block);
-    let new = level.state_block(event.new).and_then(Element::of_block).map(|new| new.facing(level.state_property(event.new, "facing")));
+    let new = level.state_block(event.new).and_then(Element::of_block).map(|new| new.oriented(|key| level.state_property(event.new, key)));
     let pos = Pos::new(event.pos.x, event.pos.y, event.pos.z);
     world.block_changed(event.dimension.key().id(), pos, old, new);
 }
 
-/// Un bloc sans écran ni tampon d'énergie : les câbles et l'onduleur créatif.
+/// Un bloc sans écran ni tampon d'énergie : les câbles cuivre, la fibre et l'onduleur créatif.
 pub struct PassivePart {
     world: Arc<World>,
 }
@@ -452,5 +463,61 @@ impl MenuPart for PortSlot {
         if event.container == MenuContainer::Main {
             event.may_place = false;
         }
+    }
+}
+
+/// Le switch : il reçoit l'énergie comme un lecteur ; son entrée est la fibre ou le cuivre, sa
+/// sortie un faisceau (spec 1.3).
+pub struct SwitchPart {
+    world: Arc<World>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for SwitchPart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for SwitchPart {
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        if !feed_from_buffer(&self.world, host, event) {
+            *event.reply = BlockEntityTickReply::Unchanged;
+        }
+    }
+}
+
+/// Un bloc de faisceau : il se pose seulement contre un switch ou contre le bout d'un faisceau,
+/// et retient de quel côté il vient (`from`). Une ligne ne se ramifie pas.
+pub struct BundlePart {
+    world: Arc<World>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for BundlePart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+
+    fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
+        let clicked = event.context.hit_pos;
+        let fits = (!event.context.replace_clicked)
+            .then(|| level.block_state([clicked.x, clicked.y, clicked.z]))
+            .flatten()
+            .is_some_and(|state| match level.state_block(state) {
+                Some(id) if id.starts_with("nexus:switch_") => true,
+                Some(BUNDLE) => level.state_property(state, "to") == Some("none"),
+                _ => false,
+            });
+        if !fits {
+            return Some(None);
+        }
+        let from = nexus_engine::Side::ALL[event.context.face.opposite() as usize];
+        level.state_with_property(event.state, "from", side_name(from)).map(Some)
     }
 }

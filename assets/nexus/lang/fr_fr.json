@@ -40,5 +40,11 @@
   "nexus.port.empty": "Clic avec un objet : le copier ici",
   "nexus.port.whitelist_help": "Liste blanche : ne prend que ces objets",
   "nexus.port.blacklist_help": "Liste noire : prend tout sauf ces objets",
-  "nexus.port.looks": "Regarde l'inventaire"
+  "nexus.port.looks": "Regarde l'inventaire",
+  "block.nexus.fiber_1": "Fibre (10 Go/s)",
+  "block.nexus.fiber_2": "Fibre (100 Go/s)",
+  "block.nexus.switch_1": "Switch (8 ports)",
+  "block.nexus.switch_2": "Switch (24 ports)",
+  "block.nexus.switch_3": "Switch (48 ports)",
+  "block.nexus.bundle": "Faisceau"
 }

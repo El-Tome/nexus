@@ -28,7 +28,9 @@ use crate::rack::{self, RackAction};
 /// Ce que Nexus reconnaît dans un bloc.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Element {
-    Cable(Tier),
+    /// Un câble cuivre, une fibre ou un bloc de faisceau.
+    Cable(CableKind),
+    Switch(Tier),
     Drive,
     Pc,
     Rack,
@@ -49,19 +51,29 @@ impl Element {
         Some(Element::Port(kind(tier), Side::Down))
     }
 
-    /// Le même élément, tourné vers `facing` (la propriété d'état `facing` d'un port).
-    pub fn facing(self, facing: Option<&str>) -> Element {
-        match (self, facing.and_then(side_of)) {
-            (Element::Port(kind, _), Some(side)) => Element::Port(kind, side),
-            (element, _) => element,
+    /// Le même élément, orienté d'après l'état de son bloc : `facing` pour un port, `from` (le
+    /// côté du bloc précédent) pour un faisceau.
+    pub fn oriented<'a>(self, property: impl Fn(&str) -> Option<&'a str>) -> Element {
+        match self {
+            Element::Port(kind, side) => Element::Port(kind, property("facing").and_then(side_of).unwrap_or(side)),
+            Element::Cable(CableKind::Bundle(side)) => {
+                Element::Cable(CableKind::Bundle(property("from").and_then(side_of).unwrap_or(side)))
+            }
+            element => element,
         }
     }
 
     pub fn of_block(id: &str) -> Option<Element> {
         match id {
-            "nexus:copper_cable_1" => Some(Element::Cable(Tier::One)),
-            "nexus:copper_cable_2" => Some(Element::Cable(Tier::Two)),
-            "nexus:copper_cable_3" => Some(Element::Cable(Tier::Three)),
+            "nexus:copper_cable_1" => Some(Element::Cable(CableKind::Copper(Tier::One))),
+            "nexus:copper_cable_2" => Some(Element::Cable(CableKind::Copper(Tier::Two))),
+            "nexus:copper_cable_3" => Some(Element::Cable(CableKind::Copper(Tier::Three))),
+            "nexus:fiber_1" => Some(Element::Cable(CableKind::Fiber(Tier::One))),
+            "nexus:fiber_2" => Some(Element::Cable(CableKind::Fiber(Tier::Two))),
+            "nexus:bundle" => Some(Element::Cable(CableKind::Bundle(Side::Down))),
+            "nexus:switch_1" => Some(Element::Switch(Tier::One)),
+            "nexus:switch_2" => Some(Element::Switch(Tier::Two)),
+            "nexus:switch_3" => Some(Element::Switch(Tier::Three)),
             "nexus:desktop_drive" => Some(Element::Drive),
             "nexus:desktop_pc" => Some(Element::Pc),
             "nexus:rack" => Some(Element::Rack),
@@ -183,8 +195,11 @@ impl Level {
 
     fn apply(&mut self, pos: Pos, change: Change) {
         match change {
-            Change::Placed(Element::Cable(tier)) => {
-                let _ = self.engine.place_cable(pos, CableKind::Copper(tier));
+            Change::Placed(Element::Cable(kind)) => {
+                let _ = self.engine.place_cable(pos, kind);
+            }
+            Change::Placed(Element::Switch(tier)) => {
+                let _ = self.engine.place_device(pos, DeviceKind::Switch(tier));
             }
             Change::Placed(Element::Drive) => {
                 let _ = self.engine.place_device(pos, DeviceKind::DesktopDrive);
@@ -209,7 +224,13 @@ impl Level {
                 self.engine.remove_cable(pos);
             }
             Change::Removed(
-                Element::Drive | Element::Pc | Element::Rack | Element::LargeRack | Element::CreativeUps | Element::Port(..),
+                Element::Drive
+                | Element::Pc
+                | Element::Rack
+                | Element::LargeRack
+                | Element::CreativeUps
+                | Element::Port(..)
+                | Element::Switch(_),
             ) => {
                 self.ports_dirty |= matches!(change, Change::Removed(Element::Port(..)));
                 if let Some(removed) = self.engine.device_at(pos).and_then(|id| self.engine.remove_device(id)) {

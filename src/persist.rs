@@ -24,7 +24,7 @@ pub static LEVEL: AttachmentType<SavedLevel> = AttachmentType {
 
 #[derive(Clone, Debug, Default)]
 pub struct SavedLevel {
-    pub cables: Vec<(Pos, Tier)>,
+    pub cables: Vec<(Pos, CableKind)>,
     pub devices: Vec<DeviceRecord>,
     pub next_device: u64,
     pub next_network: u64,
@@ -142,7 +142,7 @@ impl SavedLevel {
     pub fn of(state: &EngineState, drops: &[(Pos, Drop)], items: &ItemTable) -> Self {
         let record = |saved: &SavedMedium| MediumRecord::of(&saved.restore(), items);
         SavedLevel {
-            cables: state.cables.iter().map(|&(pos, CableKind::Copper(tier))| (pos, tier)).collect(),
+            cables: state.cables.clone(),
             devices: state
                 .devices
                 .iter()
@@ -185,7 +185,7 @@ impl SavedLevel {
             })
             .collect();
         let state = EngineState {
-            cables: self.cables.into_iter().map(|(pos, tier)| (pos, CableKind::Copper(tier))).collect(),
+            cables: self.cables,
             devices,
             next_device: self.next_device,
             next_network: self.next_network,
@@ -265,6 +265,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::CreativeUps => 4,
         DeviceKind::ImportPort(tier) => 10 + i32::from(tier.number()),
         DeviceKind::ExportPort(tier) => 20 + i32::from(tier.number()),
+        DeviceKind::Switch(tier) => 30 + i32::from(tier.number()),
     }
 }
 
@@ -277,8 +278,43 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         4 => Ok(DeviceKind::CreativeUps),
         11..=13 => Ok(DeviceKind::ImportPort(tier_of(code - 10)?)),
         21..=23 => Ok(DeviceKind::ExportPort(tier_of(code - 20)?)),
+        31..=33 => Ok(DeviceKind::Switch(tier_of(code - 30)?)),
         _ => Err(AttachmentError::Decode),
     }
+}
+
+/// Un câble : sa position, son niveau et, depuis la version 4, sa sorte (0 cuivre, absente dans
+/// les anciennes sauvegardes ; 1 fibre ; 2 faisceau, avec le côté de son bloc précédent).
+fn encode_cable(pos: Pos, kind: CableKind) -> Compound {
+    let mut entry: Compound = [("pos".into(), pos_tag(pos))].into();
+    match kind {
+        CableKind::Copper(tier) => {
+            entry.insert("tier".into(), Tag::Int(i32::from(tier.number())));
+        }
+        CableKind::Fiber(tier) => {
+            entry.insert("kind".into(), Tag::Int(1));
+            entry.insert("tier".into(), Tag::Int(i32::from(tier.number())));
+        }
+        CableKind::Bundle(from) => {
+            entry.insert("kind".into(), Tag::Int(2));
+            entry.insert("from".into(), Tag::Int(from.index() as i32));
+        }
+    }
+    entry
+}
+
+fn decode_cable(entry: &Compound) -> Result<(Pos, CableKind), AttachmentError> {
+    let pos = tag_pos(get(entry, "pos")?)?;
+    let kind = match entry.get(&"kind".into()).map(|_| int(entry, "kind")).transpose()? {
+        None | Some(0) => CableKind::Copper(tier_of(int(entry, "tier")?)?),
+        Some(1) => CableKind::Fiber(tier_of(int(entry, "tier")?)?),
+        Some(2) => {
+            let from = usize::try_from(int(entry, "from")?).ok().and_then(|i| Side::ALL.get(i).copied());
+            CableKind::Bundle(from.ok_or(AttachmentError::Decode)?)
+        }
+        Some(_) => return Err(AttachmentError::Decode),
+    };
+    Ok((pos, kind))
 }
 
 fn mode_code(mode: &MatchMode) -> (i32, String) {
@@ -404,11 +440,7 @@ pub fn decode_medium(compound: &Compound) -> Result<MediumRecord, AttachmentErro
 }
 
 fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
-    let cables = level
-        .cables
-        .iter()
-        .map(|&(pos, tier)| Tag::Compound([("pos".into(), pos_tag(pos)), ("tier".into(), Tag::Int(i32::from(tier.number())))].into()))
-        .collect();
+    let cables = level.cables.iter().map(|&(pos, kind)| Tag::Compound(encode_cable(pos, kind))).collect();
     let devices = level
         .devices
         .iter()
@@ -455,7 +487,7 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
         })
         .collect();
     Ok([
-        ("version".into(), Tag::Int(3)),
+        ("version".into(), Tag::Int(4)),
         ("cables".into(), Tag::List(cables)),
         ("devices".into(), Tag::List(devices)),
         ("next_device".into(), Tag::Long(level.next_device as i64)),
@@ -469,17 +501,12 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
     if compound.is_empty() {
         return Ok(SavedLevel::default());
     }
-    // Version 1 : sans baies ni serveurs ; version 2 : sans ports. Elles se relisent telles quelles.
-    if !matches!(int(compound, "version")?, 1..=3) {
+    // Version 1 : sans baies ni serveurs ; 2 : sans ports ; 3 : sans fibre, switch ni faisceau.
+    // Elles se relisent telles quelles.
+    if !matches!(int(compound, "version")?, 1..=4) {
         return Err(AttachmentError::Decode);
     }
-    let cables = list(compound, "cables")?
-        .iter()
-        .map(|tag| {
-            let entry = compound_of(tag)?;
-            Ok((tag_pos(get(entry, "pos")?)?, tier_of(int(entry, "tier")?)?))
-        })
-        .collect::<Result<_, _>>()?;
+    let cables = list(compound, "cables")?.iter().map(|tag| decode_cable(compound_of(tag)?)).collect::<Result<_, _>>()?;
     let devices = list(compound, "devices")?
         .iter()
         .map(|tag| {

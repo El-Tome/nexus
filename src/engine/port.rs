@@ -5,50 +5,7 @@
 
 use crate::engine::{ExternalId, TransferId};
 use crate::resource::ResourceKey;
-use crate::topology::Pos;
-
-/// Un côté de bloc : celui vers lequel un port regarde.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Side {
-    Down,
-    Up,
-    North,
-    South,
-    West,
-    East,
-}
-
-impl Side {
-    pub const ALL: [Side; 6] = [Side::Down, Side::Up, Side::North, Side::South, Side::West, Side::East];
-
-    pub const fn index(self) -> usize {
-        self as usize
-    }
-
-    pub const fn opposite(self) -> Side {
-        match self {
-            Side::Down => Side::Up,
-            Side::Up => Side::Down,
-            Side::North => Side::South,
-            Side::South => Side::North,
-            Side::West => Side::East,
-            Side::East => Side::West,
-        }
-    }
-
-    /// Le bloc voisin de `pos` de ce côté.
-    pub const fn of(self, pos: Pos) -> Pos {
-        let [dx, dy, dz] = match self {
-            Side::Down => [0, -1, 0],
-            Side::Up => [0, 1, 0],
-            Side::North => [0, 0, -1],
-            Side::South => [0, 0, 1],
-            Side::West => [-1, 0, 0],
-            Side::East => [1, 0, 0],
-        };
-        Pos::new(pos.x + dx, pos.y + dy, pos.z + dz)
-    }
-}
+pub use crate::topology::Side;
 
 /// Comment une règle compare un objet à celui de sa case.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

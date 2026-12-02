@@ -63,6 +63,15 @@ pub struct CopperTier {
     pub max_length: u32,
 }
 
+/// Un niveau de switch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwitchTier {
+    /// Brins de son faisceau : autant d'appareils au plus.
+    pub ports: u32,
+    /// Bande passante interne en Mo/s : ce qui passe par lui ne peut pas la dépasser.
+    pub bandwidth: u64,
+}
+
 /// Un niveau de support.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MediumTier {
@@ -93,6 +102,13 @@ pub struct Power {
 pub struct Balance {
     /// Cuivre niveaux 1 à 3.
     pub copper: [CopperTier; 3],
+    /// Fibre niveaux 1 et 2, en Mo/s ; pas de longueur max.
+    pub fiber: [u64; 2],
+    /// Switchs 8, 24 et 48 ports.
+    pub switches: [SwitchTier; 3],
+    /// Longueur max d'un faisceau, en blocs depuis son switch.
+    pub bundle_max_length: u32,
+    pub switch_power: Power,
     /// Supports, par famille (dans l'ordre de [`MediumFamily::ALL`]) puis par niveau.
     pub media: [[MediumTier; 3]; 4],
     /// Emplacements de support du lecteur de bureau.
@@ -116,6 +132,15 @@ impl Balance {
         self.copper[tier.index()]
     }
 
+    /// La fibre n'a que deux niveaux : le troisième vaut le deuxième.
+    pub fn fiber(&self, tier: Tier) -> u64 {
+        self.fiber[tier.index().min(1)]
+    }
+
+    pub fn switch(&self, tier: Tier) -> SwitchTier {
+        self.switches[tier.index()]
+    }
+
     pub fn medium(&self, family: MediumFamily, tier: Tier) -> MediumTier {
         self.media[family.index()][tier.index()]
     }
@@ -128,6 +153,7 @@ impl Balance {
             DeviceKind::LargeRack => self.large_rack_power,
             DeviceKind::CreativeUps => Power { idle: 0, active: 0 },
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => self.port_power,
+            DeviceKind::Switch(_) => self.switch_power,
         }
     }
 
@@ -137,7 +163,7 @@ impl Balance {
         match kind {
             DeviceKind::DesktopDrive => Some(self.desktop_drive_machine),
             DeviceKind::Pc => Some(self.pc_machine),
-            DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::CreativeUps => None,
+            DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::CreativeUps | DeviceKind::Switch(_) => None,
             DeviceKind::ImportPort(tier) | DeviceKind::ExportPort(tier) => Some(self.port_machines[tier.index()]),
         }
     }
@@ -148,7 +174,11 @@ impl Balance {
         match kind {
             DeviceKind::DesktopDrive => matches!(family, MediumFamily::Floppy | MediumFamily::Cd),
             DeviceKind::Rack | DeviceKind::LargeRack => true,
-            DeviceKind::Pc | DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => false,
+            DeviceKind::Pc
+            | DeviceKind::CreativeUps
+            | DeviceKind::ImportPort(_)
+            | DeviceKind::ExportPort(_)
+            | DeviceKind::Switch(_) => false,
         }
     }
 
@@ -161,7 +191,8 @@ impl Balance {
             | DeviceKind::Pc
             | DeviceKind::CreativeUps
             | DeviceKind::ImportPort(_)
-            | DeviceKind::ExportPort(_) => 0,
+            | DeviceKind::ExportPort(_)
+            | DeviceKind::Switch(_) => 0,
         }
     }
 
@@ -170,7 +201,11 @@ impl Balance {
     pub fn slots(&self, kind: DeviceKind) -> usize {
         match kind {
             DeviceKind::DesktopDrive => self.desktop_drive_slots,
-            DeviceKind::Pc | DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
+            DeviceKind::Pc
+            | DeviceKind::CreativeUps
+            | DeviceKind::ImportPort(_)
+            | DeviceKind::ExportPort(_)
+            | DeviceKind::Switch(_) => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -186,6 +221,14 @@ impl Default for Balance {
         }
         Balance {
             copper: [copper(10, 16), copper(100, 32), copper(1_024, 64)],
+            fiber: [10 * 1_024, 100 * 1_024],
+            switches: [
+                SwitchTier { ports: 8, bandwidth: 1_024 },
+                SwitchTier { ports: 24, bandwidth: 10 * 1_024 },
+                SwitchTier { ports: 48, bandwidth: 100 * 1_024 },
+            ],
+            bundle_max_length: 64,
+            switch_power: Power { idle: 2, active: 2 },
             media: [
                 [medium(512, 16), medium(1_024, 16), medium(2_048, 16)],
                 [medium(4_096, 32), medium(8_192, 32), medium(16_384, 32)],

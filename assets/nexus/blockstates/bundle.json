@@ -1,0 +1,564 @@
+{
+  "multipart": [
+    {
+      "when": {
+        "size": "1"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_core_1"
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "from": "down"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "from": "up"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "from": "north"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "from": "south"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "from": "west"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "from": "east"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "to": "down"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "to": "up"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "to": "north"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "to": "south"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "to": "west"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "size": "1",
+        "to": "east"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_1",
+        "uvlock": true,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "size": "2"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_core_2"
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "from": "down"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "from": "up"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "from": "north"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "from": "south"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "from": "west"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "from": "east"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "to": "down"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "to": "up"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "to": "north"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "to": "south"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "to": "west"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "size": "2",
+        "to": "east"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_2",
+        "uvlock": true,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "size": "3"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_core_3"
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "from": "down"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "from": "up"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "from": "north"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "from": "south"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "from": "west"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "from": "east"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "to": "down"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "to": "up"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "to": "north"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "to": "south"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "to": "west"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "size": "3",
+        "to": "east"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_3",
+        "uvlock": true,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "size": "4"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_core_4"
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "from": "down"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "from": "up"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "from": "north"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "from": "south"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "from": "west"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "from": "east"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "to": "down"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "x": 90
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "to": "up"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "x": 270
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "to": "north"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "to": "south"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "y": 180
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "to": "west"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "y": 270
+      }
+    },
+    {
+      "when": {
+        "size": "4",
+        "to": "east"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_arm_4",
+        "uvlock": true,
+        "y": 90
+      }
+    },
+    {
+      "when": {
+        "out_of_range": "true"
+      },
+      "apply": {
+        "model": "nexus:block/bundle_out_of_range"
+      }
+    }
+  ]
+}

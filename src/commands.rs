@@ -131,14 +131,28 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
             let engine = &mut level.engine;
             let device = engine.device_at(pos);
             let mut lines = Vec::new();
-            if let Some(cable) = engine.cable(pos) {
-                let distance = engine.topology().copper_distance(pos);
-                let nexus_engine::CableKind::Copper(tier) = cable;
-                let limit = engine.balance().copper(tier);
-                lines.push(match distance {
-                    Some(d) => format!("Câble cuivre {} : {} Mo/s, longueur {d}/{}", tier.number(), limit.bandwidth, limit.max_length),
-                    None => format!("Câble cuivre {} : hors de portée (au-delà de {} blocs), ne transmet pas", tier.number(), limit.max_length),
-                });
+            match engine.cable(pos) {
+                Some(nexus_engine::CableKind::Copper(tier)) => {
+                    let distance = engine.topology().copper_distance(pos);
+                    let limit = engine.balance().copper(tier);
+                    lines.push(match distance {
+                        Some(d) => format!("Câble cuivre {} : {} Mo/s, longueur {d}/{}", tier.number(), limit.bandwidth, limit.max_length),
+                        None => format!("Câble cuivre {} : hors de portée (au-delà de {} blocs), ne transmet pas", tier.number(), limit.max_length),
+                    });
+                }
+                Some(nexus_engine::CableKind::Fiber(tier)) => {
+                    lines.push(format!("Fibre {} : {} Mo/s, sans longueur max", tier.number(), engine.balance().fiber(tier)));
+                }
+                Some(nexus_engine::CableKind::Bundle(from)) => {
+                    let red = engine.topology().out_of_range().binary_search(&pos).is_ok();
+                    let view = engine.topology().bundle(pos);
+                    lines.push(match view {
+                        _ if red => format!("Faisceau : au-delà de {} blocs ou sur une ramification, ne transmet pas", engine.balance().bundle_max_length),
+                        Some(view) if view.total > 0 => format!("Faisceau (vient de {from:?}) : {} brins libres sur {}", view.free, view.total),
+                        _ => format!("Faisceau (vient de {from:?}) : relié à aucun switch"),
+                    });
+                }
+                None => {}
             }
             // Le réseau : celui de l'appareil, ou d'un appareil voisin du câble.
             let anchor = device.or_else(|| {
@@ -178,6 +192,10 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                     nexus_engine::DeviceKind::CreativeUps => "Onduleur créatif".to_owned(),
                     nexus_engine::DeviceKind::ImportPort(tier) => format!("Port d'entrée {}", tier.number()),
                     nexus_engine::DeviceKind::ExportPort(tier) => format!("Port de sortie {}", tier.number()),
+                    nexus_engine::DeviceKind::Switch(tier) => {
+                        let switch = engine.balance().switch(tier);
+                        format!("Switch {} ports ({} Mo/s interne)", switch.ports, switch.bandwidth)
+                    }
                 };
                 if let Some(port) = device.port() {
                     let cells: Vec<String> = port
