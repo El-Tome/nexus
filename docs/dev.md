@@ -69,7 +69,11 @@ Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s
   - **Serveur de calcul** (`nexus:compute_server`) : il va dans une baie. Sa ligne dans l'écran de la baie montre 2 places de processeur, puis 4 de barrette de RAM. Processeurs : `nexus:processor_basic` à `_endgame` ; barrettes : `nexus:ram_512mb` à `_32gb`.
   - **Fabricateurs** (`nexus:fabricator_1` à `_3`) : leur écran a 9 emplacements de clés USB (`nexus:usb_key`), de vrais emplacements de conteneur. Casser le fabricateur fait tomber les clés ; le moteur n'en garde qu'une copie des programmes, relue quand les clés changent.
   - **Clés** : une clé posée seule dans l'établi redevient vierge, et son infobulle montre ce que fait son programme. On les écrit dans l'onglet programmes du PC.
-  - **PC, onglets** : deux boutons en haut à gauche, Stock (le coffre) et Programmes (la clé).
+  - **PC, onglets** : quatre boutons en haut à gauche, Stock (le coffre), Craft (l'établi), Programmes (la clé) et État (le comparateur).
+    - Dans Stock, un objet que le réseau sait fabriquer porte un point orange, ou « + » à la place de sa quantité s'il n'y en a pas. Un clic sur un « + », ou Ctrl + clic sur un objet fabricable, ouvre Craft avec cet objet. Le bouton à gauche du tri filtre : tout (*), en stock (S), fabricable (F).
+    - Dans Craft, la quantité se règle avec −64, −1, +1 et +64. « Calculer » demande le plan au serveur (sur un worker), qui renvoie ce qui sera fabriqué, pris au stock, ou ce qui manque, et la RAM. « Lancer » lance la commande.
+    - Dans État : la réserve d'énergie, puis les commandes du réseau, chacune avec son état, les crafts qui lui restent et un bouton d'annulation.
+    - Le serveur envoie la liste des fabricables avec le stock (`nexus:terminal_update/2`), le plan par `nexus:craft_update` et l'état par `nexus:status_update`, une fois par seconde s'il a changé. Les actions passent par les boutons du menu : 4 bits d'action et 27 bits de valeur, pour que l'identifiant reste positif.
     - Dans Programmes, un clic avec un objet le copie dans la grille d'établi fantôme, sans le prendre ; main vide, le clic vide la case.
     - Le jeu donne la recette et ses restes (`recipe_for`). « Écrire » prend une clé vierge dans l'inventaire et y rend la clé écrite.
     - La grille vit dans la session du joueur, côté serveur (`src/programs.rs`) ; le client la reçoit par le paquet `nexus:program_update`.
@@ -150,7 +154,7 @@ Porte : zéro duplication ni perte d'objet en fuzzing. Ordre de travail, du plus
    
    Vérifié en jeu : 4 bûches donnent 2 coffres en un peu plus de 6 s (fabricateur niveau 1). Casser le fabricateur fait tomber ses 2 clés, sans doublon. Une commande en cours reprend exactement où elle en était après un redémarrage : le niveau se sauvegarde dès qu'une commande avance (`TickReport::orders_changed`).
 3. **PC, onglet programmes** (fait) : écrire une recette d'établi sur une clé USB vierge. Les onglets prennent la place du titre ; l'écran écrit lui-même « Inventaire ». Vérifié en jeu : une bûche dans la grille donne « 4 planches », la clé écrite fait ses planches dans un fabricateur.
-4. **PC, onglet craft** : demander N objets, voir le plan ou les manques, confirmer ; suivre et annuler les commandes. Filtre « fabricable » dans le stock.
+4. **PC, onglets craft et état** (fait) : demander N objets, voir le plan ou les manques, confirmer ; suivre et annuler les commandes. Objets fabricables et filtre dans le stock. Vérifié en jeu : Ctrl + clic sur les coffres, quantité 2, plan « Prêt (19 Mo) » avec ses quatre lignes, commande lancée puis visible dans État ; une commande de 8 coffres annulée au bouton rend tout au stock (3 bûches déjà en planches).
 5. **Automate et crafts à probabilité** : programmes de traitement pour les machines d'autres mods.
 6. **Planificateur** : règles « quand … alors … ».
 7. **Port de sortie** : commander ce qui manque pour tenir un niveau.

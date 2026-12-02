@@ -1,24 +1,77 @@
 //! Le terminal côté client : le stock reçu du serveur, la recherche, le tri et le défilement
 //! (spec 10). Le serveur ne sait rien de l'affichage ; le client trie et cherche lui-même.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
 
 use mod_api::{ClientHost, Compound, Host, ItemStack, Tag};
 
-use crate::net::{ProgramUpdate, TerminalUpdate};
+use crate::net::{CraftUpdate, ProgramUpdate, StatusUpdate, TerminalUpdate};
 
 /// L'onglet ouvert du terminal (spec 10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
     #[default]
     Stock,
+    /// Demander une fabrication et voir son plan.
+    Craft,
     /// Écrire une recette d'établi sur une clé USB.
     Programs,
+    /// L'énergie du réseau et ses commandes en cours.
+    Status,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 2] = [Tab::Stock, Tab::Programs];
+    pub const ALL: [Tab; 4] = [Tab::Stock, Tab::Craft, Tab::Programs, Tab::Status];
+}
+
+/// Ce que la grille du stock montre (spec 10, filtre « en stock » ou « fabricable »).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    /// Ce qui est en stock, et ce qui se fabrique.
+    #[default]
+    All,
+    InStock,
+    Craftable,
+}
+
+impl Filter {
+    pub fn next(self) -> Filter {
+        match self {
+            Filter::All => Filter::InStock,
+            Filter::InStock => Filter::Craftable,
+            Filter::Craftable => Filter::All,
+        }
+    }
+
+    /// La lettre du bouton.
+    pub fn label(self) -> &'static str {
+        match self {
+            Filter::All => "*",
+            Filter::InStock => "S",
+            Filter::Craftable => "F",
+        }
+    }
+}
+
+/// L'onglet craft : l'objet choisi, la quantité tapée, et le dernier plan reçu.
+#[derive(Clone, Debug, Default)]
+pub struct CraftView {
+    /// L'objet choisi.
+    pub stack: Option<ItemStack>,
+    pub amount: u64,
+    /// Où en est le plan (voir `crafting::PlanState`).
+    pub status: u8,
+    pub lines: Vec<(ItemStack, u64, u8)>,
+    pub ram: u64,
+}
+
+/// L'onglet état.
+#[derive(Clone, Debug, Default)]
+pub struct StatusView {
+    pub energy: u64,
+    /// (numéro, objet, quantité, état, crafts restants).
+    pub orders: Vec<(u64, ItemStack, u64, u8, u64)>,
 }
 
 /// La grille de l'onglet programmes, telle que le serveur l'a envoyée.
@@ -85,6 +138,11 @@ struct State {
     pub scroll: u32,
     pub tab: Tab,
     pub draft: Draft,
+    pub filter: Filter,
+    /// Les types que le réseau sait fabriquer.
+    craftable: HashSet<u32>,
+    pub craft: CraftView,
+    pub status: StatusView,
 }
 
 /// Ce qu'une case de la grille montre.
@@ -93,6 +151,8 @@ pub struct Cell {
     pub stack: ItemStack,
     pub count: u64,
     pub name: String,
+    /// Le réseau sait le fabriquer.
+    pub craftable: bool,
 }
 
 #[derive(Default)]
@@ -126,6 +186,72 @@ impl TerminalClient {
                 state.counts.insert(key, count);
             }
         }
+        if let Some(craftable) = update.craftable {
+            state.craftable = craftable.into_iter().collect();
+        }
+        state.dirty = true;
+    }
+
+    /// Le plan de l'onglet craft, envoyé par le serveur. La quantité tapée reste celle du client.
+    pub fn apply_craft(&self, host: &mut dyn ClientHost, update: CraftUpdate) {
+        let host: &dyn ClientHost = host;
+        let lines = update
+            .lines
+            .iter()
+            .filter_map(|(nbt, amount, kind)| Some((decode_stack(host, nbt)?, *amount, *kind)))
+            .collect();
+        let mut state = self.state();
+        state.craft.status = update.status;
+        state.craft.lines = lines;
+        state.craft.ram = update.ram;
+        if let Some(stack) = update.selected.as_deref().and_then(|nbt| decode_stack(host, nbt)) {
+            state.craft.stack = Some(stack);
+        }
+    }
+
+    /// L'onglet état, envoyé par le serveur.
+    pub fn apply_status(&self, host: &mut dyn ClientHost, update: StatusUpdate) {
+        let host: &dyn ClientHost = host;
+        let orders = update
+            .orders
+            .iter()
+            .filter_map(|order| Some((order.id, decode_stack(host, &order.nbt)?, order.amount, order.state, order.remaining)))
+            .collect();
+        self.state().status = StatusView { energy: update.energy, orders };
+    }
+
+    pub fn craft(&self) -> CraftView {
+        self.state().craft.clone()
+    }
+
+    pub fn status(&self) -> StatusView {
+        self.state().status.clone()
+    }
+
+    /// Choisit l'objet à fabriquer (une case du stock) : l'onglet craft s'ouvre, quantité 1.
+    pub fn select(&self, key: u32) {
+        let mut state = self.state();
+        let stack = state.entries.get(&key).map(|entry| entry.stack.clone());
+        state.craft = CraftView { stack, amount: 1, ..CraftView::default() };
+        state.tab = Tab::Craft;
+        state.focused = false;
+    }
+
+    /// Change la quantité demandée : le plan affiché ne vaut plus.
+    pub fn add_amount(&self, delta: i64) {
+        let mut state = self.state();
+        state.craft.amount = state.craft.amount.saturating_add_signed(delta).clamp(1, crate::terminal::MAX_AMOUNT);
+        state.craft.status = 0;
+        state.craft.lines.clear();
+    }
+
+    pub fn filter(&self) -> Filter {
+        self.state().filter
+    }
+
+    pub fn next_filter(&self) {
+        let mut state = self.state();
+        state.filter = state.filter.next();
         state.dirty = true;
     }
 
@@ -181,6 +307,7 @@ impl TerminalClient {
                     stack: entry.stack.clone(),
                     count: state.counts.get(key).copied().unwrap_or(0),
                     name: entry.name.clone(),
+                    craftable: state.craftable.contains(key),
                 })
             })
             .collect();
@@ -236,6 +363,13 @@ impl TerminalClient {
     }
 }
 
+/// Un objet reçu en NBT réseau, avec sa quantité.
+fn decode_stack(host: &dyn ClientHost, bytes: &[u8]) -> Option<ItemStack> {
+    let (Tag::Compound(nbt), _) = Tag::from_network_bytes(bytes, None).ok()? else { return None };
+    let host: &dyn Host = host;
+    ItemStack::from_nbt(host, &nbt)
+}
+
 fn decode_entry(host: &dyn ClientHost, bytes: &[u8]) -> Option<Entry> {
     let (tag, _) = Tag::from_network_bytes(bytes, None).ok()?;
     let Tag::Compound(nbt) = tag else { return None };
@@ -264,10 +398,13 @@ fn rebuild(state: &mut State) {
         }
         None => (None, query.as_str()),
     };
-    let mut view: Vec<u32> = state
-        .counts
-        .keys()
-        .copied()
+    let shown: HashSet<u32> = match state.filter {
+        Filter::All => state.counts.keys().chain(&state.craftable).copied().collect(),
+        Filter::InStock => state.counts.keys().copied().collect(),
+        Filter::Craftable => state.craftable.clone(),
+    };
+    let mut view: Vec<u32> = shown
+        .into_iter()
         .filter(|key| {
             let Some(entry) = state.entries.get(key) else { return false };
             namespace.is_none_or(|ns| entry.namespace.starts_with(ns))
@@ -276,9 +413,10 @@ fn rebuild(state: &mut State) {
         .collect();
     let entries = &state.entries;
     let counts = &state.counts;
+    let count = |key: &u32| counts.get(key).copied().unwrap_or(0);
     let name = |key: &u32| entries.get(key).map_or("", |entry| entry.lower.as_str());
     match state.sort {
-        Sort::Count => view.sort_by(|a, b| counts[b].cmp(&counts[a]).then_with(|| name(a).cmp(name(b))).then(a.cmp(b))),
+        Sort::Count => view.sort_by(|a, b| count(b).cmp(&count(a)).then_with(|| name(a).cmp(name(b))).then(a.cmp(b))),
         Sort::Name => view.sort_by(|a, b| name(a).cmp(name(b)).then(a.cmp(b))),
         Sort::Mod => view.sort_by(|a, b| {
             let ns = |key: &u32| entries.get(key).map_or("", |entry| entry.namespace.as_str());

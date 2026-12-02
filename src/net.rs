@@ -29,6 +29,8 @@ pub struct TerminalUpdate {
     pub types: Vec<(u32, Vec<u8>)>,
     /// (type, quantité) ; 0 retire le type de la grille.
     pub counts: Vec<(u32, u64)>,
+    /// Les types que le réseau sait fabriquer, quand la liste a changé.
+    pub craftable: Option<Vec<u32>>,
 }
 
 impl PayloadCodec for TerminalUpdate {
@@ -42,6 +44,10 @@ impl PayloadCodec for TerminalUpdate {
             VarInt(*key as i32).encode(out);
             VarLong(i64::try_from(*count).unwrap_or(i64::MAX)).encode(out);
         });
+        out.bool(self.craftable.is_some());
+        if let Some(craftable) = &self.craftable {
+            out.list(craftable, MAX_ENTRIES, |out, key| VarInt(*key as i32).encode(out));
+        }
     }
 
     fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
@@ -55,11 +61,12 @@ impl PayloadCodec for TerminalUpdate {
             let count = VarLong::decode(input)?.0.max(0) as u64;
             Ok((key, count))
         })?;
-        Ok(TerminalUpdate { reset, types, counts })
+        let craftable = if input.bool()? { Some(input.list(MAX_ENTRIES, |input| Ok(VarInt::decode(input)?.0 as u32))?) } else { None };
+        Ok(TerminalUpdate { reset, types, counts, craftable })
     }
 
     fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
-        payload_schema_leaf("nexus:terminal_update/1")
+        payload_schema_leaf("nexus:terminal_update/2")
     }
 }
 
@@ -159,6 +166,121 @@ impl PayloadCodec for ProgramUpdate {
     }
 }
 
+/// L'onglet craft : l'objet choisi, la quantité, et le plan calculé.
+#[derive(Debug, Default)]
+pub struct CraftUpdate {
+    /// L'objet choisi, en NBT réseau.
+    pub selected: Option<Vec<u8>>,
+    pub amount: u64,
+    /// Où en est le plan (voir `crafting::PlanState`).
+    pub status: u8,
+    /// Les lignes du plan : (objet, quantité, sorte : 0 pris au stock, 1 fabriqué, 2 manque).
+    pub lines: Vec<(Vec<u8>, u64, u8)>,
+    /// La RAM du plan, en Mo.
+    pub ram: u64,
+}
+
+/// Lignes d'un plan ou commandes au plus par paquet.
+const MAX_LINES: usize = 256;
+
+impl PayloadCodec for CraftUpdate {
+    fn encode(&self, out: &mut PayloadWriter) {
+        out.bool(self.selected.is_some());
+        if let Some(nbt) = &self.selected {
+            out.bytes(nbt, MAX_NBT);
+        }
+        VarLong(i64::try_from(self.amount).unwrap_or(i64::MAX)).encode(out);
+        VarInt(i32::from(self.status)).encode(out);
+        out.list(&self.lines, MAX_LINES, |out, (nbt, amount, kind)| {
+            out.bytes(nbt, MAX_NBT);
+            VarLong(i64::try_from(*amount).unwrap_or(i64::MAX)).encode(out);
+            VarInt(i32::from(*kind)).encode(out);
+        });
+        VarLong(i64::try_from(self.ram).unwrap_or(i64::MAX)).encode(out);
+    }
+
+    fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
+        let selected = if input.bool()? { Some(input.bytes(MAX_NBT)?.to_vec()) } else { None };
+        let amount = VarLong::decode(input)?.0.max(0) as u64;
+        let status = u8::try_from(VarInt::decode(input)?.0).unwrap_or(0);
+        let lines = input.list(MAX_LINES, |input| {
+            let nbt = input.bytes(MAX_NBT)?.to_vec();
+            let amount = VarLong::decode(input)?.0.max(0) as u64;
+            let kind = u8::try_from(VarInt::decode(input)?.0).unwrap_or(0);
+            Ok((nbt, amount, kind))
+        })?;
+        let ram = VarLong::decode(input)?.0.max(0) as u64;
+        Ok(CraftUpdate { selected, amount, status, lines, ram })
+    }
+
+    fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
+        payload_schema_leaf("nexus:craft_update/1")
+    }
+}
+
+/// Une commande dans l'onglet état.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OrderLine {
+    pub id: u64,
+    pub nbt: Vec<u8>,
+    pub amount: u64,
+    /// Voir `crafting::order_state`.
+    pub state: u8,
+    /// Crafts qui restent à faire.
+    pub remaining: u64,
+}
+
+/// L'onglet état : la réserve d'énergie du réseau et ses commandes.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct StatusUpdate {
+    pub energy: u64,
+    pub orders: Vec<OrderLine>,
+}
+
+impl PayloadCodec for StatusUpdate {
+    fn encode(&self, out: &mut PayloadWriter) {
+        VarLong(i64::try_from(self.energy).unwrap_or(i64::MAX)).encode(out);
+        out.list(&self.orders, MAX_LINES, |out, order| {
+            VarLong(order.id as i64).encode(out);
+            out.bytes(&order.nbt, MAX_NBT);
+            VarLong(i64::try_from(order.amount).unwrap_or(i64::MAX)).encode(out);
+            VarInt(i32::from(order.state)).encode(out);
+            VarLong(i64::try_from(order.remaining).unwrap_or(i64::MAX)).encode(out);
+        });
+    }
+
+    fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
+        let energy = VarLong::decode(input)?.0.max(0) as u64;
+        let orders = input.list(MAX_LINES, |input| {
+            let id = VarLong::decode(input)?.0 as u64;
+            let nbt = input.bytes(MAX_NBT)?.to_vec();
+            let amount = VarLong::decode(input)?.0.max(0) as u64;
+            let state = u8::try_from(VarInt::decode(input)?.0).unwrap_or(0);
+            let remaining = VarLong::decode(input)?.0.max(0) as u64;
+            Ok(OrderLine { id, nbt, amount, state, remaining })
+        })?;
+        Ok(StatusUpdate { energy, orders })
+    }
+
+    fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
+        payload_schema_leaf("nexus:status_update/1")
+    }
+}
+
+static CRAFT: OnceLock<ToClient<CraftUpdate>> = OnceLock::new();
+
+/// Le canal de l'onglet craft, une fois enregistré.
+pub fn craft() -> Option<&'static ToClient<CraftUpdate>> {
+    CRAFT.get()
+}
+
+static STATUS: OnceLock<ToClient<StatusUpdate>> = OnceLock::new();
+
+/// Le canal de l'onglet état, une fois enregistré.
+pub fn status() -> Option<&'static ToClient<StatusUpdate>> {
+    STATUS.get()
+}
+
 static PROGRAM: OnceLock<ToClient<ProgramUpdate>> = OnceLock::new();
 
 /// Le canal de la grille de programme vers le terminal, une fois enregistré.
@@ -183,6 +305,22 @@ pub fn terminal() -> Option<&'static ToClient<TerminalUpdate>> {
 pub fn register(r: &mut dyn Registrar, client: Arc<TerminalClient>, port_client: Arc<PortClient>) {
     let mut payloads = r.payload_handlers();
     let mut view = payloads.registrar("1");
+    let craft_client = client.clone();
+    let token = view.play_to_client_typed::<CraftUpdate>(PayloadId("nexus:craft_update".into()), move |update, cx| {
+        if let Ok(host) = cx.client_host() {
+            craft_client.apply_craft(host, update);
+        }
+        Ok(())
+    });
+    let _ = CRAFT.set(token);
+    let status_client = client.clone();
+    let token = view.play_to_client_typed::<StatusUpdate>(PayloadId("nexus:status_update".into()), move |update, cx| {
+        if let Ok(host) = cx.client_host() {
+            status_client.apply_status(host, update);
+        }
+        Ok(())
+    });
+    let _ = STATUS.set(token);
     let draft_client = client.clone();
     let token = view.play_to_client_typed::<ProgramUpdate>(PayloadId("nexus:program_update".into()), move |update, cx| {
         if let Ok(host) = cx.client_host() {

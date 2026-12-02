@@ -14,6 +14,7 @@ use nexus_engine::Pos;
 
 use crate::items;
 use crate::fabricator;
+use crate::crafting;
 use crate::programs;
 use crate::terminal_client;
 use crate::port::{self, PortAction, PortClient};
@@ -290,16 +291,46 @@ impl BlockEntityPart for PcPart {
         let (cells, scroll, max_scroll) = self.client.cells(layout.columns, layout.rows);
         let (search, focused) = self.client.search();
         let draft = self.client.draft();
+        let craft = self.client.craft();
+        let status = self.client.status();
         let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
         let notice = programs::Notice::text(draft.notice).map(|(key, fallback)| tr(key, fallback)).unwrap_or_default();
+        let kinds = [tr("nexus.craft.from_stock", "stock"), tr("nexus.craft.made", "fabriqué"), tr("nexus.craft.lacking", "manque")];
+        let plan_lines = craft
+            .lines
+            .iter()
+            .map(|(stack, amount, kind)| {
+                let label = kinds.get(usize::from(*kind)).cloned().unwrap_or_default();
+                (format!("{} × {} ({label})", full_count(*amount), host.hover_name(stack)), *kind)
+            })
+            .collect();
+        let mut plan = crafting::plan_text(craft.status).map(|(key, fallback)| tr(key, fallback)).unwrap_or_default();
+        if craft.status == crafting::plan_state::READY {
+            plan = format!("{plan} ({} Mo)", full_count(craft.ram));
+        }
+        let orders = status
+            .orders
+            .iter()
+            .map(|(id, stack, amount, state, remaining)| {
+                let (key, fallback) = crafting::order_text(*state);
+                format!("n°{id} : {} × {} — {}, {remaining}", full_count(*amount), host.hover_name(stack), tr(key, fallback))
+            })
+            .collect();
         let labels = terminal::Labels {
             inventory: tr("container.inventory", "Inventaire"),
             write: tr("nexus.terminal.write", "Écrire"),
             clear: tr("nexus.terminal.clear", "Vider"),
             notice,
+            compute: tr("nexus.craft.compute", "Calculer"),
+            launch: tr("nexus.craft.launch", "Lancer"),
+            plan,
+            pick: tr("nexus.craft.pick", "Choisis un objet « + » dans le stock"),
+            plan_lines,
+            energy: format!("{} : {} FE", tr("nexus.status.energy", "Énergie"), full_count(status.energy)),
+            orders,
         };
         let icon = |id: &str| mod_api::Identifier::parse(id).ok().and_then(|id| host.item_key(&id)).and_then(|key| ItemStack::new(key, 1));
-        let tab_icons = [icon("minecraft:chest"), icon("nexus:usb_key")];
+        let tab_icons = [icon("minecraft:chest"), icon("minecraft:crafting_table"), icon("nexus:usb_key"), icon("minecraft:comparator")];
         let view = View {
             tab: self.client.tab(),
             tab_icons: &tab_icons,
@@ -311,26 +342,46 @@ impl BlockEntityPart for PcPart {
             scroll,
             max_scroll,
             draft: &draft,
+            filter: self.client.filter(),
+            craft: &craft,
+            status: &status,
         };
         terminal::draw(layout, event.draw, event.origin, &view);
     }
 
-    /// Un clic hors des emplacements : un onglet ; dans le stock, la recherche, le tri, la barre
-    /// de défilement ou une case de la grille ; dans les programmes, une case de la grille
-    /// d'établi ou un bouton. Ce qui touche au serveur devient un bouton du menu.
+    /// Un clic hors des emplacements : un onglet, puis ce que montre l'onglet ouvert. Ce qui
+    /// touche au serveur devient un bouton du menu. Dans le stock, un objet qu'on ne fait que
+    /// fabriquer (ou Ctrl + clic sur un objet fabricable) ouvre l'onglet craft.
     fn screen_click(&self, host: &dyn ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
         let layout = Layout::of(host);
         let hit = layout.hit(event.at, self.client.tab());
         self.client.focus(hit == Hit::Search);
         match hit {
-            Hit::Search | Hit::Nothing | Hit::Result => None,
+            Hit::Search | Hit::Nothing | Hit::Result | Hit::PlanLine(_) | Hit::Order(_) => None,
             Hit::Tab(tab) => {
                 self.client.set_tab(tab);
+                None
+            }
+            Hit::Filter => {
+                self.client.next_filter();
                 None
             }
             Hit::DraftCell(index) => Action::DraftCell(index).id(),
             Hit::Write => Action::Write.id(),
             Hit::ClearDraft => Action::ClearDraft.id(),
+            Hit::Amount(delta) => {
+                self.client.add_amount(delta);
+                None
+            }
+            Hit::Compute => {
+                let amount = self.client.craft().amount;
+                Action::Compute(u32::try_from(amount).unwrap_or(u32::MAX)).id()
+            }
+            Hit::Launch => Action::Launch.id(),
+            Hit::CancelOrder(index) => {
+                let order = self.client.status().orders.get(index).map(|(id, ..)| *id)?;
+                Action::CancelOrder(u32::try_from(order).ok()?).id()
+            }
             Hit::Sort => {
                 self.client.next_sort();
                 None
@@ -344,6 +395,11 @@ impl BlockEntityPart for PcPart {
                 let (cells, ..) = self.client.cells(layout.columns, layout.rows);
                 let action = match cells.get(index as usize) {
                     None => Action::Deposit,
+                    Some(cell) if cell.craftable && (cell.count == 0 || host.modifiers().control()) => {
+                        self.client.select(cell.key);
+                        Action::Select(cell.key)
+                    }
+                    Some(cell) if cell.count == 0 => return None,
                     Some(cell) if host.modifiers().shift() => Action::TakeToInventory(cell.key),
                     Some(cell) if event.right => Action::TakeHalf(cell.key),
                     Some(cell) => Action::TakeStack(cell.key),
@@ -362,11 +418,21 @@ impl BlockEntityPart for PcPart {
                 if let Some(cell) = cells.get(index as usize) {
                     event.lines.push(cell.name.clone());
                     event.lines.push(format!("× {}", full_count(cell.count)));
+                    if cell.craftable {
+                        event.lines.push(tr("nexus.craft.craftable", "Fabricable : clic (Ctrl + clic s'il y en a)"));
+                    }
                 }
             }
             Hit::Tab(tab) => event.lines.push(match tab {
                 terminal_client::Tab::Stock => tr("nexus.terminal.tab.stock", "Stock"),
+                terminal_client::Tab::Craft => tr("nexus.terminal.tab.craft", "Craft"),
                 terminal_client::Tab::Programs => tr("nexus.terminal.tab.programs", "Programmes"),
+                terminal_client::Tab::Status => tr("nexus.terminal.tab.status", "État"),
+            }),
+            Hit::Filter => event.lines.push(match self.client.filter() {
+                terminal_client::Filter::All => tr("nexus.terminal.filter.all", "Tout : en stock et fabricable"),
+                terminal_client::Filter::InStock => tr("nexus.terminal.filter.stock", "En stock"),
+                terminal_client::Filter::Craftable => tr("nexus.terminal.filter.craftable", "Fabricable"),
             }),
             Hit::DraftCell(index) => {
                 if let Some(stack) = self.client.draft().grid.get(index as usize).cloned().flatten() {
@@ -381,6 +447,15 @@ impl BlockEntityPart for PcPart {
                 }
             }
             Hit::Write => event.lines.push(tr("nexus.program.write_help", "Écrit la recette sur une clé vierge de l'inventaire")),
+            Hit::CancelOrder(_) => event.lines.push(tr("nexus.order.cancel", "Annuler : tout revient au stock")),
+            Hit::Order(index) => {
+                if let Some((id, stack, amount, state, remaining)) = self.client.status().orders.get(index) {
+                    let (key, fallback) = crafting::order_text(*state);
+                    event.lines.push(format!("n°{id} : {} × {}", full_count(*amount), host.hover_name(stack)));
+                    event.lines.push(tr(key, fallback));
+                    event.lines.push(format!("{} : {remaining}", tr("nexus.order.remaining", "Crafts restants")));
+                }
+            }
             _ => {}
         }
     }

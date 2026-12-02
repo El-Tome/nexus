@@ -144,6 +144,11 @@ impl Order {
         &self.steps
     }
 
+    /// Les exécutions qui restent à faire, envoyées ou non.
+    pub fn remaining(&self) -> u128 {
+        self.steps.iter().map(|step| step.waiting + step.running).sum()
+    }
+
     fn finished(&self) -> bool {
         self.steps.iter().all(|step| step.waiting == 0 && step.running == 0)
     }
@@ -335,6 +340,27 @@ impl Engine {
     pub fn network_programs(&mut self, id: DeviceId) -> Vec<Program> {
         self.refresh_for_reading();
         self.topology.network_index(id).map(|network| self.programs_of(network)).unwrap_or_default()
+    }
+
+    /// Ce que le réseau de cet appareil sait fabriquer : le produit de chacun de ses programmes,
+    /// sans doublon, dans l'ordre des clés.
+    pub fn network_products(&mut self, id: DeviceId) -> Vec<ResourceKey> {
+        let mut products: Vec<ResourceKey> = self.network_programs(id).iter().map(|program| program.product().0).collect();
+        products.sort_unstable();
+        products.dedup();
+        products
+    }
+
+    /// Les commandes du réseau de cet appareil : celles dont la baie y est.
+    pub fn network_orders(&mut self, id: DeviceId) -> Vec<OrderId> {
+        self.refresh_for_reading();
+        let Some(network) = self.topology.network_index(id) else { return Vec::new() };
+        self.craft
+            .orders
+            .iter()
+            .filter(|(_, order)| self.topology.network_index(order.rack) == Some(network))
+            .map(|(&order, _)| order)
+            .collect()
     }
 
     fn programs_of(&self, network: usize) -> Vec<Program> {

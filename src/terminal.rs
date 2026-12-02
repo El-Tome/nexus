@@ -4,8 +4,11 @@
 //! Nexus dessine par-dessus les onglets, puis celui qui est ouvert :
 //! - stock : la recherche, la grille du stock et sa barre de défilement. La grille n'est pas
 //!   faite d'emplacements : c'est une liste que le serveur tient à jour ;
+//! - craft : l'objet choisi dans le stock, la quantité, le plan calculé par le serveur (ce qui
+//!   sera pris au stock, fabriqué, ou ce qui manque) et le bouton qui lance la commande ;
 //! - programmes : une grille d'établi fantôme (un clic y copie l'objet porté, sans le prendre),
-//!   la recette qu'elle donne et le bouton qui l'écrit sur une clé USB vierge de l'inventaire.
+//!   la recette qu'elle donne et le bouton qui l'écrit sur une clé USB vierge de l'inventaire ;
+//! - état : la réserve d'énergie du réseau et ses commandes, chacune avec son bouton d'annulation.
 //!
 //! Le seul emplacement du menu est la case de dépôt, à droite de la barre d'outils : ce qu'on y
 //! met (à la main ou par maj + clic) entre dans le réseau à la cadence du PC.
@@ -13,7 +16,11 @@
 use mod_api::client::hud_layout::PoseOp;
 use mod_api::{DrawContext, GuiDraw, Host, ItemStack, Screen, Text};
 
-use crate::terminal_client::{short_count, Cell, Draft, Sort, Tab};
+use crate::crafting::line_kind;
+use crate::terminal_client::{short_count, Cell, CraftView, Draft, Filter, Sort, StatusView, Tab};
+
+/// La quantité max d'une demande : ce qui tient dans un bouton du menu.
+pub const MAX_AMOUNT: u64 = (1 << 27) - 1;
 
 /// Le menu déclaré dans `data/nexus/horizon/menu/terminal.json`.
 pub const MENU: &str = "nexus:terminal";
@@ -112,13 +119,66 @@ impl Layout {
         [GRID_X + self.columns as f32 * CELL + 4.0, GRID_Y, SCROLLBAR_WIDTH, self.rows as f32 * CELL]
     }
 
+    /// La recherche, à droite ; elle rétrécit pour laisser la place aux onglets et aux boutons.
     fn search(&self) -> [f32; 4] {
-        [self.width() - 7.0 - SEARCH_WIDTH, 4.0, SEARCH_WIDTH, 11.0]
+        let tabs_end = GRID_X + Tab::ALL.len() as f32 * (TAB + 2.0);
+        let x = (self.width() - 7.0 - SEARCH_WIDTH).max(tabs_end + 28.0);
+        [x, 4.0, self.width() - 7.0 - x, 11.0]
     }
 
     fn sort_button(&self) -> [f32; 4] {
         let [x, ..] = self.search();
         [x - 14.0, 3.0, 12.0, 12.0]
+    }
+
+    fn filter_button(&self) -> [f32; 4] {
+        let [x, ..] = self.sort_button();
+        [x - 14.0, 3.0, 12.0, 12.0]
+    }
+
+    // --- Onglet craft : une ligne pour l'objet, une pour la quantité, une pour les boutons, puis
+    // le plan.
+
+    fn selected_cell(&self) -> [f32; 2] {
+        [GRID_X, GRID_Y]
+    }
+
+    /// Les boutons de quantité : −64, −1, +1, +64.
+    fn amount_button(&self, index: usize) -> [f32; 4] {
+        let x = [GRID_X, GRID_X + 22.0, GRID_X + 92.0, GRID_X + 114.0][index];
+        [x, GRID_Y + 20.0, 20.0, 14.0]
+    }
+
+    fn amount_text(&self) -> [f32; 2] {
+        [GRID_X + 46.0, GRID_Y + 23.0]
+    }
+
+    fn compute_button(&self) -> [f32; 4] {
+        [GRID_X, GRID_Y + 37.0, 50.0, 14.0]
+    }
+
+    fn launch_button(&self) -> [f32; 4] {
+        [GRID_X + 52.0, GRID_Y + 37.0, 50.0, 14.0]
+    }
+
+    /// Les lignes du plan qui tiennent sous les boutons.
+    fn plan_lines(&self) -> usize {
+        ((self.rows as f32 * CELL - 54.0) / 10.0).max(0.0) as usize
+    }
+
+    // --- Onglet état : la réserve d'énergie, puis une commande par ligne.
+
+    fn order_row(&self, index: usize) -> [f32; 4] {
+        [GRID_X, GRID_Y + 12.0 + index as f32 * CELL, self.columns as f32 * CELL, CELL]
+    }
+
+    fn order_rows(&self) -> usize {
+        ((self.rows as f32 * CELL - 12.0) / CELL).max(0.0) as usize
+    }
+
+    fn cancel_button(&self, index: usize) -> [f32; 4] {
+        let [x, y, w, _] = self.order_row(index);
+        [x + w - 14.0, y + 3.0, 12.0, 12.0]
     }
 
     fn tab_button(&self, index: usize) -> [f32; 4] {
@@ -148,6 +208,28 @@ impl Layout {
         if let Some(index) = (0..Tab::ALL.len()).find(|&index| inside(self.tab_button(index))) {
             return Hit::Tab(Tab::ALL[index]);
         }
+        if tab == Tab::Craft {
+            let delta = [-64, -1, 1, 64];
+            return if let Some(index) = (0..4).find(|&index| inside(self.amount_button(index))) {
+                Hit::Amount(delta[index])
+            } else if inside(self.compute_button()) {
+                Hit::Compute
+            } else if inside(self.launch_button()) {
+                Hit::Launch
+            } else if let Some(line) = (0..self.plan_lines()).find(|&line| {
+                inside([GRID_X, GRID_Y + 54.0 + line as f32 * 10.0, self.columns as f32 * CELL, 10.0])
+            }) {
+                Hit::PlanLine(line)
+            } else {
+                Hit::Nothing
+            };
+        }
+        if tab == Tab::Status {
+            return match (0..self.order_rows()).find(|&index| inside(self.cancel_button(index))) {
+                Some(index) => Hit::CancelOrder(index),
+                None => (0..self.order_rows()).find(|&index| inside(self.order_row(index))).map_or(Hit::Nothing, Hit::Order),
+            };
+        }
         if tab == Tab::Programs {
             let cell = |[x, y]: [f32; 2]| [x, y, CELL, CELL];
             return if let Some(index) = (0..9).find(|&index| inside(cell(self.draft_cell(index)))) {
@@ -166,6 +248,8 @@ impl Layout {
             Hit::Search
         } else if inside(self.sort_button()) {
             Hit::Sort
+        } else if inside(self.filter_button()) {
+            Hit::Filter
         } else if inside(self.scrollbar()) {
             let [_, y, _, h] = self.scrollbar();
             Hit::Scrollbar(((at[1] - y) / h).clamp(0.0, 1.0))
@@ -193,11 +277,22 @@ pub enum Hit {
     Result,
     Write,
     ClearDraft,
+    /// Le filtre du stock : tout, en stock, fabricable.
+    Filter,
+    /// Un bouton de quantité de l'onglet craft.
+    Amount(i64),
+    Compute,
+    Launch,
+    /// Une ligne du plan affiché.
+    PlanLine(usize),
+    /// La commande affichée à cette ligne de l'onglet état, ou son bouton d'annulation.
+    Order(usize),
+    CancelOrder(usize),
     Nothing,
 }
 
 /// Ce que le joueur demande au serveur, codé dans l'identifiant d'un bouton du menu
-/// (`menu_button`) : 4 bits d'action, 28 bits de type.
+/// (`menu_button`) : 4 bits d'action, 27 bits de type ou de quantité.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Ranger la pile portée par la souris.
@@ -214,9 +309,18 @@ pub enum Action {
     ClearDraft,
     /// Écrire la recette de la grille sur une clé USB vierge de l'inventaire.
     Write,
+    /// Choisir ce type pour l'onglet craft.
+    Select(u32),
+    /// Calculer le plan de l'objet choisi, pour cette quantité.
+    Compute(u32),
+    /// Lancer la commande du plan calculé.
+    Launch,
+    /// Annuler cette commande.
+    CancelOrder(u32),
 }
 
-const KEY_BITS: u32 = 28;
+/// 27 bits de valeur : avec 4 bits d'action, l'identifiant reste positif.
+const KEY_BITS: u32 = 27;
 const KEY_MASK: u32 = (1 << KEY_BITS) - 1;
 
 impl Action {
@@ -229,6 +333,10 @@ impl Action {
             Action::DraftCell(index) => (4, index),
             Action::ClearDraft => (5, 0),
             Action::Write => (6, 0),
+            Action::Select(key) => (7, key),
+            Action::Compute(amount) => (8, amount),
+            Action::Launch => (9, 0),
+            Action::CancelOrder(order) => (10, order),
         };
         (key <= KEY_MASK).then(|| ((kind << KEY_BITS) | key) as i32)
     }
@@ -244,6 +352,10 @@ impl Action {
             4 if key < 9 => Some(Action::DraftCell(key)),
             5 => Some(Action::ClearDraft),
             6 => Some(Action::Write),
+            7 => Some(Action::Select(key)),
+            8 => Some(Action::Compute(key)),
+            9 => Some(Action::Launch),
+            10 => Some(Action::CancelOrder(key)),
             _ => None,
         }
     }
@@ -283,6 +395,18 @@ pub struct Labels {
     pub clear: String,
     /// Le message du serveur sur la grille de programme, déjà traduit.
     pub notice: String,
+    pub compute: String,
+    pub launch: String,
+    /// L'état du plan de l'onglet craft, déjà traduit.
+    pub plan: String,
+    /// Le conseil quand aucun objet n'est choisi.
+    pub pick: String,
+    /// Les lignes du plan, déjà écrites, avec leur sorte (voir `crafting::line_kind`).
+    pub plan_lines: Vec<(String, u8)>,
+    /// « Énergie : … FE ».
+    pub energy: String,
+    /// Le texte de chaque commande de l'onglet état, déjà traduit.
+    pub orders: Vec<String>,
 }
 
 /// Ce que l'écran montre : l'onglet ouvert, et pour le stock la recherche, le tri, les cases
@@ -299,6 +423,21 @@ pub struct View<'a> {
     pub scroll: u32,
     pub max_scroll: u32,
     pub draft: &'a Draft,
+    pub filter: Filter,
+    pub craft: &'a CraftView,
+    pub status: &'a StatusView,
+}
+
+/// Le texte coupé avec « … » pour tenir dans `width`.
+fn fit(draw: &mut dyn DrawContext, text: &str, width: f32) -> String {
+    if draw.text_width(text) <= width {
+        return text.to_owned();
+    }
+    let mut shown: String = text.to_owned();
+    while !shown.is_empty() && draw.text_width(&format!("{shown}…")) > width {
+        shown.pop();
+    }
+    format!("{shown}…")
 }
 
 fn button(draw: &mut dyn DrawContext, [x, y, w, h]: [f32; 4], label: &str, pressed: bool) {
@@ -323,7 +462,52 @@ pub fn draw(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: 
     draw.text(&view.labels.inventory, label, LABEL, false);
     match view.tab {
         Tab::Stock => draw_stock(layout, draw, origin, view),
+        Tab::Craft => draw_craft(layout, draw, origin, view),
         Tab::Programs => draw_programs(layout, draw, origin, view),
+        Tab::Status => draw_status(layout, draw, origin, view),
+    }
+}
+
+fn draw_craft(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
+    let at = |[x, y]: [f32; 2]| [origin[0] + x, origin[1] + y];
+    let Some(stack) = &view.craft.stack else {
+        draw.text(&view.labels.pick, at([GRID_X, GRID_Y + 4.0]), LABEL, false);
+        return;
+    };
+    let cell = at(layout.selected_cell());
+    slot_frame(draw, cell);
+    draw.gui_draw_item_with(stack, [cell[0] + 1.0, cell[1] + 1.0], Some(""));
+    for (index, label) in ["-64", "-1", "+1", "+64"].into_iter().enumerate() {
+        button(draw, offset(origin, layout.amount_button(index)), label, false);
+    }
+    let amount = view.craft.amount.to_string();
+    let [x, y] = at(layout.amount_text());
+    draw.text(&amount, [x + (44.0 - draw.text_width(&amount)) / 2.0, y], 0xFF00_0000, false);
+    button(draw, offset(origin, layout.compute_button()), &view.labels.compute, false);
+    button(draw, offset(origin, layout.launch_button()), &view.labels.launch, false);
+    let [x, y, w, _] = offset(origin, layout.launch_button());
+    draw.text(&view.labels.plan, [x + w + 4.0, y + 3.0], LABEL, false);
+    for (line, (text, kind)) in view.labels.plan_lines.iter().take(layout.plan_lines()).enumerate() {
+        let y = origin[1] + GRID_Y + 54.0 + line as f32 * 10.0;
+        let color = match *kind {
+            line_kind::MISSING => 0xFFAA_0000,
+            line_kind::MADE => 0xFF00_5F00,
+            _ => LABEL,
+        };
+        let text = fit(draw, text, layout.columns as f32 * CELL);
+        draw.text(&text, [origin[0] + GRID_X, y], color, false);
+    }
+}
+
+fn draw_status(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
+    draw.text(&view.labels.energy, [origin[0] + GRID_X, origin[1] + GRID_Y], LABEL, false);
+    for (index, (_, stack, ..)) in view.status.orders.iter().take(layout.order_rows()).enumerate() {
+        let [x, y, ..] = offset(origin, layout.order_row(index));
+        draw.gui_draw_item_with(stack, [x + 1.0, y + 1.0], Some(""));
+        let text = view.labels.orders.get(index).cloned().unwrap_or_default();
+        let text = fit(draw, &text, layout.columns as f32 * CELL - 20.0 - 16.0);
+        draw.text(&text, [x + 20.0, y + 5.0], LABEL, false);
+        button(draw, offset(origin, layout.cancel_button(index)), "x", false);
     }
 }
 
@@ -371,6 +555,7 @@ fn draw_stock(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view
     draw.fill([x, y, w, h], 0xFF37_3737);
     draw.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], 0xFFC6_C6C6);
     draw.text(view.sort.label(), [x + 3.0, y + 2.0], 0xFF40_4040, false);
+    button(draw, offset(origin, layout.filter_button()), view.filter.label(), false);
 
     for index in 0..layout.columns * layout.rows {
         let [cx, cy] = layout.cell(index);
@@ -378,7 +563,12 @@ fn draw_stock(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view
         slot_frame(draw, at);
         if let Some(cell) = view.cells.get(index as usize) {
             draw.gui_draw_item_with(&cell.stack, [at[0] + 1.0, at[1] + 1.0], Some(""));
-            small_count(draw, &short_count(cell.count), [at[0] + CELL - 1.0, at[1] + CELL - 1.0]);
+            // Un objet qu'on ne fait que fabriquer : « + » à la place de la quantité.
+            let count = if cell.count == 0 { "+".to_owned() } else { short_count(cell.count) };
+            small_count(draw, &count, [at[0] + CELL - 1.0, at[1] + CELL - 1.0]);
+            if cell.craftable && cell.count > 0 {
+                draw.fill([at[0] + 1.0, at[1] + 1.0, 2.0, 2.0], 0xFFFF_AA00);
+            }
         }
     }
 
@@ -389,4 +579,33 @@ fn draw_stock(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view
     let ratio = if view.max_scroll == 0 { 0.0 } else { view.scroll as f32 / view.max_scroll as f32 };
     let color = if view.max_scroll == 0 { 0xFF8B_8B8B } else { 0xFFC6_C6C6 };
     draw.fill([x + 1.0, y + 1.0 + (travel * ratio).round(), w - 2.0, thumb], color);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_action_survives_the_trip_as_a_positive_button_id() {
+        let biggest = (1 << KEY_BITS) - 1;
+        let actions = [
+            Action::Deposit,
+            Action::TakeStack(biggest),
+            Action::TakeHalf(7),
+            Action::TakeToInventory(9),
+            Action::DraftCell(8),
+            Action::ClearDraft,
+            Action::Write,
+            Action::Select(biggest),
+            Action::Compute(MAX_AMOUNT as u32),
+            Action::Launch,
+            Action::CancelOrder(biggest),
+        ];
+        for action in actions {
+            let id = action.id().expect("dans les bornes");
+            assert!(id >= 0, "{action:?} donne {id}");
+            assert_eq!(Action::from_id(id), Some(action));
+        }
+        assert_eq!(Action::Select(biggest + 1).id(), None);
+    }
 }

@@ -493,7 +493,11 @@ impl World {
         let opened = open_menu(host, click)?;
         if opened {
             let pos = Pos::new(click.pos[0], click.pos[1], click.pos[2]);
-            self.with_level(host.dimension(), |level| level.sessions.open(click.player, pos));
+            self.with_level(host.dimension(), |level| {
+                if let Some(plan) = level.sessions.open(click.player, pos) {
+                    level.engine.forget_plan(plan);
+                }
+            });
             // La grille de programme repart vide.
             programs::send(host, click.player, &programs::empty_grid(), programs::Notice::None);
         }
@@ -822,7 +826,9 @@ impl World {
     /// Le joueur a fermé un menu : s'il regardait un terminal, sa session s'arrête.
     pub fn close_terminal(&self, player: u128) {
         for level in self.levels.lock().expect("niveaux").values_mut() {
-            level.sessions.close(player);
+            if let Some(plan) = level.sessions.close(player) {
+                level.engine.forget_plan(plan);
+            }
         }
     }
 
@@ -871,6 +877,13 @@ impl World {
             self.program_action(host, player, action, carried.as_ref());
             return;
         }
+        if matches!(action, Action::Select(_) | Action::Compute(_) | Action::Launch | Action::CancelOrder(_)) {
+            self.with_level(host.dimension(), |level| {
+                level.sessions.craft_action(host, &mut level.engine, &level.items, player, action);
+                level.mark_dirty();
+            });
+            return;
+        }
         if let Some(stack) = carried.take() {
             *carried = self.deposit(host, pos, stack);
             return;
@@ -878,7 +891,14 @@ impl World {
         let dimension = host.dimension();
         let pos = Pos::new(pos[0], pos[1], pos[2]);
         let (key, half) = match action {
-            Action::Deposit | Action::DraftCell(_) | Action::ClearDraft | Action::Write => return,
+            Action::Deposit
+            | Action::DraftCell(_)
+            | Action::ClearDraft
+            | Action::Write
+            | Action::Select(_)
+            | Action::Compute(_)
+            | Action::Launch
+            | Action::CancelOrder(_) => return,
             Action::TakeStack(key) | Action::TakeToInventory(key) => (ResourceKey(key), false),
             Action::TakeHalf(key) => (ResourceKey(key), true),
         };
