@@ -1,13 +1,14 @@
 //! L'écran d'une baie (spec 6) : ses serveurs, et les supports de chaque serveur.
 //!
 //! Le client ne voit pas le moteur : la baie publie son état dans les données du menu (une valeur
-//! par emplacement de serveur, puis une par support : famille, niveau et remplissage). Les clics
+//! par emplacement de serveur, puis une par support : famille, niveau et remplissage ; pour un
+//! serveur de calcul, ses 2 processeurs puis ses 4 barrettes de RAM à la place). Les clics
 //! deviennent des boutons du menu, que le serveur applique avec la pile portée par la souris. La
 //! case d'insertion, à droite de la barre d'outils, range ce qu'on y pose (un serveur dans le
 //! premier emplacement libre, un support dans la première place libre d'un serveur).
 
 use mod_api::{DrawContext, Host, ItemStack, Screen};
-use nexus_engine::{Device, MediumFamily, ServerKind, Tier, SERVER_SLOT_MEDIA};
+use nexus_engine::{COMPUTE_PARTS, Device, MediumFamily, Part, Processor, RamStick, ServerKind, Tier, SERVER_SLOT_MEDIA};
 
 use crate::items;
 
@@ -85,7 +86,8 @@ impl Layout {
 pub enum RackAction {
     /// L'emplacement de serveur `n`.
     Server(usize),
-    /// La place de support `n` (serveur × 8 + support).
+    /// La place de support `n` (serveur × 8 + support) ; pour un serveur de calcul, la place de
+    /// pièce `support` (0 et 1 : processeurs ; 2 à 5 : barrettes).
     Medium(usize),
 }
 
@@ -127,12 +129,38 @@ fn server_of(code: i32) -> Option<ServerKind> {
     }
 }
 
+/// Le code d'une pièce dans les données du menu : 1 à 6 pour les processeurs, 7 à 10 pour les
+/// barrettes ; 0 pour une place libre.
+fn part_code(part: Option<Part>) -> i32 {
+    match part {
+        None => 0,
+        Some(Part::Processor(processor)) => 1 + processor.index() as i32,
+        Some(Part::Ram(stick)) => 7 + stick.index() as i32,
+    }
+}
+
+fn part_of(code: i32) -> Option<Part> {
+    let code = usize::try_from(code).ok()?;
+    match code {
+        1..=6 => Some(Part::Processor(Processor::ALL[code - 1])),
+        7..=10 => Some(Part::Ram(RamStick::ALL[code - 7])),
+        _ => None,
+    }
+}
+
 /// L'état d'une baie pour son écran : le serveur de chaque emplacement, puis pour chaque support
-/// sa famille et son niveau (4 bits) et son remplissage en pourcent (au-dessus).
+/// sa famille et son niveau (4 bits) et son remplissage en pourcent (au-dessus) ; pour un serveur
+/// de calcul, le code de chacune de ses pièces.
 pub fn data(device: &Device, balance: &nexus_engine::Balance) -> Vec<i32> {
     let mut data = vec![0; DATA_SLOTS];
     for (index, server) in device.servers().iter().enumerate().take(8) {
         data[index] = server_code(*server);
+        if *server == Some(ServerKind::Compute) {
+            for place in 0..COMPUTE_PARTS {
+                let part = device.parts().get(index * COMPUTE_PARTS + place).copied().flatten();
+                data[8 + index * SERVER_SLOT_MEDIA + place] = part_code(part);
+            }
+        }
     }
     for (index, medium) in device.slots().iter().enumerate().take(8 * SERVER_SLOT_MEDIA) {
         if let Some(medium) = medium {
@@ -177,6 +205,17 @@ pub fn draw(layout: Layout, host: &dyn Host, draw: &mut dyn DrawContext, origin:
         if let Some(stack) = kind.and_then(|kind| items::server_stack(host, kind, &[], &[])) {
             draw.item_stack(&stack, [cell[0] + 1.0, cell[1] + 1.0], 16.0);
         }
+        if kind == Some(ServerKind::Compute) {
+            for place in 0..COMPUTE_PARTS {
+                let cell = at(layout.medium_cell(server, place));
+                slot_frame(draw, cell);
+                let code = data.get(8 + server * SERVER_SLOT_MEDIA + place).copied().unwrap_or(0);
+                if let Some(stack) = part_of(code).and_then(|part| items::part_stack(host, part)) {
+                    draw.item_stack(&stack, [cell[0] + 1.0, cell[1] + 1.0], 16.0);
+                }
+            }
+            continue;
+        }
         let places = kind.map_or(0, ServerKind::media);
         for medium in 0..places {
             let cell = at(layout.medium_cell(server, medium));
@@ -203,6 +242,10 @@ fn medium_item(host: &dyn Host, family: MediumFamily, tier: Tier) -> Option<Item
 /// L'infobulle d'une case : le support et son remplissage.
 pub fn tooltip(layout: Layout, data: &[i32], at: [f32; 2], name: impl Fn(&ItemStack) -> String, host: &dyn Host) -> Vec<String> {
     match layout.hit(at) {
+        Some(RackAction::Medium(index)) if server_of(data.get(index / SERVER_SLOT_MEDIA).copied().unwrap_or(0)) == Some(ServerKind::Compute) => {
+            let part = part_of(data.get(8 + index).copied().unwrap_or(0));
+            part.and_then(|part| items::part_stack(host, part)).map(|stack| vec![name(&stack)]).unwrap_or_default()
+        }
         Some(RackAction::Medium(index)) => {
             let Some((family, tier, percent)) = data.get(8 + index).copied().and_then(medium_of) else { return Vec::new() };
             let Some(stack) = medium_item(host, family, tier) else { return Vec::new() };

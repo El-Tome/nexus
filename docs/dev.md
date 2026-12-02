@@ -65,6 +65,11 @@ Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s
 - **Disquettes** : clic droit sur un lecteur avec une disquette en main pour l'insérer, clic droit main vide pour éjecter la dernière. Une disquette éjectée, ou tombée d'un lecteur cassé, garde son contenu.
 - **Recettes** : à l'établi, dans `data/nexus/recipe/` (liste dans la spec, section 13). Chacune a un progrès dans `data/nexus/advancement/recipes/` qui la débloque dans le livre de recettes. Les niveaux 2 et 3 des supports se font avec un kit d'amélioration (`nexus:upgrade_kit_2` et `_3`) en `minecraft:crafting_transmute`, qui copie les composants : le contenu suit. Un data pack remplace une recette en fournissant un fichier de même chemin (`data/nexus/recipe/rack.json`).
 - **Équilibrage** : `config/nexus/balance.toml` dans le dossier de l'instance (`~/Library/Application Support/horizon/instances/nexus-dev/config/`). Retirer le `#` d'une ligne pour changer sa valeur : le jeu le relit à l'enregistrement. Les avertissements (clé inconnue, valeur hors bornes) sont dans `logs/latest.log`, préfixés `[nexus]`.
+- **Autocraft** (jalon 2) :
+  - **Serveur de calcul** (`nexus:compute_server`) : il va dans une baie. Sa ligne dans l'écran de la baie montre 2 places de processeur, puis 4 de barrette de RAM. Processeurs : `nexus:processor_basic` à `_endgame` ; barrettes : `nexus:ram_512mb` à `_32gb`.
+  - **Fabricateurs** (`nexus:fabricator_1` à `_3`) : leur écran a 9 emplacements de clés USB (`nexus:usb_key`), de vrais emplacements de conteneur. Casser le fabricateur fait tomber les clés ; le moteur n'en garde qu'une copie des programmes, relue quand les clés changent.
+  - **Clés** : une clé posée seule dans l'établi redevient vierge, et son infobulle montre ce que fait son programme. En attendant l'onglet programmes du PC, on en écrit une avec `/give` ou `/item replace` et le composant `custom_data={nexus_program:{kind:0,priority:0,inputs:[{item:{id:"minecraft:oak_log",count:1},count:[L;0L,1L]}],outputs:[…]}}`.
+  - **Atelier de test** du monde NexusTest, sur la plateforme de verre vers −31 100 −22 : une baie (serveur de calcul et disque dur), un onduleur créatif, un fabricateur avec les clés bûche → planches et planches → coffre, et un PC.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur), ou un **onduleur créatif** (`nexus:creative_ups`, onglet créatif) branché sur le réseau la garde pleine en permanence.
 - **Commandes** :
   - `/nexus stock <pos>` : le stock du réseau ;
@@ -73,6 +78,8 @@ Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s
   - `/nexus extract <pos> <objet> <quantité>` : du réseau vers l'inventaire du joueur ;
   - `/nexus fill <pos> <types>` (opérateur) : garnit la baie visée de serveurs avancés pleins de disques durs, puis y range `types` objets de test tous différents, pour mesurer l'écran du PC.
   - `/nexus balance` : les valeurs d'équilibrage qui diffèrent du défaut (fichier de config et data packs).
+  - `/nexus craft <pos> <objet> <quantité>` : calcule le plan et lance la commande tout de suite. Sinon, il donne les manques ou la raison du refus.
+  - `/nexus orders <pos>` : les commandes du réseau, avec leur état et leurs étapes ; `/nexus cancel <pos> <n°>` : en annule une.
   - `/nexus spread <pos> <objet>` (opérateur) : garnit les emplacements libres de la baie visée de serveurs avancés à disquettes, chacune remplie aux trois quarts de cet objet. Un même objet se retrouve sur des dizaines de supports ; le terminal n'en montre qu'une case, avec la somme.
 
 Les objets de `/nexus fill` sont renommés « Test 00000 », « Test 00001 »… : ce sont des types différents, chacun dans sa propre case, même quand l'icône est la même. Le terminal regroupe par type sur tous les supports du réseau : 300 diamants ordinaires répartis sur 100 disques font une seule case « 300 ».
@@ -130,12 +137,14 @@ Porte : zéro duplication ni perte d'objet en fuzzing. Ordre de travail, du plus
    Le moteur tient le compte des crafts (`Engine::crafted`). Le test aléatoire de `tests/craft.rs` vérifie qu'à tout moment, supports + commandes = départ + produits − consommés. Il le fait en lançant et en annulant des commandes, en cassant des fabricateurs, en coupant l'énergie et le réseau, et en cassant la baie.
    
    Sauvegarde au format 5 : pièces des serveurs de calcul, clés des fabricateurs et commandes, les lots repliés dans leur commande.
-2. **Objets et blocs** :
+2. **Objets et blocs** (fait) :
    - clé USB, processeurs, barrettes de RAM ;
    - serveur de calcul ;
    - fabricateur et son écran de clés ;
    - pièces dans l'écran de la baie ;
    - leurs recettes.
+   
+   Vérifié en jeu : 4 bûches donnent 2 coffres en un peu plus de 6 s (fabricateur niveau 1). Casser le fabricateur fait tomber ses 2 clés, sans doublon. Une commande en cours reprend exactement où elle en était après un redémarrage : le niveau se sauvegarde dès qu'une commande avance (`TickReport::orders_changed`).
 3. **PC, onglet programmes** : écrire une recette d'établi sur une clé USB vierge.
 4. **PC, onglet craft** : demander N objets, voir le plan ou les manques, confirmer ; suivre et annuler les commandes. Filtre « fabricable » dans le stock.
 5. **Automate et crafts à probabilité** : programmes de traitement pour les machines d'autres mods.

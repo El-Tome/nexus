@@ -356,6 +356,9 @@ pub struct TickReport {
     pub finished: Vec<TransferId>,
     /// Commandes finies ce tick, livrées ou annulées : tout ce qu'elles gardaient est rangé.
     pub orders_done: Vec<OrderId>,
+    /// Une commande a avancé ce tick (lot parti ou revenu, craft fait, livraison) : l'état à
+    /// sauvegarder a changé.
+    pub orders_changed: bool,
 }
 
 /// L'énergie d'un réseau (spec 2), tenue à jour au fil des ticks pour ne pas reparcourir ses
@@ -452,7 +455,7 @@ impl Engine {
             plans_left: 0,
             creative: BTreeSet::new(),
             ports: BTreeSet::new(),
-            craft: orders::Crafting::default(),
+            craft: orders::Crafting::new(),
         }
     }
 
@@ -474,7 +477,7 @@ impl Engine {
         }
         let creative = devices.iter().filter(|(_, d)| d.kind == DeviceKind::CreativeUps).map(|(&id, _)| id).collect();
         let ports = devices.iter().filter(|(_, d)| d.port.is_some()).map(|(&id, _)| id).collect();
-        let mut craft = orders::Crafting::default();
+        let mut craft = orders::Crafting::new();
         for (&id, device) in &devices {
             if matches!(device.kind, DeviceKind::Fabricator(_)) {
                 craft.fabricators.insert(id);
@@ -1207,7 +1210,7 @@ impl Engine {
         self.check_lots();
         self.refresh_flow();
         let mut report = self.move_items(externals);
-        self.run_lots();
+        report.orders_changed = self.run_lots() || orders.orders_changed || !orders.orders_done.is_empty();
         report.orders_done = orders.orders_done;
         report
     }

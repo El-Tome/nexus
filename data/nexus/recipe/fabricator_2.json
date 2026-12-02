@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "F": "nexus:fabricator_1",
+    "G": "minecraft:gold_ingot",
+    "Q": "minecraft:quartz"
+  },
+  "pattern": [
+    " G ",
+    "QFQ",
+    " G "
+  ],
+  "result": {
+    "id": "nexus:fabricator_2"
+  }
+}

@@ -43,6 +43,8 @@ pub enum DropRecord {
     Server(ServerKind, Vec<Option<MediumRecord>>, Vec<Option<Part>>),
     /// Une clé USB, avec son programme ou vierge.
     Key(Option<ProgramRecord>),
+    /// Une pièce de serveur de calcul.
+    Part(Part),
     Items(Compound, u128),
 }
 
@@ -52,6 +54,7 @@ pub enum Drop {
     Medium(Medium),
     Server(ServerKind, Vec<Option<Medium>>, Vec<Option<Part>>),
     Key(Option<Program>),
+    Part(Part),
     Items(ResourceKey, u128),
 }
 
@@ -65,6 +68,7 @@ impl DropRecord {
                 parts.clone(),
             ),
             Drop::Key(program) => DropRecord::Key(program.as_ref().map(|program| ProgramRecord::of(program, items))),
+            Drop::Part(part) => DropRecord::Part(*part),
             Drop::Items(key, amount) => DropRecord::Items(identity(items, *key), *amount),
         }
     }
@@ -79,6 +83,7 @@ impl DropRecord {
             ),
             // Un programme illisible (sans entrée ni sortie) : sa clé revient vierge.
             DropRecord::Key(record) => Drop::Key(record.and_then(|record| record.restore(host, items))),
+            DropRecord::Part(part) => Drop::Part(part),
             DropRecord::Items(identity, amount) => Drop::Items(items.key_of_saved(host, identity), amount),
         }
     }
@@ -727,6 +732,7 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
                     ("server".into(), Tag::Compound(server))
                 }
                 DropRecord::Key(program) => ("key".into(), Tag::Compound(program.as_ref().map(encode_program).unwrap_or_default())),
+                DropRecord::Part(part) => ("part".into(), Tag::Int(part_code(Some(*part)))),
                 DropRecord::Items(identity, amount) => {
                     let items: Compound = [("item".into(), Tag::Compound(identity.clone())), ("count".into(), u128_tag(*amount))].into();
                     ("items".into(), Tag::Compound(items))
@@ -806,6 +812,8 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
             } else if let Some(program) = entry.get(&"key".into()) {
                 let program = compound_of(program)?;
                 DropRecord::Key(if program.is_empty() { None } else { Some(decode_program(program)?) })
+            } else if entry.get(&"part".into()).is_some() {
+                DropRecord::Part(part_of(int(entry, "part")?)?.ok_or(AttachmentError::Decode)?)
             } else if let Some(items) = entry.get(&"items".into()) {
                 let items = compound_of(items)?;
                 DropRecord::Items(compound_of(get(items, "item")?)?.clone(), tag_u128(get(items, "count")?)?)

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "D": "minecraft:diamond",
+    "E": "minecraft:emerald",
+    "P": "nexus:processor_advanced"
+  },
+  "pattern": [
+    " E ",
+    "DPD",
+    " E "
+  ],
+  "result": {
+    "id": "nexus:processor_pro"
+  }
+}

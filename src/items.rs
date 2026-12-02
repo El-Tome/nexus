@@ -1,7 +1,7 @@
 //! Identité durable des objets, et supports (disquettes, CD…) en tant qu'objets du jeu.
 
 use mod_api::{Compound, Host, Identifier, ItemResource, ItemStack, Tag};
-use nexus_engine::{Interner, MediumFamily, Part, ResourceKey, ServerKind, Tier};
+use nexus_engine::{Interner, MediumFamily, Part, Processor, RamStick, ResourceKey, ServerKind, Tier};
 
 use crate::persist::{self, DropRecord, MediumRecord, ProgramRecord};
 
@@ -173,6 +173,61 @@ pub fn key_stack(host: &dyn Host, program: Option<&ProgramRecord>) -> Option<Ite
     }
 }
 
+/// Le programme d'une clé USB, s'il y en a un.
+pub fn key_program(stack: &ItemStack) -> Option<ProgramRecord> {
+    match data_of(stack, "nexus_program")? {
+        Tag::Compound(program) => persist::decode_program(&program).ok(),
+        _ => None,
+    }
+}
+
+/// Cette pile est-elle une clé USB (vierge ou écrite) ?
+pub fn is_key(host: &dyn Host, stack: &ItemStack) -> bool {
+    is_item(host, stack, "nexus:usb_key")
+}
+
+fn is_item(host: &dyn Host, stack: &ItemStack, id: &str) -> bool {
+    Identifier::parse(id).ok().and_then(|id| host.item_key(&id)).is_some_and(|key| key == stack.item())
+}
+
+/// L'objet d'une pièce de serveur de calcul.
+pub fn part_id(part: Part) -> &'static str {
+    match part {
+        Part::Processor(Processor::Basic) => "nexus:processor_basic",
+        Part::Processor(Processor::Standard) => "nexus:processor_standard",
+        Part::Processor(Processor::Advanced) => "nexus:processor_advanced",
+        Part::Processor(Processor::Pro) => "nexus:processor_pro",
+        Part::Processor(Processor::Server) => "nexus:processor_server",
+        Part::Processor(Processor::Endgame) => "nexus:processor_endgame",
+        Part::Ram(RamStick::Mb512) => "nexus:ram_512mb",
+        Part::Ram(RamStick::Gb2) => "nexus:ram_2gb",
+        Part::Ram(RamStick::Gb8) => "nexus:ram_8gb",
+        Part::Ram(RamStick::Gb32) => "nexus:ram_32gb",
+    }
+}
+
+const PARTS: [Part; 10] = [
+    Part::Processor(Processor::Basic),
+    Part::Processor(Processor::Standard),
+    Part::Processor(Processor::Advanced),
+    Part::Processor(Processor::Pro),
+    Part::Processor(Processor::Server),
+    Part::Processor(Processor::Endgame),
+    Part::Ram(RamStick::Mb512),
+    Part::Ram(RamStick::Gb2),
+    Part::Ram(RamStick::Gb8),
+    Part::Ram(RamStick::Gb32),
+];
+
+/// La pièce que cette pile représente, si c'en est une.
+pub fn part_kind(host: &dyn Host, stack: &ItemStack) -> Option<Part> {
+    PARTS.into_iter().find(|&part| is_item(host, stack, part_id(part)))
+}
+
+pub fn part_stack(host: &dyn Host, part: Part) -> Option<ItemStack> {
+    stack_of(host, part_id(part))
+}
+
 /// Une pile d'objets d'une identité durable : au plus une pile pleine.
 pub fn items_stack(host: &dyn Host, identity: &Compound, count: u128) -> Option<ItemStack> {
     let mut stack = ItemStack::from_nbt(host, identity)?;
@@ -216,6 +271,7 @@ pub fn drop_stack(host: &dyn Host, record: &DropRecord) -> Option<ItemStack> {
         DropRecord::Medium(record) => medium_stack(host, record),
         DropRecord::Server(kind, media, parts) => server_stack(host, *kind, media, parts),
         DropRecord::Key(program) => key_stack(host, program.as_ref()),
+        DropRecord::Part(part) => part_stack(host, *part),
         DropRecord::Items(identity, count) => items_stack(host, identity, *count),
     }
 }

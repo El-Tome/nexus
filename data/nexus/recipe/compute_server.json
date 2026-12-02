@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "I": "minecraft:iron_ingot",
+    "K": "nexus:copper_cable_1",
+    "Q": "minecraft:quartz",
+    "R": "minecraft:redstone_block"
+  },
+  "pattern": [
+    "GQG",
+    "IRI",
+    "GKG"
+  ],
+  "result": {
+    "id": "nexus:compute_server"
+  }
+}

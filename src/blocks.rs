@@ -4,7 +4,8 @@ use std::sync::Arc;
 
 use mod_api::{
     BlockEntityPart, BlockEntityTickEvent, BlockEntityTickReply, BlockEntityTicksEvent, BlockPart, BlockState,
-    ClientHost, Host, InteractionResult, LevelHost, LevelSide, ModContainer, ModEnergyBuffer, StateForPlacementEvent,
+    ClientHost, Host, InteractionResult, ItemPart, ItemStack, LevelHost, LevelSide, ModContainer, ModEnergyBuffer,
+    StateForPlacementEvent, Text, TooltipEvent,
     MenuButtonEvent, MenuContainer, MenuPart, MenuSlotRulesEvent, OnBlockStateChangeEvent, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent,
     ScreenEvent, ScreenTooltipEvent, ServerHost,
     SettingSpec, Tag, UseItemOnEvent, UseWithoutItemEvent,
@@ -12,6 +13,7 @@ use mod_api::{
 use nexus_engine::Pos;
 
 use crate::items;
+use crate::fabricator;
 use crate::port::{self, PortAction, PortClient};
 use crate::rack::{self, RackAction};
 use crate::terminal::{self, Action, Hit, Layout, View};
@@ -26,6 +28,9 @@ pub const CREATIVE_UPS: &str = "nexus:creative_ups";
 pub const FIBERS: [&str; 2] = ["nexus:fiber_1", "nexus:fiber_2"];
 pub const SWITCHES: [&str; 3] = ["switch_1", "switch_2", "switch_3"];
 pub const BUNDLE: &str = "nexus:bundle";
+
+/// Les fabricateurs, niveaux 1 à 3.
+pub const FABRICATORS: [&str; 3] = ["fabricator_1", "fabricator_2", "fabricator_3"];
 
 /// Les ports d'entrée puis de sortie, niveaux 1 à 3.
 pub const PORTS: [&str; 6] = [
@@ -44,7 +49,7 @@ pub fn acts_on_click(id: &str) -> bool {
         || id == PC
         || id == "nexus:rack"
         || id == "nexus:large_rack"
-        || id.strip_prefix("nexus:").is_some_and(|name| PORTS.contains(&name))
+        || id.strip_prefix("nexus:").is_some_and(|name| PORTS.contains(&name) || FABRICATORS.contains(&name))
 }
 
 pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<TerminalClient>, port_client: &Arc<PortClient>) {
@@ -114,6 +119,25 @@ pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<Terminal
             },
         );
     }
+    let fabricator_type = r.block_entity_type("fabricator").blocks(&FABRICATORS).build();
+    r.block_entity_part(&fabricator_type, FabricatorPart { world: world.clone() })
+        .expect("type de block entity des fabricateurs");
+    r.menu_part(fabricator::MENU, KeySlot);
+    for name in FABRICATORS {
+        let block = r.block_key(&format!("nexus:{name}"));
+        r.block_container(
+            &block,
+            ModContainer {
+                slots: nexus_engine::FABRICATOR_PROGRAMS,
+                faces: Default::default(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                menu: Some(fabricator::MENU.to_owned()),
+            },
+        );
+    }
+    let usb_key = r.item_key("nexus:usb_key");
+    r.item_part(usb_key, KeyTooltip);
     let switch_type = r.block_entity_type("switch").blocks(&SWITCHES).build();
     r.block_entity_part(&switch_type, SwitchPart { world: world.clone() }).expect("type de block entity des switchs");
     for name in SWITCHES {
@@ -394,7 +418,9 @@ impl MenuPart for RackSlot {
         if event.container != MenuContainer::Main {
             return;
         }
-        let fits = items::server_kind(host, event.stack).is_some() || items::medium_kind(host, event.stack).is_some();
+        let fits = items::server_kind(host, event.stack).is_some()
+            || items::medium_kind(host, event.stack).is_some()
+            || items::part_kind(host, event.stack).is_some();
         event.may_place = fits;
         event.max_stack = 1;
     }
@@ -472,6 +498,92 @@ impl MenuPart for PortSlot {
     fn menu_slot_rules(&self, _: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
         if event.container == MenuContainer::Main {
             event.may_place = false;
+        }
+    }
+}
+
+/// Le fabricateur : ses clés USB dans de vrais emplacements, son état dans les données du menu.
+pub struct FabricatorPart {
+    world: Arc<World>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for FabricatorPart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_fabricator(host, event.click)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_fabricator(host, event.click)
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for FabricatorPart {
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    /// Les programmes de ses clés, si elles ont changé, puis l'état publié pour l'écran.
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let dimension = host.dimension();
+        self.world.sync_fabricator(&*host, dimension, event.pos, &event.entity.items);
+        match self.world.fabricator_data(dimension, event.pos, &event.entity.data) {
+            Some(data) => event.entity.data = data,
+            None => *event.reply = BlockEntityTickReply::Unchanged,
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(fabricator::screen())
+    }
+
+    fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        fabricator::draw(host, event.draw, event.origin, event.data);
+    }
+}
+
+/// Les emplacements d'un fabricateur ne prennent que des clés USB écrites d'une recette
+/// d'établi, une par emplacement.
+pub struct KeySlot;
+
+#[mod_api::horizon_part]
+impl MenuPart for KeySlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.container != MenuContainer::Main {
+            return;
+        }
+        let craft = items::is_key(host, event.stack)
+            && items::key_program(event.stack).is_some_and(|program| program.kind == nexus_engine::ProgramKind::Craft);
+        event.may_place = craft;
+        event.max_stack = 1;
+    }
+}
+
+/// L'infobulle d'une clé USB : ce que fait son programme, et avec quoi.
+pub struct KeyTooltip;
+
+#[mod_api::horizon_part]
+impl ItemPart for KeyTooltip {
+    fn tooltip(&self, host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+        let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
+        let Some(program) = items::key_program(event.stack) else {
+            event.lines.push((Text::literal(tr("nexus.key.blank", "Vierge : s'écrit depuis le PC")), u32::MAX));
+            return;
+        };
+        let name = |identity: &mod_api::Compound| {
+            ItemStack::from_nbt(host, identity).map_or_else(|| "?".to_owned(), |stack| host.hover_name(&stack))
+        };
+        for (identity, count) in &program.outputs {
+            event.lines.push((Text::literal(format!("→ {count} × {}", name(identity))), u32::MAX));
+        }
+        event.lines.push((Text::literal(tr("nexus.key.uses", "Avec :")), u32::MAX));
+        for (identity, count) in &program.inputs {
+            event.lines.push((Text::literal(format!("  {count} × {}", name(identity))), u32::MAX));
         }
     }
 }

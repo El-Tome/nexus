@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "D": "minecraft:diamond",
+    "P": "nexus:processor_standard",
+    "Q": "minecraft:quartz_block"
+  },
+  "pattern": [
+    " D ",
+    "QPQ",
+    " D "
+  ],
+  "result": {
+    "id": "nexus:processor_advanced"
+  }
+}

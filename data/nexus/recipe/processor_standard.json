@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "P": "nexus:processor_basic",
+    "Q": "minecraft:quartz_block"
+  },
+  "pattern": [
+    " G ",
+    "QPQ",
+    " G "
+  ],
+  "result": {
+    "id": "nexus:processor_standard"
+  }
+}

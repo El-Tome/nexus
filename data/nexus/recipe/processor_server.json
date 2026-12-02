@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "N": "minecraft:netherite_ingot",
+    "P": "nexus:processor_pro"
+  },
+  "pattern": [
+    "PNP"
+  ],
+  "result": {
+    "id": "nexus:processor_server"
+  }
+}

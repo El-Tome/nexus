@@ -19,6 +19,9 @@
     "nexus:switch_3",
     "nexus:fiber_1",
     "nexus:fiber_2",
-    "nexus:bundle"
+    "nexus:bundle",
+    "nexus:fabricator_1",
+    "nexus:fabricator_2",
+    "nexus:fabricator_3"
   ]
 }

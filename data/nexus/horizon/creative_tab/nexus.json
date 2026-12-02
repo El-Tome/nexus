@@ -34,6 +34,21 @@
     "nexus:hard_drive_2",
     "nexus:hard_drive_3",
     "nexus:upgrade_kit_2",
-    "nexus:upgrade_kit_3"
+    "nexus:upgrade_kit_3",
+    "nexus:compute_server",
+    "nexus:processor_basic",
+    "nexus:processor_standard",
+    "nexus:processor_advanced",
+    "nexus:processor_pro",
+    "nexus:processor_server",
+    "nexus:processor_endgame",
+    "nexus:ram_512mb",
+    "nexus:ram_2gb",
+    "nexus:ram_8gb",
+    "nexus:ram_32gb",
+    "nexus:fabricator_1",
+    "nexus:fabricator_2",
+    "nexus:fabricator_3",
+    "nexus:usb_key"
   ]
 }

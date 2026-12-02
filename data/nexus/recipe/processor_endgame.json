@@ -1,0 +1,14 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "P": "nexus:processor_server",
+    "S": "minecraft:nether_star"
+  },
+  "pattern": [
+    "PSP"
+  ],
+  "result": {
+    "id": "nexus:processor_endgame"
+  }
+}

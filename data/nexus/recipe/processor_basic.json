@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "Q": "minecraft:quartz",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "QRQ",
+    "RGR",
+    "QRQ"
+  ],
+  "result": {
+    "id": "nexus:processor_basic"
+  }
+}

@@ -13,10 +13,11 @@ use mod_api::{
 };
 use nexus_engine::{
     CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode,
-    PortFilter, Pos, ResourceKey, ServerKind, Side, Tier,
+    PortFilter, Pos, ResourceKey, SERVER_SLOT_MEDIA, ServerKind, Side, Tier,
 };
 
 use crate::config::BalanceConfig;
+use crate::fabricator;
 use crate::indicators::Indicators;
 use crate::log;
 use crate::net::{self, PortCell, PortUpdate};
@@ -40,6 +41,7 @@ pub enum Element {
     CreativeUps,
     /// Un port d'entrée ou de sortie, et le côté vers lequel il regarde.
     Port(DeviceKind, Side),
+    Fabricator(Tier),
 }
 
 impl Element {
@@ -81,6 +83,9 @@ impl Element {
             "nexus:rack" => Some(Element::Rack),
             "nexus:large_rack" => Some(Element::LargeRack),
             "nexus:creative_ups" => Some(Element::CreativeUps),
+            "nexus:fabricator_1" => Some(Element::Fabricator(Tier::One)),
+            "nexus:fabricator_2" => Some(Element::Fabricator(Tier::Two)),
+            "nexus:fabricator_3" => Some(Element::Fabricator(Tier::Three)),
             _ => Element::port_of(id),
         }
     }
@@ -147,6 +152,8 @@ pub struct Level {
     ports_dirty: bool,
     /// La version de l'équilibrage que suit le moteur.
     balance_version: u64,
+    /// Les clés que le moteur a lues dans chaque fabricateur, pour ne relire que les changements.
+    fabricator_keys: HashMap<Pos, Vec<Option<ItemStack>>>,
 }
 
 impl Level {
@@ -185,6 +192,7 @@ impl Level {
             port_targets: HashMap::new(),
             ports_dirty: true,
             balance_version,
+            fabricator_keys: HashMap::new(),
         }
     }
 
@@ -226,6 +234,11 @@ impl Level {
                 let _ = self.engine.place_port(pos, kind, face);
                 self.ports_dirty = true;
             }
+            Change::Placed(Element::Fabricator(tier)) => {
+                let _ = self.engine.place_device(pos, DeviceKind::Fabricator(tier));
+                // Ses clés sont relues à son prochain tick.
+                self.fabricator_keys.remove(&pos);
+            }
             Change::Removed(Element::Cable(_)) => {
                 self.engine.remove_cable(pos);
             }
@@ -236,15 +249,18 @@ impl Level {
                 | Element::LargeRack
                 | Element::CreativeUps
                 | Element::Port(..)
-                | Element::Switch(_),
+                | Element::Switch(_)
+                | Element::Fabricator(_),
             ) => {
+                self.fabricator_keys.remove(&pos);
                 self.ports_dirty |= matches!(change, Change::Removed(Element::Port(..)));
                 if let Some(removed) = self.engine.device_at(pos).and_then(|id| self.engine.remove_device(id)) {
                     self.drops.extend(removed.media.into_iter().map(|medium| (pos, Drop::Medium(medium))));
                     self.drops.extend(
                         removed.servers.into_iter().map(|server| (pos, Drop::Server(server.kind, server.media, server.parts))),
                     );
-                    self.drops.extend(removed.programs.into_iter().map(|program| (pos, Drop::Key(Some(program)))));
+                    // Les clés d'un fabricateur sont dans le conteneur de son bloc, qui les fait
+                    // tomber : le moteur n'en avait qu'une copie des programmes.
                     self.drops.extend(removed.loose.into_iter().map(|(key, amount)| (pos, Drop::Items(key, amount))));
                 }
             }
@@ -398,7 +414,7 @@ impl World {
                 GameInventories { host, players: &level.players, ports: &level.port_targets, items: &mut level.items };
             level.engine.tick(&mut inventories)
         };
-        if !report.moved.is_empty() || !report.finished.is_empty() {
+        if !report.moved.is_empty() || !report.finished.is_empty() || report.orders_changed {
             level.dirty = true;
         }
         level.indicators.sync(host, &mut level.engine);
@@ -569,6 +585,56 @@ impl World {
         .flatten()
     }
 
+    /// Clic droit sur un fabricateur : l'écran de ses clés s'ouvre.
+    pub fn open_fabricator(&self, host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
+        let opened = open_menu(host, click)?;
+        Some(if opened { InteractionResult::Success } else { InteractionResult::Fail })
+    }
+
+    /// Les clés d'un fabricateur ont changé : le moteur relit leurs programmes. Une clé vierge,
+    /// ou d'un programme qui n'est pas une recette d'établi, ne compte pas.
+    pub fn sync_fabricator(&self, host: &dyn Host, dimension: &str, pos: [i32; 3], keys: &[Option<ItemStack>]) {
+        let pos = Pos::new(pos[0], pos[1], pos[2]);
+        self.with_level(dimension, |level| {
+            if level.fabricator_keys.get(&pos).is_some_and(|known| known == keys) {
+                return;
+            }
+            let Some(id) = level.engine.device_at(pos) else { return };
+            for (index, key) in keys.iter().enumerate().take(nexus_engine::FABRICATOR_PROGRAMS) {
+                let program = key.as_ref().and_then(items::key_program).and_then(|record| record.restore(host, &mut level.items));
+                let current = level.engine.device(id).and_then(|device| device.programs().get(index).cloned()).flatten();
+                if current == program {
+                    continue;
+                }
+                level.engine.take_program(id, index);
+                if let Some(program) = program {
+                    let _ = level.engine.insert_program(id, index, program);
+                }
+            }
+            level.fabricator_keys.insert(pos, keys.to_vec());
+            level.mark_dirty();
+        });
+    }
+
+    /// L'état d'un fabricateur pour son écran : au travail, en attente ou sans énergie, puis les
+    /// crafts qui restent à son lot.
+    pub fn fabricator_data(&self, dimension: &str, pos: [i32; 3], current: &[i32]) -> Option<Vec<i32>> {
+        self.with_level(dimension, |level| {
+            let id = level.engine.device_at(Pos::new(pos[0], pos[1], pos[2]))?;
+            let powered = level.engine.device(id)?.powered();
+            let lot = level.engine.fabricator_lot(id);
+            let status = match (powered, lot) {
+                (false, _) => fabricator::STATUS_UNPOWERED,
+                (true, Some((_, true))) => fabricator::STATUS_WORKING,
+                _ => fabricator::STATUS_WAITING,
+            };
+            let left = lot.map_or(0, |(left, _)| i32::try_from(left).unwrap_or(i32::MAX));
+            let data = vec![status, left];
+            (data != current).then_some(data)
+        })
+        .flatten()
+    }
+
     /// Clic droit sur une baie : son écran s'ouvre.
     pub fn open_rack(&self, host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
         let opened = open_menu(host, click)?;
@@ -613,7 +679,14 @@ impl World {
                                 let server = level.engine.take_server(id, index)?;
                                 Drop::Server(server.kind, server.media, server.parts)
                             }
-                            RackAction::Medium(index) => Drop::Medium(level.engine.take_medium(id, index)?),
+                            RackAction::Medium(index) => {
+                                let (server, place) = (index / SERVER_SLOT_MEDIA, index % SERVER_SLOT_MEDIA);
+                                if level.engine.compute_parts(id, server).is_some() {
+                                    Drop::Part(level.engine.take_part(id, server, place)?)
+                                } else {
+                                    Drop::Medium(level.engine.take_medium(id, index)?)
+                                }
+                            }
                         };
                         level.mark_dirty();
                         Some((DropRecord::of(&drop, &level.items), drop))
@@ -636,6 +709,10 @@ impl World {
                                 (RackAction::Medium(index), Drop::Medium(medium)) => {
                                     level.engine.insert_medium(id, index, medium).is_ok()
                                 }
+                                (RackAction::Medium(index), Drop::Part(part)) => level
+                                    .engine
+                                    .insert_part(id, index / SERVER_SLOT_MEDIA, index % SERVER_SLOT_MEDIA, part)
+                                    .is_ok(),
                                 _ => false,
                             };
                             debug_assert!(back, "la place vient de se libérer");
@@ -680,6 +757,22 @@ impl World {
                     }
                     level.mark_dirty();
                     Some(())
+                })
+                .flatten()
+                .is_some();
+        }
+        if let Some(part) = items::part_kind(host_view, stack) {
+            return self
+                .with_level(dimension, |level| {
+                    let id = level.engine.device_at(pos)?;
+                    let servers = level.engine.device(id)?.servers().len();
+                    let places: Vec<(usize, usize)> = match target {
+                        Some(RackAction::Medium(index)) => vec![(index / SERVER_SLOT_MEDIA, index % SERVER_SLOT_MEDIA)],
+                        Some(RackAction::Server(_)) => return None,
+                        None => (0..servers).flat_map(|server| (0..nexus_engine::COMPUTE_PARTS).map(move |place| (server, place))).collect(),
+                    };
+                    let placed = places.into_iter().any(|(server, place)| level.engine.insert_part(id, server, place, part).is_ok());
+                    placed.then(|| level.mark_dirty())
                 })
                 .flatten()
                 .is_some();

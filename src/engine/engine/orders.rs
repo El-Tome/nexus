@@ -224,6 +224,13 @@ pub(crate) struct Crafting {
     ledger: BTreeMap<ResourceKey, Crafted>,
 }
 
+impl Crafting {
+    /// Les numéros de plan et de commande commencent à 1.
+    pub(super) fn new() -> Crafting {
+        Crafting { next_order: 1, next_plan: 1, ..Crafting::default() }
+    }
+}
+
 /// Les machines et les cœurs libres d'un réseau, ce tick.
 struct Free {
     machines: VecDeque<DeviceId>,
@@ -357,12 +364,25 @@ impl Engine {
         self.craft.next_plan += 1;
         let request = PlanRequest { device: id, key, amount, status: PlanStatus::Computing, job: None };
         self.craft.plans.insert(plan, request);
-        self.start_plan(plan);
+        self.start_plan(plan, self.compute == Compute::Inline);
         Some(plan)
     }
 
-    /// (Re)lance le calcul d'un plan sur l'état actuel du réseau.
-    fn start_plan(&mut self, plan: PlanId) {
+    /// Comme [`request_plan`](Self::request_plan), mais calculé tout de suite, même en mode
+    /// threads (commandes de débogage).
+    pub fn plan_now(&mut self, id: DeviceId, key: ResourceKey, amount: u128) -> Option<PlanId> {
+        self.refresh_for_reading();
+        self.topology.network_index(id)?;
+        let plan = PlanId(self.craft.next_plan);
+        self.craft.next_plan += 1;
+        let request = PlanRequest { device: id, key, amount, status: PlanStatus::Computing, job: None };
+        self.craft.plans.insert(plan, request);
+        self.start_plan(plan, true);
+        Some(plan)
+    }
+
+    /// (Re)lance le calcul d'un plan sur l'état actuel du réseau, ici ou sur un worker.
+    fn start_plan(&mut self, plan: PlanId, inline: bool) {
         let Some(request) = self.craft.plans.get(&plan) else { return };
         let (device, key, amount) = (request.device, request.key, request.amount);
         let Some(network) = self.topology.network_index(device) else {
@@ -374,7 +394,7 @@ impl Engine {
         let stock = self.plan_stock(network, key, &programs);
         let request = self.craft.plans.get_mut(&plan).expect("vérifié");
         request.status = PlanStatus::Computing;
-        if self.compute == Compute::Inline {
+        if inline {
             request.status = PlanStatus::Done(craft::plan(key, amount, &programs, &stock, PlanBudget::default()));
             request.job = None;
         } else {
@@ -456,7 +476,7 @@ impl Engine {
         };
         let network = self.topology.network_index(request.device).ok_or(LaunchError::NoNetwork)?;
         if ready.from_stock.iter().any(|&(key, amount)| self.available_in(network, key) < amount) {
-            self.start_plan(plan);
+            self.start_plan(plan, self.compute == Compute::Inline);
             return Err(LaunchError::StockChanged);
         }
         let (rack, server) = self.free_compute(network, ready.ram).ok_or(LaunchError::NoRam)?;
@@ -530,6 +550,13 @@ impl Engine {
 
     pub fn orders(&self) -> impl Iterator<Item = (OrderId, &Order)> {
         self.craft.orders.iter().map(|(&id, order)| (id, order))
+    }
+
+    /// Le lot d'un fabricateur : les crafts qui lui restent, et s'il travaille (alimenté et
+    /// relié à la baie de sa commande).
+    pub fn fabricator_lot(&self, id: DeviceId) -> Option<(u128, bool)> {
+        let lot = self.craft.lots.get(&self.devices.get(&id)?.lot?)?;
+        Some((lot.left, lot.working))
     }
 
     /// Ce que les crafts ont consommé et produit, par objet.
@@ -676,14 +703,17 @@ impl Engine {
             }
             let order = &self.craft.orders[&id];
             if order.state != OrderState::Running {
-                if order.retry <= now && self.deliver(id, network) {
-                    self.craft.orders.remove(&id);
-                    report.orders_done.push(id);
+                if order.retry <= now {
+                    report.orders_changed = true;
+                    if self.deliver(id, network) {
+                        self.craft.orders.remove(&id);
+                        report.orders_done.push(id);
+                    }
                 }
                 continue;
             }
             if let Some(network) = network {
-                self.dispatch(id, network, &mut free);
+                report.orders_changed |= self.dispatch(id, network, &mut free);
             }
             let order = &self.craft.orders[&id];
             let stalled = now.saturating_sub(order.progress) >= stall_after;
@@ -791,10 +821,12 @@ impl Engine {
 
     /// Envoie les lots d'une commande tant qu'il y a des ingrédients, des fabricateurs et des
     /// cœurs libres (spec 7.4).
-    fn dispatch(&mut self, id: OrderId, network: usize, free: &mut HashMap<usize, Free>) {
+    /// Vrai si un lot est parti.
+    fn dispatch(&mut self, id: OrderId, network: usize, free: &mut HashMap<usize, Free>) -> bool {
         let now = self.ticks;
+        let mut sent = false;
         if !self.devices.get(&self.craft.orders[&id].rack).is_some_and(|rack| rack.powered) {
-            return;
+            return false;
         }
         for step in 0..self.craft.orders[&id].steps.len() {
             loop {
@@ -814,7 +846,7 @@ impl Engine {
                     free.insert(network, self.free_of(network));
                 }
                 let pool = free.get_mut(&network).expect("calculé");
-                let (Some(machine), Some(core)) = (pool.machines.front().copied(), pool.cores.last().copied()) else { return };
+                let (Some(machine), Some(core)) = (pool.machines.front().copied(), pool.cores.last().copied()) else { return sent };
                 pool.machines.pop_front();
                 pool.cores.pop();
                 let spec = self.devices.get(&machine).and_then(|device| self.balance.machine(device.kind)).expect("fabricateur");
@@ -855,8 +887,10 @@ impl Engine {
                     working: false,
                 };
                 self.craft.lots.insert(lot_id, lot);
+                sent = true;
             }
         }
+        sent
     }
 
     fn processor_of(&self, core: CoreRef) -> crate::craft::Processor {
@@ -891,8 +925,9 @@ impl Engine {
 
     /// Les crafts des lots, à la vitesse de leur fabricateur et selon leur bande passante, comme
     /// les déplacements des transferts (spec 1.4). Un lot fini rend ses produits à sa commande.
-    pub(super) fn run_lots(&mut self) {
+    pub(super) fn run_lots(&mut self) -> bool {
         let now = self.ticks;
+        let mut changed = false;
         let ids: Vec<TransferId> = self.craft.lots.keys().copied().collect();
         for id in ids {
             let lot = self.craft.lots.get_mut(&id).expect("listé");
@@ -906,6 +941,7 @@ impl Engine {
             }
             lot.credit -= u64::try_from(crafts).expect("borné par le crédit") * cost;
             lot.left -= crafts;
+            changed = true;
             let order = lot.order;
             let step = lot.step;
             let program = self.craft.orders[&order].steps[step].program.clone();
@@ -934,6 +970,7 @@ impl Engine {
             order.steps[lot.step].running -= lot.size;
             order.progress = now;
         }
+        changed
     }
 
     /// Pour le partage de la bande passante : (lot, fabricateur, baie, demande).

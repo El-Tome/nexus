@@ -4,7 +4,9 @@ use mod_api::{
     Command, CommandArgumentValue, CommandSource, Flow, ItemResource, RegisterCommandsEvent,
     RunModCommandEvent, ServerHost, Text,
 };
-use nexus_engine::{Balance, Bandwidth, Blocked, Direction, KO_PER_MO, Pos};
+use nexus_engine::{
+    Balance, Bandwidth, Blocked, Direction, KO_PER_MO, LaunchError, OrderId, OrderState, PlanOutcome, PlanStatus, Pos, Stall,
+};
 
 use crate::world::World;
 
@@ -22,6 +24,10 @@ pub fn register(event: &mut RegisterCommandsEvent<'_>) {
         Command::op("nexus spread <pos:block_pos> <item:item>", 2),
         // Les valeurs d'équilibrage qui ne sont pas celles par défaut (config et data packs).
         Command::new("nexus balance"),
+        // Autocraft, en attendant l'onglet craft du PC : lancer, lister, annuler des commandes.
+        Command::new("nexus craft <pos:block_pos> <item:item> <count:integer>"),
+        Command::new("nexus orders <pos:block_pos>"),
+        Command::new("nexus cancel <pos:block_pos> <order:integer>"),
     ]);
 }
 
@@ -53,6 +59,17 @@ pub fn run(world: &World, host: &mut dyn ServerHost, event: &mut RunModCommandEv
             Some(CommandArgumentValue::Integer(types)) => fill(world, host, dimension, pos, usize::try_from(*types).unwrap_or(0)),
             _ => "Nombre de types invalide.".to_owned(),
         },
+        Some("craft") => match (event.command.argument("item"), event.command.argument("count")) {
+            (Some(CommandArgumentValue::Item(stack)), Some(CommandArgumentValue::Integer(count))) => {
+                craft(world, host, dimension, pos, ItemResource::of(stack), u128::try_from(*count).unwrap_or(0))
+            }
+            _ => "Objet ou quantité invalide.".to_owned(),
+        },
+        Some("orders") => orders(world, dimension, pos),
+        Some("cancel") => match event.command.argument("order") {
+            Some(CommandArgumentValue::Integer(order)) => cancel(world, dimension, u64::try_from(*order).unwrap_or(0)),
+            _ => "Numéro de commande invalide.".to_owned(),
+        },
         Some("spread") => match event.command.argument("item") {
             Some(CommandArgumentValue::Item(stack)) => spread(world, host, dimension, pos, ItemResource::of(stack)),
             _ => "Objet invalide.".to_owned(),
@@ -83,6 +100,121 @@ pub fn run(world: &World, host: &mut dyn ServerHost, event: &mut RunModCommandEv
     };
     let _ = host.commands().feedback(Text::literal(message));
     Flow::Cancel
+}
+
+/// Calcule le plan et lance la commande tout de suite (sans montrer le plan d'abord).
+fn craft(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos, item: ItemResource, count: u128) -> String {
+    let Some(key) = world.item_key(host, dimension, &item) else { return "Objet sans identité.".to_owned() };
+    world
+        .with_level(dimension, |level| {
+            let Some(device) = level.engine.device_at(pos) else { return "Aucun appareil Nexus à cette position.".to_owned() };
+            let Some(plan) = level.engine.plan_now(device, key, count) else { return "Appareil hors réseau.".to_owned() };
+            let names = |list: &[(nexus_engine::ResourceKey, u128)]| {
+                list.iter().map(|&(key, amount)| format!("{amount} × {}", level.items.name(key))).collect::<Vec<_>>().join(", ")
+            };
+            let outcome = match level.engine.plan_status(plan) {
+                Some(PlanStatus::Done(outcome)) => outcome.clone(),
+                _ => return "Plan pas prêt.".to_owned(),
+            };
+            let mut launched = false;
+            let message = match outcome {
+                PlanOutcome::Missing(missing) => format!("Pas réalisable, il manque : {}", names(&missing)),
+                PlanOutcome::TooLong => "Plan trop long à calculer.".to_owned(),
+                PlanOutcome::Ready(ready) => match level.engine.launch(plan) {
+                    Ok(order) => {
+                        launched = true;
+                        let steps: Vec<String> = ready
+                            .steps
+                            .iter()
+                            .map(|step| format!("{} × {}", step.executions, level.items.name(step.program.product().0)))
+                            .collect();
+                        format!(
+                            "Commande n°{} lancée ({} Mo de RAM). Pris au stock : {}. Crafts : {}.",
+                            order.0,
+                            ready.ram,
+                            names(&ready.from_stock),
+                            steps.join(", ")
+                        )
+                    }
+                    Err(error) => format!("Commande refusée : {}", launch_error(error)),
+                },
+            };
+            level.engine.forget_plan(plan);
+            if launched {
+                level.mark_dirty();
+            }
+            message
+        })
+        .unwrap_or_else(|| "Niveau pas encore chargé.".to_owned())
+}
+
+fn launch_error(error: LaunchError) -> &'static str {
+    match error {
+        LaunchError::NoRam => "pas de serveur de calcul avec assez de RAM libre",
+        LaunchError::StockChanged => "le stock a changé, plan recalculé",
+        LaunchError::NoNetwork => "hors réseau",
+        LaunchError::NotPossible => "plan pas réalisable",
+        LaunchError::Computing => "plan en cours de calcul",
+        LaunchError::Unknown => "plan inconnu",
+    }
+}
+
+fn stall_text(stall: Stall) -> &'static str {
+    match stall {
+        Stall::NoFabricator => "bloquée : pas de fabricateur",
+        Stall::NoProcessor => "bloquée : pas de processeur",
+        Stall::Unpowered => "bloquée : sans énergie",
+        Stall::NoRoom => "bloquée : stockage plein",
+        Stall::Waiting => "bloquée : en attente",
+    }
+}
+
+/// Les commandes du réseau de cet appareil.
+fn orders(world: &World, dimension: &str, pos: Pos) -> String {
+    world
+        .with_level(dimension, |level| {
+            let Some(device) = level.engine.device_at(pos) else { return "Aucun appareil Nexus à cette position.".to_owned() };
+            let network = level.engine.topology().network_index(device);
+            let ids: Vec<OrderId> = level.engine.orders().map(|(id, _)| id).collect();
+            let mut lines = Vec::new();
+            for id in ids {
+                let Some(order) = level.engine.order(id) else { continue };
+                let (rack, _) = order.server();
+                if level.engine.topology().network_index(rack) != network {
+                    continue;
+                }
+                let order = level.engine.order(id).expect("listée");
+                let (key, amount) = order.target();
+                let state = match (order.state(), order.stall()) {
+                    (_, Some(stall)) => stall_text(stall).to_owned(),
+                    (OrderState::Running, None) => "en cours".to_owned(),
+                    (OrderState::Delivering, None) => "livraison".to_owned(),
+                    (OrderState::Cancelled, None) => "annulée, rangement".to_owned(),
+                };
+                let steps: Vec<String> = order
+                    .steps()
+                    .iter()
+                    .filter(|step| step.waiting + step.running > 0)
+                    .map(|step| format!("{} : {} à faire, {} en route", level.items.name(step.program.product().0), step.waiting, step.running))
+                    .collect();
+                lines.push(format!("  n°{} : {amount} × {} — {state} ({} Mo) {}", id.0, level.items.name(key), order.ram(), steps.join(" ; ")));
+            }
+            if lines.is_empty() { "Aucune commande dans ce réseau.".to_owned() } else { format!("Commandes :\n{}", lines.join("\n")) }
+        })
+        .unwrap_or_else(|| "Niveau pas encore chargé.".to_owned())
+}
+
+fn cancel(world: &World, dimension: &str, order: u64) -> String {
+    world
+        .with_level(dimension, |level| {
+            if level.engine.cancel_order(OrderId(order)) {
+                level.mark_dirty();
+                format!("Commande n°{order} annulée : ce qu'elle gardait retourne au stock.")
+            } else {
+                format!("Pas de commande n°{order}.")
+            }
+        })
+        .unwrap_or_else(|| "Niveau pas encore chargé.".to_owned())
 }
 
 fn stock(world: &World, dimension: &str, pos: Pos) -> String {

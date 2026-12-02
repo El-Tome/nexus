@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "C": "minecraft:crafter",
+    "I": "minecraft:iron_ingot",
+    "K": "nexus:copper_cable_1",
+    "Q": "minecraft:quartz"
+  },
+  "pattern": [
+    "ICI",
+    "QKQ",
+    "III"
+  ],
+  "result": {
+    "id": "nexus:fabricator_1"
+  }
+}

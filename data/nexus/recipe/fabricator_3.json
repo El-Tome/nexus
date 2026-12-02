@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "B": "minecraft:quartz_block",
+    "D": "minecraft:diamond",
+    "F": "nexus:fabricator_2"
+  },
+  "pattern": [
+    " D ",
+    "BFB",
+    " D "
+  ],
+  "result": {
+    "id": "nexus:fabricator_3"
+  }
+}

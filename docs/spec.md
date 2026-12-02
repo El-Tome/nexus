@@ -467,6 +467,20 @@ Seulement des matériaux vanilla, par étape de la progression : fer, cuivre, re
 | Kit d'amélioration niveau 2 | 2 or, 2 redstone, 1 fer | 1 |
 | Kit d'amélioration niveau 3 | 2 or, 2 quartz, 1 diamant | 1 |
 | Support niveau 2 ou 3 | le support du niveau d'en dessous et le kit du niveau visé, n'importe où dans la grille | 1 |
+| Clé USB | 1 fer, 1 quartz, 1 redstone en colonne | 4 |
+| Clé USB vierge | une clé seule (efface son programme) | 1 |
+| Processeur basique | 4 quartz, 4 redstone, 1 or | 1 |
+| Processeur standard | le basique, 2 or, 2 blocs de quartz | 1 |
+| Processeur avancé | le standard, 2 diamants, 2 blocs de quartz | 1 |
+| Processeur pro | l'avancé, 2 émeraudes, 2 diamants | 1 |
+| Processeur serveur | 2 pros et 1 lingot de netherite en ligne | 1 |
+| Processeur de fin de partie | 2 serveurs et 1 étoile du Nether en ligne | 1 |
+| Barrette 512 Mo | 3 redstone, 2 quartz, 1 pépite d'or | 1 |
+| Barrette 2 Go, 8 Go, 32 Go | 4 barrettes du niveau d'en dessous | 1 |
+| Serveur de calcul | 4 or, 1 quartz, 2 fer, 1 bloc de redstone, 1 câble 10 Mo/s | 1 |
+| Fabricateur niveau 1 | 1 crafter, 5 fer, 2 quartz, 1 câble 10 Mo/s | 1 |
+| Fabricateur niveau 2 | le niveau 1, 2 or, 2 quartz | 1 |
+| Fabricateur niveau 3 | le niveau 2, 2 diamants, 2 blocs de quartz | 1 |
 | Onduleur créatif | pas de recette | — |
 
 Chaque recette se débloque dans le livre de recettes quand le joueur ramasse ce qui y mène : le quartz ouvre le CD, la fibre, le switch et la baie ; un câble 10 Mo/s ouvre le lecteur, le PC et les ports.
