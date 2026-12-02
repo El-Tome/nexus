@@ -3,6 +3,7 @@
 //! Ce crate relie le jeu au moteur (`src/engine/`, sans dépendance au jeu). Règles :
 //! `docs/spec.md` ; architecture : `docs/conception.md`.
 
+mod api;
 mod blocks;
 mod commands;
 mod config;

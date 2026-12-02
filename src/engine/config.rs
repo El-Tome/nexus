@@ -153,6 +153,7 @@ const SECTIONS: &[(&str, &str)] = &[
     ("ups", "Onduleurs en bloc : leur réserve en FE, par niveau."),
     ("ups_module", "Modules onduleur de baie : la réserve qu'ils ajoutent à leur baie, en FE, par niveau."),
     ("access_point", "Bornes Wi-Fi : portée en blocs par niveau, consommation en FE par tick."),
+    ("satellite", "Antenne satellite : consommation sans liaison (idle) et liée (active), en FE par tick."),
     ("heat", "Chaleur des baies (spec 3), en dixièmes de °C : enabled (0 ou 1), multiplier, chaleur d'un support actif par famille, dissipation à l'air libre."),
     ("exchanger", "Modules d'échangeur : ce qu'ils dissipent (dixièmes de °C) et consomment (FE par tick)."),
     ("processor", "Processeurs des serveurs de calcul : cœurs, lots qu’un cœur envoie par seconde, chaleur à pleine charge (dixièmes de °C)."),
@@ -223,6 +224,7 @@ impl Balance {
             ups_module_capacity,
             access_point_range,
             access_point_power,
+            satellite_power,
             heat_enabled,
             heat_multiplier,
             heat_media,
@@ -286,6 +288,7 @@ impl Balance {
             fields.push(field(format!("access_point.{}.range", tier_key(tier)), Number::U32(range), 1));
         }
         fields.extend(power("access_point", access_point_power));
+        fields.extend(power("satellite", satellite_power));
         fields.push(field("heat.enabled".into(), Number::U32(heat_enabled), 0));
         fields.push(field("heat.multiplier".into(), Number::U32(heat_multiplier), 0));
         for (family, heat) in MediumFamily::ALL.into_iter().zip(heat_media) {

@@ -62,6 +62,8 @@ Les 8 recettes `crafting_transmute` sont les améliorations de supports : avec u
 - **Énergie** : Nexus reçoit l'énergie par la capacité `ENERGY` (équivalent FE). Elle entre par le lecteur de bureau, le PC, la baie, le switch et l'onduleur ; n'importe quel générateur ou câble d'énergie qui l'expose les alimente.
 - **Machines d'autres mods** : un automate posé contre la machine pousse les ingrédients d'un programme « machine » écrit au PC, puis reprend ses résultats. Les crafts à probabilité (chance réglée sur la clé) couvrent les machines qui ne réussissent pas à chaque fois.
 - **Redstone** : le planificateur émet un signal et réagit à un signal reçu.
+- **`nexus-api`** : un mod natif qui dépend du crate `nexus-api` interroge n'importe quel appareil Nexus par la capacité `nexus:network`. Il lit le stock, range et sort des objets, et lance des commandes. Voir la documentation du crate (`src/nexus_api/lib.rs`).
+- **Entre dimensions** : l'antenne satellite relie deux réseaux (voir `spec.md` 11.1). L'autre dimension doit rester chargée.
 
 ## Commandes utiles
 

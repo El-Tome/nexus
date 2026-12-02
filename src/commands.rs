@@ -25,6 +25,8 @@ pub fn register(event: &mut RegisterCommandsEvent<'_>) {
         Command::op("nexus spread <pos:block_pos> <item:item>", 2),
         // Les valeurs d'équilibrage qui ne sont pas celles par défaut (config et data packs).
         Command::new("nexus balance"),
+        // nexus-api : le réseau d'un appareil, vu comme un autre mod le voit.
+        Command::new("nexus api <pos:block_pos>"),
         // Autocraft, en attendant l'onglet craft du PC : lancer, lister, annuler des commandes.
         Command::new("nexus craft <pos:block_pos> <item:item> <count:integer>"),
         Command::new("nexus orders <pos:block_pos>"),
@@ -77,6 +79,7 @@ pub fn run(world: &World, host: &mut dyn ServerHost, event: &mut RunModCommandEv
             _ => "Objet ou quantité invalide.".to_owned(),
         },
         Some("orders") => orders(world, dimension, pos),
+        Some("api") => crate::api::describe(host, dimension, pos),
         Some("share") => share(world, host, dimension, pos, event),
         Some("cancel") => match event.command.argument("order") {
             Some(CommandArgumentValue::Integer(order)) => cancel(world, dimension, u64::try_from(*order).unwrap_or(0)),
@@ -391,6 +394,9 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                     nexus_engine::DeviceKind::Ups(tier) => format!("Onduleur {}", tier.number()),
                     nexus_engine::DeviceKind::Exchanger => "Échangeur".to_owned(),
                     nexus_engine::DeviceKind::AccessPoint(tier) => format!("Borne Wi-Fi {}", tier.number()),
+                    nexus_engine::DeviceKind::Satellite => {
+                        if device.linked() { "Antenne satellite (liée)".to_owned() } else { "Antenne satellite".to_owned() }
+                    }
                 };
                 if let Some(port) = device.port() {
                     let cells: Vec<String> = port

@@ -162,5 +162,6 @@
   "nexus.phone.network": "Réseau",
   "nexus.phone.battery": "Batterie",
   "nexus.phone.unlinked": "Non lié : clic droit avec sur un PC",
-  "item.nexus.network_server": "Serveur réseau"
+  "item.nexus.network_server": "Serveur réseau",
+  "block.nexus.satellite_antenna": "Antenne satellite"
 }

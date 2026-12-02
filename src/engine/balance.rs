@@ -148,6 +148,8 @@ pub struct Balance {
     /// Bornes Wi-Fi, niveaux 1 à 3 : portée en blocs.
     pub access_point_range: [u32; 3],
     pub access_point_power: Power,
+    /// L'antenne satellite : sans liaison, puis liée (FE par tick).
+    pub satellite_power: Power,
     /// La chaleur (spec 3) : 0 la coupe, 1 l'active.
     pub heat_enabled: u32,
     /// Multiplie la chaleur produite (option « chaleur renforcée »).
@@ -211,6 +213,8 @@ impl Balance {
             // L'échangeur consomme selon ses modules : voir `Device::idle_power`.
             DeviceKind::Ups(_) | DeviceKind::Exchanger => Power { idle: 0, active: 0 },
             DeviceKind::AccessPoint(_) => self.access_point_power,
+            // L'antenne consomme selon sa liaison : voir `Device::idle_power`.
+            DeviceKind::Satellite => Power { idle: 0, active: 0 },
         }
     }
 
@@ -227,6 +231,7 @@ impl Balance {
             DeviceKind::Automate | DeviceKind::Scheduler | DeviceKind::Ups(_) | DeviceKind::Exchanger => None,
             // Le smartphone travaille par la borne, à la cadence d'un PC (spec 10).
             DeviceKind::AccessPoint(_) => Some(self.pc_machine),
+            DeviceKind::Satellite => None,
         }
     }
 
@@ -246,7 +251,8 @@ impl Balance {
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
-            | DeviceKind::AccessPoint(_) => false,
+            | DeviceKind::AccessPoint(_)
+            | DeviceKind::Satellite => false,
         }
     }
 
@@ -266,7 +272,8 @@ impl Balance {
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
-            | DeviceKind::AccessPoint(_) => 0,
+            | DeviceKind::AccessPoint(_)
+            | DeviceKind::Satellite => 0,
         }
     }
 
@@ -285,7 +292,8 @@ impl Balance {
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
-            | DeviceKind::AccessPoint(_) => 0,
+            | DeviceKind::AccessPoint(_)
+            | DeviceKind::Satellite => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -341,6 +349,7 @@ impl Default for Balance {
             ups_module_capacity: [50_000, 500_000],
             access_point_range: [32, 64, 128],
             access_point_power: Power { idle: 4, active: 4 },
+            satellite_power: Power { idle: 0, active: 128 },
             heat_enabled: 1,
             heat_multiplier: 1,
             heat_media: [0, 0, 10, 5],

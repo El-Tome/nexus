@@ -4,7 +4,7 @@
 //! appel au jeu qui pourrait relancer un hook de Nexus. Pendant son tick, un niveau est sorti de
 //! la table ; les changements de blocs arrivent dans une file à part.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
 use mod_api::{
@@ -50,6 +50,7 @@ pub enum Element {
     Ups(Tier),
     Exchanger,
     AccessPoint(Tier),
+    Satellite,
 }
 
 impl Element {
@@ -103,6 +104,7 @@ impl Element {
             "nexus:access_point_1" => Some(Element::AccessPoint(Tier::One)),
             "nexus:access_point_2" => Some(Element::AccessPoint(Tier::Two)),
             "nexus:access_point_3" => Some(Element::AccessPoint(Tier::Three)),
+            "nexus:satellite_antenna" => Some(Element::Satellite),
             _ => Element::port_of(id),
         }
     }
@@ -181,6 +183,18 @@ pub struct Level {
     fabricator_keys: HashMap<Pos, Vec<Option<ItemStack>>>,
     /// Le dernier signal écrit dans l'état de chaque planificateur.
     scheduler_outputs: HashMap<Pos, bool>,
+    /// Les liaisons satellite de ce niveau vers d'autres dimensions.
+    pub satellites: Vec<SatelliteEnd>,
+}
+
+/// Un bout de liaison satellite : un réseau d'ici, relié à un réseau d'une autre dimension. La
+/// liaison vaut quand l'autre niveau a le bout inverse, et que les deux réseaux ont une antenne
+/// alimentée et un serveur réseau.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SatelliteEnd {
+    pub network: NetworkId,
+    pub dimension: String,
+    pub remote: NetworkId,
 }
 
 impl Level {
@@ -189,8 +203,18 @@ impl Level {
         let saved = LEVEL.get(host, mod_api::Holder::Level);
         let (balance_version, balance) = config.current();
         let empty = || Engine::new(balance.clone());
+        let mut satellites = Vec::new();
         let (mut engine, drops, read_only) = match saved {
             Ok(saved) => {
+                satellites = saved
+                    .satellites
+                    .iter()
+                    .map(|(here, dimension, there)| SatelliteEnd {
+                        network: NetworkId(*here),
+                        dimension: dimension.clone(),
+                        remote: NetworkId(*there),
+                    })
+                    .collect();
                 let (state, drops) = saved.restore(host_ref(host), &mut items);
                 match Engine::from_state(balance.clone(), state) {
                     Ok(engine) => (engine, drops, false),
@@ -221,6 +245,7 @@ impl Level {
             balance_version,
             fabricator_keys: HashMap::new(),
             scheduler_outputs: HashMap::new(),
+            satellites,
         }
     }
 
@@ -228,7 +253,8 @@ impl Level {
         if self.read_only {
             return;
         }
-        let saved = SavedLevel::of(&self.engine.state(), &self.drops, &self.items);
+        let mut saved = SavedLevel::of(&self.engine.state(), &self.drops, &self.items);
+        saved.satellites = self.satellites.iter().map(|end| (end.network.0, end.dimension.clone(), end.remote.0)).collect();
         if let Err(error) = LEVEL.set(host, mod_api::Holder::Level, saved) {
             log::error(format!("écriture de la sauvegarde refusée : {error:?}"));
         }
@@ -272,6 +298,9 @@ impl Level {
             Change::Placed(Element::AccessPoint(tier)) => {
                 let _ = self.engine.place_device(pos, DeviceKind::AccessPoint(tier));
             }
+            Change::Placed(Element::Satellite) => {
+                let _ = self.engine.place_device(pos, DeviceKind::Satellite);
+            }
             Change::Placed(Element::Scheduler) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Scheduler);
                 self.scheduler_outputs.remove(&pos);
@@ -296,7 +325,8 @@ impl Level {
                 | Element::Scheduler
                 | Element::Ups(_)
                 | Element::Exchanger
-                | Element::AccessPoint(_),
+                | Element::AccessPoint(_)
+                | Element::Satellite,
             ) => {
                 self.fabricator_keys.remove(&pos);
                 self.scheduler_outputs.remove(&pos);
@@ -519,6 +549,9 @@ impl World {
         }
         let second = level.engine.ticks().is_multiple_of(20);
         self.levels.lock().expect("niveaux").insert(dimension, level);
+        if second {
+            self.sync_satellites(dimension);
+        }
         self.run_phones(host, dimension, second);
     }
 
@@ -1039,6 +1072,135 @@ impl World {
     }
 
     /// Le joueur a fermé un menu : s'il regardait un terminal, sa session s'arrête.
+    // --- Antenne satellite (spec 11.1) ------------------------------------------------------------
+
+    /// Relie le réseau `here` (dimension `dimension`) au réseau `there` (`other`), qui ont chacun
+    /// une antenne alimentée et un serveur réseau.
+    pub fn link_satellite(&self, dimension: &str, here: NetworkId, other: &str, there: NetworkId) -> Result<(), String> {
+        let mut levels = self.levels.lock().expect("niveaux");
+        let [Some(a), Some(b)] = levels.get_disjoint_mut([dimension, other]) else {
+            return Err("L'autre dimension n'est pas chargée : quelqu'un doit y être.".to_owned());
+        };
+        let antenna = |level: &Level, network: NetworkId| level.engine.device_of_network(network).is_some_and(|id| level.engine.has_satellite(id));
+        if !antenna(a, here) || !antenna(b, there) {
+            return Err("Chaque réseau doit avoir une antenne satellite alimentée et un serveur réseau.".to_owned());
+        }
+        let end_a = SatelliteEnd { network: here, dimension: other.to_owned(), remote: there };
+        let end_b = SatelliteEnd { network: there, dimension: dimension.to_owned(), remote: here };
+        if a.satellites.contains(&end_a) {
+            return Err("Ces deux réseaux sont déjà reliés.".to_owned());
+        }
+        a.satellites.push(end_a);
+        b.satellites.push(end_b);
+        a.dirty = true;
+        b.dirty = true;
+        Ok(())
+    }
+
+    /// Coupe les liaisons satellite du réseau `network` ; renvoie combien.
+    pub fn cut_satellites(&self, dimension: &str, network: NetworkId) -> usize {
+        let mut levels = self.levels.lock().expect("niveaux");
+        let Some(here) = levels.get_mut(dimension) else { return 0 };
+        let ends: Vec<SatelliteEnd> = here.satellites.iter().filter(|end| end.network == network).cloned().collect();
+        here.satellites.retain(|end| end.network != network);
+        here.engine.set_remote_view(network, BTreeMap::new());
+        here.dirty = true;
+        for end in &ends {
+            if let Some(there) = levels.get_mut(end.dimension.as_str()) {
+                there.satellites.retain(|other| !(other.network == end.remote && other.remote == network && other.dimension == dimension));
+                there.engine.set_remote_view(end.remote, BTreeMap::new());
+                there.dirty = true;
+            }
+        }
+        ends.len()
+    }
+
+    /// Les liaisons satellite du réseau `network`.
+    pub fn satellites_of(&self, dimension: &str, network: NetworkId) -> Vec<SatelliteEnd> {
+        self.with_level(dimension, |level| level.satellites.iter().filter(|end| end.network == network).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    /// Une fois par seconde, pour un niveau : chaque réseau relié par satellite voit le stock
+    /// propre de l'autre côté. Une liaison sans son bout inverse, sans antenne alimentée ou vers
+    /// un niveau pas chargé ne montre rien, et ses antennes ne consomment pas.
+    fn sync_satellites(&self, dimension: &'static str) {
+        let mut levels = self.levels.lock().expect("niveaux");
+        let Some(ends) = levels.get(dimension).map(|level| level.satellites.clone()) else { return };
+        if ends.is_empty() {
+            return;
+        }
+        let mut views: HashMap<NetworkId, BTreeMap<ResourceKey, u128>> = HashMap::new();
+        let mut linked: HashMap<NetworkId, bool> = HashMap::new();
+        for end in &ends {
+            views.entry(end.network).or_default();
+            let active = linked.entry(end.network).or_insert(false);
+            if end.dimension == dimension {
+                continue;
+            }
+            let [Some(here), Some(there)] = levels.get_disjoint_mut([dimension, end.dimension.as_str()]) else { continue };
+            let paired = there.satellites.iter().any(|other| other.network == end.remote && other.remote == end.network && other.dimension == dimension);
+            let antenna = |level: &Level, network: NetworkId| level.engine.device_of_network(network).is_some_and(|id| level.engine.has_satellite(id));
+            if !paired || !antenna(here, end.network) || !antenna(there, end.remote) {
+                continue;
+            }
+            *active = true;
+            let Some(anchor) = there.engine.device_of_network(end.remote) else { continue };
+            let view = views.entry(end.network).or_default();
+            for (key, amount) in there.engine.own_stock(anchor) {
+                let Some(identity) = there.items.identity(key).cloned() else { continue };
+                let resource = there.items.resource(key).cloned();
+                *view.entry(here.items.key(identity, resource)).or_insert(0) += amount;
+            }
+        }
+        let Some(here) = levels.get_mut(dimension) else { return };
+        for (network, view) in views {
+            here.engine.set_remote_view(network, view);
+        }
+        for (network, active) in linked {
+            if let Some(device) = here.engine.device_of_network(network) {
+                here.engine.set_satellites_linked(device, active);
+            }
+        }
+    }
+
+    /// Prend jusqu'à `amount` objets `key` dans les réseaux d'autres dimensions reliés au
+    /// réseau de l'appareil en `pos`, sur les deux moteurs à la fois : rien ne peut être pris
+    /// deux fois. Renvoie ce qui est venu.
+    fn take_remote(&self, dimension: &str, pos: Pos, key: ResourceKey, amount: u128) -> u128 {
+        if amount == 0 {
+            return 0;
+        }
+        let mut levels = self.levels.lock().expect("niveaux");
+        let Some(here) = levels.get(dimension) else { return 0 };
+        let Some(network) = here.engine.device_at(pos).and_then(|id| here.engine.network_id_of(id)) else { return 0 };
+        let ends: Vec<SatelliteEnd> = here.satellites.iter().filter(|end| end.network == network).cloned().collect();
+        let mut got = 0;
+        for end in ends {
+            if got == amount || end.dimension == dimension {
+                continue;
+            }
+            let [Some(here), Some(there)] = levels.get_disjoint_mut([dimension, end.dimension.as_str()]) else { continue };
+            // La vue montre ce que la liaison active laisse voir : sans vue, rien à prendre.
+            let Some(identity) = here.items.identity(key).cloned() else { continue };
+            let resource = here.items.resource(key).cloned();
+            let remote_key = there.items.key(identity, resource);
+            let Some(anchor) = there.engine.device_of_network(end.remote) else { continue };
+            if !there.engine.has_satellite(anchor) || !here.engine.has_satellite(here.engine.device_of_network(network).unwrap_or(anchor)) {
+                continue;
+            }
+            let taken = there.engine.withdraw_from(end.remote, remote_key, amount - got);
+            if taken > 0 {
+                there.dirty = true;
+                here.dirty = true;
+                got += taken;
+                let left = there.engine.own_amount(anchor, remote_key);
+                here.engine.update_remote_view(network, &[(key, left)]);
+            }
+        }
+        got
+    }
+
     // --- Smartphone (spec 10) ---------------------------------------------------------------------
 
     /// Clic droit avec un smartphone sur un PC : il est lié au réseau du PC, batterie pleine.
@@ -1397,10 +1559,13 @@ impl World {
                 };
                 let taken = level.engine.take_now(id, key, want);
                 level.mark_dirty();
-                Some(taken)
+                Some((taken, want))
             })
             .flatten()
-            .unwrap_or(0);
+            .unwrap_or((0, 0));
+        // Ce qui manque ici se prend dans l'autre dimension, par l'antenne satellite.
+        let (taken, want) = taken;
+        let taken = if taken < want { taken + self.take_remote(dimension, pos, key, want - taken) } else { taken };
         let Ok(taken) = u32::try_from(taken) else { return };
         if taken == 0 || stack.set_count(taken).is_err() {
             return;

@@ -233,3 +233,18 @@ Porte : trois modpacks de test jouables de bout en bout. Ordre de travail :
      - en jeu, chaque étape de bout en bout, avec des machines et des coffres vanilla ;
      - le fuzzing (autocraft, chaleur, partage) et le benchmark, inchangé (pire tick 1,4 ms) ;
      - le guide `docs/modpacks.md`, sur ce qu'un modpack règle et branche.
+
+## Jalon 4 : plan
+
+Contenu : antenne satellite, `nexus-api` 1.0, guide pour les modpacks, publication.
+
+1. **Guide pour les modpacks** (fait) : `docs/modpacks.md`.
+2. **`nexus-api` 1.0** (fait) : crate `src/nexus_api/` (le lanceur n'accepte que des crates sous `src/`).
+   - La capacité `nexus:network` répond sur chaque appareil Nexus. Un autre mod natif lit le stock, range et sort des objets, connaît l'énergie et les objets fabricables, lance et suit des commandes.
+   - Les écritures sont immédiates. Elles sont refusées dans une transaction ouverte, que Horizon ne laisse pas défaire côté mod.
+   - Côté Nexus : `src/api.rs`. `/nexus api <pos>` passe par la capacité publique, comme un autre mod.
+3. **Antenne satellite** (fait ; spec 11.1) :
+   - Chaque dimension garde son moteur. La couche de jeu recopie chaque seconde le stock propre de l'autre côté dans une vue (`Engine::set_remote_view`), que voient les terminaux.
+   - Les prises des terminaux se font sur les deux moteurs à la fois (`World::take_remote`).
+   - Tests : `tests/satellite.rs` et en jeu, entre l'overworld et le Nether.
+4. **Publication** (préparée, pas faite) : elle attend l'accord de l'auteur, le nom dans le registre et la licence.

@@ -34,6 +34,7 @@ pub const FIBERS: [&str; 2] = ["nexus:fiber_1", "nexus:fiber_2"];
 pub const SWITCHES: [&str; 3] = ["switch_1", "switch_2", "switch_3"];
 pub const BUNDLE: &str = "nexus:bundle";
 pub const ACCESS_POINTS: [&str; 3] = ["nexus:access_point_1", "nexus:access_point_2", "nexus:access_point_3"];
+pub const SATELLITE: &str = "nexus:satellite_antenna";
 
 /// Les fabricateurs, niveaux 1 à 3.
 pub const FABRICATORS: [&str; 3] = ["fabricator_1", "fabricator_2", "fabricator_3"];
@@ -208,10 +209,17 @@ pub fn register(
     }
     let bundle = r.block_key(BUNDLE);
     r.block_part(bundle, BundlePart { world: world.clone() });
+    // nexus-api : chaque appareil répond à `nexus:network`.
+    let mut devices: Vec<String> = vec![DRIVE.to_owned(), PC.to_owned(), CREATIVE_UPS.to_owned(), AUTOMATE.to_owned()];
+    devices.extend(["nexus:rack", "nexus:large_rack", "nexus:ups_1", "nexus:ups_2", scheduler::BLOCK, exchanger::BLOCK].map(str::to_owned));
+    devices.extend(PORTS.iter().chain(&FABRICATORS).chain(&SWITCHES).map(|name| format!("nexus:{name}")));
+    devices.extend(ACCESS_POINTS.map(str::to_owned));
+    devices.push(SATELLITE.to_owned());
+    crate::api::register(r, world, &devices.iter().map(String::as_str).collect::<Vec<_>>());
     let phone_item = r.item_key(phone::ITEM);
     r.item_part(phone_item, PhonePart { world: world.clone() });
     r.menu_part(phone::MENU, PhoneMenu);
-    for id in CABLES.into_iter().chain(FIBERS).chain([CREATIVE_UPS]).chain(ACCESS_POINTS) {
+    for id in CABLES.into_iter().chain(FIBERS).chain([CREATIVE_UPS, SATELLITE]).chain(ACCESS_POINTS) {
         let key = r.block_key(id);
         r.block_part(key, PassivePart { world: world.clone() });
     }

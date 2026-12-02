@@ -117,6 +117,8 @@ Crate séparé `nexus-api`, versionné indépendamment :
 
 Distribution : registre officiel Horizon (`.hmod`). Licence à décider ; aucun asset d'AE2 réutilisé.
 
+**Version 1.0, codée** (`src/nexus_api/`) : la capacité de bloc `nexus:network` (trait `NexusNetwork`) sur chaque appareil. Elle donne le stock, l'énergie, ranger et sortir, les objets fabricables, lancer, suivre et annuler une commande. Les machines des autres mods servent déjà sans code, par `ITEMS`. Restent pour une 1.x : `ResourceType` (autres ressources que les objets), `NetworkDevice` (blocs d'autres mods dans le réseau), et les événements, à remplacer d'ici là par un suivi des commandes.
+
 ## Feuille de route
 
 Chaque jalon est livrable et testable seul ; on passe au suivant une fois la porte franchie.

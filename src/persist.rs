@@ -37,6 +37,8 @@ pub struct SavedLevel {
     /// Les liens entre réseaux d'amis (depuis la version 6).
     pub links: Vec<LinkRecord>,
     pub next_link: u64,
+    /// Les liaisons satellite de ce niveau : (réseau d'ici, dimension, réseau de là-bas).
+    pub satellites: Vec<(u64, String, u64)>,
 }
 
 /// Un lien entre réseaux d'amis, ses objets par leur identité.
@@ -521,6 +523,7 @@ impl SavedLevel {
             drops: drops.iter().map(|(pos, drop)| (*pos, DropRecord::of(drop, items))).collect(),
             links: state.links.iter().map(|(id, link)| LinkRecord::of(*id, link, items)).collect(),
             next_link: state.next_link,
+            satellites: Vec::new(),
             orders: state
                 .orders
                 .iter()
@@ -723,6 +726,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::Ups(tier) => 70 + i32::from(tier.number()),
         DeviceKind::Exchanger => 80,
         DeviceKind::AccessPoint(tier) => 90 + i32::from(tier.number()),
+        DeviceKind::Satellite => 100,
     }
 }
 
@@ -742,6 +746,7 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         71..=72 => Ok(DeviceKind::Ups(tier_of(code - 70)?)),
         80 => Ok(DeviceKind::Exchanger),
         91..=93 => Ok(DeviceKind::AccessPoint(tier_of(code - 90)?)),
+        100 => Ok(DeviceKind::Satellite),
         _ => Err(AttachmentError::Decode),
     }
 }
@@ -1181,6 +1186,25 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
         ("orders".into(), Tag::List(orders)),
         ("links".into(), Tag::List(level.links.iter().map(|link| Tag::Compound(encode_link(link))).collect())),
         ("next_link".into(), Tag::Long(level.next_link as i64)),
+        (
+            "satellites".into(),
+            Tag::List(
+                level
+                    .satellites
+                    .iter()
+                    .map(|(here, dimension, there)| {
+                        Tag::Compound(
+                            [
+                                ("here".into(), Tag::Long(*here as i64)),
+                                ("dimension".into(), Tag::String(dimension.as_str().into())),
+                                ("there".into(), Tag::Long(*there as i64)),
+                            ]
+                            .into(),
+                        )
+                    })
+                    .collect(),
+            ),
+        ),
         ("cables".into(), Tag::List(cables)),
         ("devices".into(), Tag::List(devices)),
         ("next_device".into(), Tag::Long(level.next_device as i64)),
@@ -1277,5 +1301,16 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
         orders: list(compound, "orders")?.iter().map(|order| decode_order(compound_of(order)?)).collect::<Result<_, _>>()?,
         links: list(compound, "links")?.iter().map(|link| decode_link(compound_of(link)?)).collect::<Result<_, _>>()?,
         next_link: long(compound, "next_link").map_or(1, |next| next as u64),
+        satellites: list(compound, "satellites")?
+            .iter()
+            .map(|tag| {
+                let entry = compound_of(tag)?;
+                let dimension = match get(entry, "dimension")? {
+                    Tag::String(dimension) => dimension.to_string_lossy(),
+                    _ => return Err(AttachmentError::Decode),
+                };
+                Ok((long(entry, "here")? as u64, dimension, long(entry, "there")? as u64))
+            })
+            .collect::<Result<_, AttachmentError>>()?,
     })
 }

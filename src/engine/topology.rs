@@ -78,6 +78,8 @@ pub enum DeviceKind {
     Exchanger,
     /// Borne Wi-Fi, niveau 1 à 3 (spec 10) : le smartphone travaille à sa portée.
     AccessPoint(Tier),
+    /// Antenne satellite (spec 11.1) : relie le réseau à un autre, dans une autre dimension.
+    Satellite,
 }
 
 impl DeviceKind {
@@ -100,7 +102,8 @@ impl DeviceKind {
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
-            | DeviceKind::AccessPoint(_) => false,
+            | DeviceKind::AccessPoint(_)
+            | DeviceKind::Satellite => false,
         }
     }
 
@@ -119,7 +122,8 @@ impl DeviceKind {
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
-            | DeviceKind::AccessPoint(_) => None,
+            | DeviceKind::AccessPoint(_)
+            | DeviceKind::Satellite => None,
         }
     }
 
@@ -137,7 +141,7 @@ impl DeviceKind {
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger => 3,
             // Le Wi-Fi s'arrête avant le stockage : sans lui, on revient au PC.
-            DeviceKind::AccessPoint(_) => 2,
+            DeviceKind::AccessPoint(_) | DeviceKind::Satellite => 2,
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
             DeviceKind::Fabricator(_) | DeviceKind::Automate => 1,
         }

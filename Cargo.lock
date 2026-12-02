@@ -135,7 +135,15 @@ name = "mod-nexus"
 version = "0.1.0"
 dependencies = [
  "horizon-mod-api",
+ "nexus-api",
  "nexus-engine",
+]
+
+[[package]]
+name = "nexus-api"
+version = "1.0.0"
+dependencies = [
+ "horizon-mod-api",
 ]
 
 [[package]]

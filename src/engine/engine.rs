@@ -202,6 +202,8 @@ pub struct Device {
     active_media: u64,
     /// Une baie en pause par la chaleur : elle compte comme sans énergie.
     overheated: bool,
+    /// Une antenne satellite liée à l'autre dimension : elle consomme alors pleinement.
+    linked: bool,
 }
 
 impl Device {
@@ -236,7 +238,13 @@ impl Device {
             coolers: vec![None; coolers_len(kind)],
             active_media: 0,
             overheated: false,
+            linked: false,
         }
+    }
+
+    /// Une antenne satellite liée.
+    pub fn linked(&self) -> bool {
+        self.linked
     }
 
     /// Les modules d'un échangeur, par place.
@@ -263,6 +271,8 @@ impl Device {
     pub(crate) fn idle_power(&self, balance: &Balance) -> u64 {
         match self.kind {
             DeviceKind::Exchanger => self.coolers.iter().flatten().map(|cooler| balance.cooler_power[cooler.index()]).sum(),
+            DeviceKind::Satellite if self.linked => balance.satellite_power.active,
+            DeviceKind::Satellite => balance.satellite_power.idle,
             kind => balance.power(kind).idle,
         }
     }
@@ -514,6 +524,9 @@ pub struct Engine {
     heat: BTreeMap<DeviceId, RackHeat>,
     /// Les bornes Wi-Fi.
     access_points: BTreeSet<DeviceId>,
+    /// Ce que chaque réseau voit d'un réseau d'une autre dimension, par une antenne satellite :
+    /// tenu à jour par la couche de jeu, qui seule tient les deux moteurs.
+    remote_views: HashMap<NetworkId, BTreeMap<ResourceKey, u128>>,
     /// Les liens entre réseaux d'amis.
     links: BTreeMap<sharing::LinkId, sharing::Link>,
     next_link: u64,
@@ -556,6 +569,7 @@ impl Engine {
             heat: BTreeMap::new(),
             heat_slowed: false,
             access_points: BTreeSet::new(),
+            remote_views: HashMap::new(),
             links: BTreeMap::new(),
             next_link: 1,
             link_cache: sharing::LinkCache::default(),
@@ -731,6 +745,7 @@ impl Engine {
             coolers: vec![None; coolers_len(kind)],
             active_media: 0,
             overheated: false,
+            linked: false,
         };
         if is_rack(kind) {
             self.heat.insert(id, RackHeat::default());
@@ -1005,6 +1020,11 @@ impl Engine {
         if let Some(index) = self.topology.network_index(id) {
             self.shared_stock(index, &mut stock);
         }
+        if let Some(view) = self.network_id_of(id).and_then(|network| self.remote_views.get(&network)) {
+            for (&key, &amount) in view {
+                *stock.entry(key).or_insert(0) += amount;
+            }
+        }
         stock
     }
 
@@ -1050,7 +1070,103 @@ impl Engine {
             .filter_map(|slot| self.devices.get(&slot.device)?.slots.get(slot.index)?.as_ref())
             .map(|medium| medium.amount(key))
             .sum();
-        own + self.shared_amount(network, key)
+        let remote = self
+            .network_id_of(id)
+            .and_then(|network| self.remote_views.get(&network))
+            .and_then(|view| view.get(&key).copied())
+            .unwrap_or(0);
+        own + self.shared_amount(network, key) + remote
+    }
+
+    /// Ce que les supports alimentés du réseau de cet appareil gardent de cet objet : ni les
+    /// amis, ni l'autre dimension.
+    pub fn own_amount(&self, id: DeviceId, key: ResourceKey) -> u128 {
+        self.topology.network_index(id).map_or(0, |network| self.amount_own(network, key))
+    }
+
+    /// Le stock propre du réseau de cet appareil, sur ses supports alimentés.
+    pub fn own_stock(&self, id: DeviceId) -> BTreeMap<ResourceKey, u128> {
+        let mut stock = BTreeMap::new();
+        let Some(network) = self.topology.network_index(id) else { return stock };
+        for &member in &self.topology.networks()[network].devices {
+            let Some(device) = self.devices.get(&member).filter(|device| device.powered) else { continue };
+            for medium in device.slots.iter().flatten() {
+                for (key, amount) in medium.contents() {
+                    *stock.entry(key).or_insert(0) += amount;
+                }
+            }
+        }
+        stock
+    }
+
+    /// Un appareil du réseau qui porte cet identifiant : pour viser un réseau de loin.
+    pub fn device_of_network(&self, network: NetworkId) -> Option<DeviceId> {
+        let index = self.network_index_of_id(network)?;
+        self.topology.networks()[index].devices.first().copied()
+    }
+
+    /// Sort jusqu'à `max` objets `key` des supports du réseau `network` (pas de ses amis).
+    pub fn withdraw_from(&mut self, network: NetworkId, key: ResourceKey, max: u128) -> u128 {
+        let Some(index) = self.network_index_of_id(network) else { return 0 };
+        self.extract_own(index, key, max)
+    }
+
+    /// Ce que le réseau `network` voit d'un réseau d'une autre dimension (antenne satellite).
+    /// Les terminaux reçoivent les écarts.
+    pub fn set_remote_view(&mut self, network: NetworkId, view: BTreeMap<ResourceKey, u128>) {
+        let old = self.remote_views.remove(&network).unwrap_or_default();
+        for key in old.keys().chain(view.keys()) {
+            if old.get(key) != view.get(key) {
+                self.journal.push(*key);
+            }
+        }
+        if !view.is_empty() {
+            self.remote_views.insert(network, view);
+        }
+    }
+
+    /// Change quelques quantités de la vue d'un réseau d'une autre dimension.
+    pub fn update_remote_view(&mut self, network: NetworkId, changes: &[(ResourceKey, u128)]) {
+        let view = self.remote_views.entry(network).or_default();
+        for &(key, amount) in changes {
+            let before = if amount == 0 { view.remove(&key) } else { view.insert(key, amount) };
+            if before != Some(amount) && !(before.is_none() && amount == 0) {
+                self.journal.push(key);
+            }
+        }
+    }
+
+    /// Le réseau de cet appareil a-t-il une antenne satellite alimentée et un serveur réseau ?
+    pub fn has_satellite(&self, id: DeviceId) -> bool {
+        let Some(network) = self.topology.network_index(id) else { return false };
+        self.has_network_server(network)
+            && self.topology.networks()[network]
+                .devices
+                .iter()
+                .any(|member| self.devices.get(member).is_some_and(|device| device.kind == DeviceKind::Satellite && device.powered))
+    }
+
+    /// Les antennes du réseau de cet appareil sont liées, ou non : elles consomment alors
+    /// pleinement (spec 13).
+    pub fn set_satellites_linked(&mut self, id: DeviceId, linked: bool) {
+        let Some(network) = self.topology.network_index(id) else { return };
+        let antennas: Vec<DeviceId> = self.topology.networks()[network]
+            .devices
+            .iter()
+            .copied()
+            .filter(|member| self.devices.get(member).is_some_and(|device| device.kind == DeviceKind::Satellite && device.linked != linked))
+            .collect();
+        for antenna in antennas {
+            let balance = &self.balance;
+            let device = self.devices.get_mut(&antenna).expect("listée");
+            let before = device.idle_power(balance);
+            device.linked = linked;
+            let after = device.idle_power(balance);
+            let order = device.kind.pause_order();
+            if let Some(class) = self.power[network].classes.iter_mut().find(|(class, _)| *class == order) {
+                class.1 = class.1 - before + after;
+            }
+        }
     }
 
     /// Ce que le réseau peut sortir de cet objet maintenant, sur ses propres supports alimentés.
@@ -1172,6 +1288,27 @@ impl Engine {
             self.spend_burst(id, taken);
         }
         taken
+    }
+
+    /// Range jusqu'à `amount` objets `key` dans le réseau de l'appareil `id`, sans cadence (pour
+    /// l'interface des autres mods). Rien sans énergie.
+    pub fn deposit(&mut self, id: DeviceId, key: ResourceKey, amount: u128) -> u128 {
+        let Some(network) = self.topology.network_index(id) else { return 0 };
+        if !self.devices.get(&id).is_some_and(|device| device.powered) {
+            return 0;
+        }
+        self.store(network, key, amount)
+    }
+
+    /// Sort jusqu'à `max` objets `key` du réseau de l'appareil `id`, sans cadence : de ses
+    /// supports, puis de ce que ses amis partagent. Rien sans énergie.
+    pub fn withdraw(&mut self, id: DeviceId, key: ResourceKey, max: u128) -> u128 {
+        let Some(network) = self.topology.network_index(id) else { return 0 };
+        if !self.devices.get(&id).is_some_and(|device| device.powered) {
+            return 0;
+        }
+        let own = self.extract_own(network, key, max);
+        if own < max { own + self.take_shared(network, key, max - own) } else { own }
     }
 
     /// Range tout de suite jusqu'à `amount` objets `key` dans le réseau, par la machine `id`,

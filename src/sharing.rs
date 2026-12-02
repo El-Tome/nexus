@@ -115,7 +115,20 @@ pub fn join(world: &World, dimension: &str, pos: Pos, code: i64) -> String {
         return "Code inconnu ou expiré.".to_owned();
     };
     if invite.dimension != dimension {
-        return "L'invitation vient d'une autre dimension : il faudra l'antenne satellite.".to_owned();
+        // Entre dimensions : une liaison satellite (spec 11.1), qui montre tout le stock de
+        // l'autre côté.
+        let mine = match world.with_level(dimension, |level| network_at(&level.engine, pos)) {
+            Some(Ok(mine)) => mine,
+            Some(Err(error)) => return error,
+            None => return "Niveau pas encore chargé.".to_owned(),
+        };
+        return match world.link_satellite(dimension, mine, &invite.dimension, invite.network) {
+            Ok(()) => format!(
+                "Liaison satellite entre le réseau n°{} ({dimension}) et le réseau n°{} ({}) : chaque terminal voit et prend le stock de l'autre côté.",
+                mine.0, invite.network.0, invite.dimension
+            ),
+            Err(error) => error,
+        };
     }
     world
         .with_level(dimension, |level| {
@@ -209,24 +222,38 @@ pub fn lend_cores(world: &World, dimension: &str, pos: Pos, cores: i64) -> Strin
 }
 
 pub fn cut(world: &World, dimension: &str, pos: Pos) -> String {
-    world
-        .with_level(dimension, |level| {
-            let network = network_at(&level.engine, pos)?;
-            let links = live_links(&level.engine, network);
-            for &link in &links {
-                level.engine.cut_link(link);
-            }
-            level.mark_dirty();
-            Ok::<_, String>(format!(
-                "{} lien(s) coupé(s). Les lots déjà partis finissent ; rien ne se perd.",
-                links.len()
-            ))
-        })
-        .map_or_else(|| "Niveau pas encore chargé.".to_owned(), |result| result.unwrap_or_else(|error| error))
+    let result = world.with_level(dimension, |level| {
+        let network = network_at(&level.engine, pos)?;
+        let links = live_links(&level.engine, network);
+        for &link in &links {
+            level.engine.cut_link(link);
+        }
+        level.mark_dirty();
+        Ok::<_, String>((network, links.len()))
+    });
+    match result {
+        Some(Ok((network, links))) => {
+            let satellites = world.cut_satellites(dimension, network);
+            format!("{links} lien(s) et {satellites} liaison(s) satellite coupé(s). Les lots déjà partis finissent ; rien ne se perd.")
+        }
+        Some(Err(error)) => error,
+        None => "Niveau pas encore chargé.".to_owned(),
+    }
 }
 
-/// Les liens du réseau : ce que chacun partage, et la fin du journal.
+/// Les liens du réseau : ce que chacun partage, et la fin du journal ; puis ses liaisons
+/// satellite.
 pub fn list(world: &World, dimension: &str, pos: Pos) -> String {
+    let network = world.with_level(dimension, |level| network_at(&level.engine, pos).ok()).flatten();
+    let satellites = network.map(|network| world.satellites_of(dimension, network)).unwrap_or_default();
+    let mut text = list_links(world, dimension, pos);
+    for end in satellites {
+        text.push_str(&format!("\nLiaison satellite avec le réseau n°{} ({})", end.remote.0, end.dimension));
+    }
+    text
+}
+
+fn list_links(world: &World, dimension: &str, pos: Pos) -> String {
     world
         .with_level(dimension, |level| {
             let network = network_at(&level.engine, pos)?;

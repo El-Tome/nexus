@@ -10,3 +10,5 @@ edition = "2024"
 horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }
 # Le moteur : réseau, débit, stockage, énergie, sans dépendance au jeu (src/engine/).
 nexus-engine = { path = "src/engine" }
+# L’interface publique pour les autres mods (src/nexus_api/).
+nexus-api = { path = "src/nexus_api" }

@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "D": "minecraft:diamond",
+    "E": "minecraft:ender_eye",
+    "F": "nexus:fiber_2",
+    "I": "minecraft:iron_ingot",
+    "R": "minecraft:redstone_block"
+  },
+  "pattern": [
+    "DED",
+    "IFI",
+    "IRI"
+  ],
+  "result": {
+    "id": "nexus:satellite_antenna"
+  }
+}

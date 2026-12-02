@@ -333,6 +333,12 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 
 - Dans une même dimension : la fibre, sans limite de longueur. Les deux bouts doivent être chargés ; le serveur réseau garde chargés les chunks de ses liaisons.
 - Entre dimensions : une **antenne satellite** de chaque côté, reliée à un serveur réseau. Les deux antennes forment une liaison à la bande passante de la meilleure fibre. Elle consomme beaucoup d'énergie (section 13).
+- Précisions (codé au jalon 4) :
+  - La liaison se crée comme un partage : `/nexus share invite` d'un côté, `/nexus share join` depuis l'autre dimension. Il faut une antenne alimentée et un serveur réseau des deux côtés.
+  - Chaque terminal (PC, smartphone) voit tout le stock propre de l'autre côté, recopié chaque seconde, et y prend ce qui manque chez lui. La prise se fait sur les deux dimensions à la fois : rien n'est pris deux fois.
+  - Les antennes consomment 128 FE par tick tant que la liaison vaut ; sans liaison, rien.
+  - L'autre dimension doit être chargée (un joueur, ou un chunk forcé) ; sinon la vue est vide.
+  - Pas encore codé : l'autocraft à travers les dimensions (ingrédients, machines, cœurs) ; le serveur réseau qui garde chargés les chunks de ses liaisons.
 
 **11.2 Partage entre amis**
 

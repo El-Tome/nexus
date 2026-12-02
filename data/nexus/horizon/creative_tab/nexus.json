@@ -54,6 +54,7 @@
     "nexus:upgrade_kit_3",
     "nexus:compute_server",
     "nexus:network_server",
+    "nexus:satellite_antenna",
     "nexus:processor_basic",
     "nexus:processor_standard",
     "nexus:processor_advanced",

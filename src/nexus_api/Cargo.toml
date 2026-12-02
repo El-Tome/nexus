@@ -1,0 +1,11 @@
+[package]
+name = "nexus-api"
+version = "1.0.0"
+edition = "2024"
+description = "Interface publique de Nexus pour les autres mods natifs d'Horizon : la capacité nexus:network"
+
+[lib]
+path = "lib.rs"
+
+[dependencies]
+horizon-mod-api = { path = "../../.horizon/sdk/api/crates/horizon-mod-api" }
