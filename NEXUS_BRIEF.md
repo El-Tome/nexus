@@ -112,6 +112,16 @@ Le benchmark de la porte du jalon 0 passe (1 M types, 10 000 machines : pire tic
 
 On peut jouer en survie. La porte passe : avec 4 000 types, l'écran du PC reste à 120 images/s. Le détail des étapes est dans `docs/dev.md`.
 
+**Le jalon 2 est fermé** le même jour. Il apporte l'autocraft complet :
+- programmes sur clés USB, écrits au PC : recettes d'établi et traitements avec chance ;
+- serveur de calcul (processeurs et RAM), fabricateurs et automates ;
+- crafts à probabilité ;
+- onglets Craft et État du PC (plan, lancement, suivi, annulation) ;
+- planificateur à règles ;
+- port de sortie qui commande ce qui manque.
+
+La porte passe : zéro duplication ni perte d'objet sur 76 scénarios de fuzzing. Les 500 commandes du benchmark tiennent sous 0,5 ms par tick.
+
 ## Jalon 0 (cahier des charges d'origine)
 
 Créer le projet (`cargo horizon-mod new nexus --template native`, Rust ≥ 1.95) et coder la plus petite tranche jouable :

@@ -196,4 +196,67 @@ fn main() {
     let clock = Instant::now();
     let stock = black_box(engine.network_stock(drives[0]));
     println!("\n/nexus stock sur 1 M types : {:.2?} ({} types)", clock.elapsed(), stock.len());
+    drop(engine);
+    autocraft(ticks);
+}
+
+/// Porte du jalon 2 côté performances : 500 commandes de 64 planches à la fois, sur 1 000
+/// fabricateurs niveau 3 collés en bloc et 2 048 cœurs (4 serveurs de calcul à 2 processeurs
+/// « fin de partie »). Les plans se calculent sur des workers ; on mesure le tick qui envoie
+/// les lots, puis les ticks en régime.
+fn autocraft(ticks: usize) {
+    use nexus_engine::{Part, Processor, Program, ProgramKind, RamStick};
+    const FABRICATORS: i32 = 10;
+    const ORDERS: usize = 500;
+    let log = ResourceKey(1);
+    let plank = ResourceKey(2);
+    let mut engine = Engine::new(Balance::default());
+    let rack = engine.place_device(Pos::new(-1, 0, 0), DeviceKind::LargeRack).unwrap();
+    engine.place_device(Pos::new(-2, 0, 0), DeviceKind::CreativeUps).unwrap();
+    let pc = engine.place_device(Pos::new(-1, 1, 0), DeviceKind::Pc).unwrap();
+    for server in 0..4 {
+        let mut parts = vec![Some(Part::Processor(Processor::Endgame)), Some(Part::Processor(Processor::Endgame))];
+        parts.extend([Some(Part::Ram(RamStick::Gb32)); 4]);
+        engine.insert_compute_server(rack, server, parts).unwrap();
+        let ssd = Medium::with_contents(MediumFamily::Ssd, Tier::Three, [(log, 10_000_000)]);
+        engine.insert_server(rack, 4 + server, ServerKind::Storage, vec![Some(ssd)]).unwrap();
+    }
+    let program = Program::new(ProgramKind::Craft, [(log, 1)], [(plank, 4)]).unwrap();
+    let mut first = None;
+    for x in 0..FABRICATORS {
+        for y in 0..FABRICATORS {
+            for z in 0..FABRICATORS {
+                let id = engine.place_device(Pos::new(x, y, z), DeviceKind::Fabricator(Tier::Three)).unwrap();
+                first.get_or_insert(id);
+            }
+        }
+    }
+    engine.insert_program(first.unwrap(), 0, program).unwrap();
+    engine.set_compute(Compute::threads());
+    for _ in 0..3 {
+        engine.tick(&mut Bottomless);
+        engine.wait_for_workers();
+    }
+    let plans: Vec<_> = (0..ORDERS).filter_map(|_| engine.request_plan(pc, plank, 64)).collect();
+    engine.wait_for_plans();
+    let clock = Instant::now();
+    let launched = plans.iter().filter(|&&plan| engine.launch(plan).is_ok()).count();
+    let launch = clock.elapsed();
+    println!("\nAutocraft : {launched} commandes de 64 planches, 1000 fabricateurs niveau 3, 2048 cœurs");
+    println!("{:<40} {launch:>10.3?} pour toutes (réservation du stock)", "Lancement");
+    let mut times = Vec::new();
+    let mut rounds = 0;
+    while engine.orders().count() > 0 && rounds < 20 * 120 {
+        let clock = Instant::now();
+        black_box(engine.tick(&mut Bottomless));
+        times.push(clock.elapsed());
+        rounds += 1;
+    }
+    let first_tick = times.first().copied().unwrap_or_default();
+    report_change("Premier tick (les lots partent)", first_tick, &engine);
+    times.sort_unstable();
+    let median = times[times.len() / 2];
+    let max = *times.last().unwrap();
+    report(&format!("{rounds} ticks jusqu'à la dernière livraison"), (median, max));
+    let _ = ticks;
 }

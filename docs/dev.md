@@ -118,6 +118,14 @@ Mesures du 2 décembre 2026 (Apple M4 Pro, profil release), après l'étape 6 du
 
 `/nexus stock` sur 1 M types prend 40 ms : c'est une commande, pas un calcul de tick.
 
+**Autocraft** (jalon 2), mesuré le 2 décembre 2026 : 500 commandes de 64 planches, sur 1 000 fabricateurs niveau 3 collés en bloc et 2 048 cœurs (4 serveurs de calcul, processeurs « fin de partie »).
+
+| Situation | Tick (médiane) | Tick (pire) |
+| --- | --- | --- |
+| Lancement des 500 commandes (réservation du stock) | — | 0,35 ms pour toutes |
+| Premier tick : un lot part vers chacun des 1 000 fabricateurs | — | 0,41 ms |
+| Jusqu'à la dernière livraison (22 ticks, 8 000 crafts) | 0,11 ms | 0,41 ms |
+
 En mode `Compute::Threads` (celui du jeu), le résultat d'un worker s'applique au premier tick où il est prêt. Le mode `Compute::Inline` (par défaut dans le moteur, et dans les tests) calcule tout sur place et reste déterministe. Le test de conservation tourne dans les deux modes.
 
 ## Jalon 0 : fermé
@@ -138,9 +146,9 @@ Fermé le 2 décembre 2026 : les sept étapes ci-dessous sont faites, et la port
 
 API d'Horizon à utiliser (lue dans la doc du fork) : `block_container` + `menu`, `BlockEntityPart::screen` / `screen_draw` / `screen_click` / `menu_button` / `menu_quick_move`, les hooks globaux `screen_*_pre` pour la grille et le clavier, `payload_handlers()` pour les paquets (pas de codec `ItemStack` : on passe par le NBT réseau).
 
-## Jalon 2 : plan
+## Jalon 2 : fermé
 
-Porte : zéro duplication ni perte d'objet en fuzzing. Ordre de travail, du plus risqué au plus sûr :
+Fermé le 2 décembre 2026 : les huit étapes ci-dessous sont faites, et la porte passe (zéro duplication ni perte d'objet en fuzzing, étape 8). Ordre de travail suivi, du plus risqué au plus sûr :
 
 1. **Moteur de l'autocraft** (fait ; spec 7 et 8) :
    - programmes et calcul du plan dans `src/engine/craft.rs`, en Rust pur ;
@@ -180,4 +188,21 @@ Porte : zéro duplication ni perte d'objet en fuzzing. Ordre de travail, du plus
 7. **Port de sortie qui commande** (fait ; spec 9.1). Bouton « Auto oui / Auto non » de son écran. Quand un objet de ses cases manque dans le réseau et que l'inventaire visé a de la place, le port commande ce qui y tient, une pile au plus, si le réseau sait le fabriquer et qu'aucune commande de cet objet ne tourne. Le plan part sur un worker, la commande à la recherche suivante.
 
    Vérifié en jeu : un port tourné vers un coffre pousse les 4 planches du stock, commande 64 planches (16 bûches) et les pousse aussi ; faute de bûches, il ne recommande pas.
-8. **Porte** : fuzzing de bout en bout et benchmark avec des commandes.
+8. **Porte** (franchie).
+
+   **Fuzzing** (`tests/fuzz.rs`) : un réseau complet subit des milliers d'actions au hasard. Le réseau comprend :
+   - une baie avec calcul et stockage, un lecteur et deux fabricateurs ;
+   - un automate devant une machine simulée qui réussit ses graines à 50 % ;
+   - des ports d'entrée et de sortie, ce dernier en mode « Auto » ;
+   - un planificateur et un PC.
+
+   Les actions :
+   - commandes lancées, annulées, continuées ;
+   - fabricateurs et automate cassés puis reposés, baie cassée puis refaite ;
+   - câble coupé, énergie coupée, CD retiré ;
+   - sauvegarde relue en pleine commande ;
+   - équilibrage changé.
+
+   Après chaque action, moteur + coffres + machine = départ + crafts des fabricateurs + transformations de la machine − ce qui est sorti du jeu. 64 graines de 400 étapes, et 12 avec les calculs sur des threads ; `NEXUS_FUZZ_STATS=1` affiche ce que chaque graine a fabriqué.
+
+   **Benchmark** : partie « Autocraft » de `benches/tick.rs`, chiffres plus bas.

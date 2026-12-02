@@ -571,6 +571,10 @@ impl Engine {
         self.compute = compute;
     }
 
+    pub fn compute(&self) -> Compute {
+        self.compute
+    }
+
     /// Durée des derniers calculs de topologie et de partage.
     pub fn worker_times(&self) -> WorkerTimes {
         self.times
