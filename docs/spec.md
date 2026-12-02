@@ -339,8 +339,8 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
   - La liaison se crée comme un partage : `/nexus share invite` d'un côté, `/nexus share join` depuis l'autre dimension. Il faut une antenne alimentée et un serveur réseau des deux côtés.
   - Chaque terminal (PC, smartphone) voit tout le stock propre de l'autre côté, recopié chaque seconde, et y prend ce qui manque chez lui. La prise se fait sur les deux dimensions à la fois : rien n'est pris deux fois.
   - Les antennes consomment 128 FE par tick tant que la liaison vaut ; sans liaison, rien.
-  - L'autre dimension doit être chargée (un joueur, ou un chunk forcé) ; sinon la vue est vide.
-  - Pas encore codé : l'autocraft à travers les dimensions (ingrédients, machines, cœurs) ; le serveur réseau qui garde chargés les chunks de ses liaisons.
+  - Tant que la liaison vaut, chaque antenne garde son chunk chargé (un ticket de chunk de Nexus) : l'autre dimension tourne sans joueur. La coupure rend les tickets.
+  - Pas encore codé : l'autocraft à travers les dimensions (ingrédients, machines, cœurs).
 
 **11.2 Partage entre amis**
 
@@ -362,12 +362,12 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
   - Le plafond borne ce que l'ami voit à la fois, et ce qu'il range.
 - **Machines** : `/nexus share machine` sur un fabricateur ou un automate le prête, ou le reprend. Les commandes de l'ami y envoient leurs lots, et les programmes de ses clés comptent pour leurs plans.
 - **Cœurs** : `/nexus share cores <appareil> <nombre>` prête les premiers cœurs des serveurs de calcul.
+- **Propriété** : le premier joueur qui règle le partage d'un réseau en devient le propriétaire ; ensuite, lui seul (ou un opérateur) en règle le partage. `list` le nomme ; lire ne demande rien.
 - Ce qu'un réseau partage vaut pour tous ses amis. `cut` coupe les liens : les lots déjà partis finissent, puis le lien disparaît. `list` montre les liens et la fin du journal (256 lignes gardées).
 - Pas encore codé :
   - l'écran du serveur réseau (tout passe par commandes) ;
   - la fibre exigée entre les deux réseaux ;
   - les ports, qui ne voient pas les objets partagés ;
-  - la propriété des réseaux (qui a le droit de régler un partage) ;
   - les liens entre dimensions (antenne satellite, jalon 4).
 
 ## 12. Options désactivées par défaut

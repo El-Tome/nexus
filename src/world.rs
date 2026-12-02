@@ -187,6 +187,8 @@ pub struct Level {
     scheduler_outputs: HashMap<Pos, bool>,
     /// Les liaisons satellite de ce niveau vers d'autres dimensions.
     pub satellites: Vec<SatelliteEnd>,
+    /// Le propriétaire de chaque réseau, pour le partage : le premier joueur qui l'a réglé.
+    pub owners: HashMap<NetworkId, u128>,
 }
 
 /// Un bout de liaison satellite : un réseau d'ici, relié à un réseau d'une autre dimension. La
@@ -206,8 +208,10 @@ impl Level {
         let (balance_version, balance) = config.current();
         let empty = || Engine::new(balance.clone());
         let mut satellites = Vec::new();
+        let mut owners = HashMap::new();
         let (mut engine, drops, read_only) = match saved {
             Ok(saved) => {
+                owners = saved.owners.iter().map(|&(network, player)| (NetworkId(network), player)).collect();
                 satellites = saved
                     .satellites
                     .iter()
@@ -248,6 +252,7 @@ impl Level {
             fabricator_keys: HashMap::new(),
             scheduler_outputs: HashMap::new(),
             satellites,
+            owners,
         }
     }
 
@@ -257,6 +262,7 @@ impl Level {
         }
         let mut saved = SavedLevel::of(&self.engine.state(), &self.drops, &self.items);
         saved.satellites = self.satellites.iter().map(|end| (end.network.0, end.dimension.clone(), end.remote.0)).collect();
+        saved.owners = self.owners.iter().map(|(network, &player)| (network.0, player)).collect();
         if let Err(error) = LEVEL.set(host, mod_api::Holder::Level, saved) {
             log::error(format!("écriture de la sauvegarde refusée : {error:?}"));
         }
@@ -481,6 +487,8 @@ pub struct World {
     phone_actions: Mutex<Vec<(u128, PhoneInput)>>,
     /// Les invitations au partage entre amis, en attente.
     pub invites: crate::sharing::Invites,
+    /// Les tickets de chunk des antennes satellite.
+    tickets: std::sync::OnceLock<mod_api::TicketController>,
 }
 
 /// Ce que fait un joueur dans l'écran de son smartphone.
@@ -1081,9 +1089,42 @@ impl World {
     /// Le joueur a fermé un menu : s'il regardait un terminal, sa session s'arrête.
     // --- Antenne satellite (spec 11.1) ------------------------------------------------------------
 
+    pub fn set_ticket_controller(&self, controller: mod_api::TicketController) {
+        let _ = self.tickets.set(controller);
+    }
+
+    /// Garde chargés (ou rend) les chunks des antennes satellite du réseau `network` : sa
+    /// dimension tourne alors sans joueur, et la liaison avec elle.
+    fn force_antennas(&self, host: &mut dyn ServerHost, dimension: &str, network: NetworkId, forced: bool) {
+        let Some(&controller) = self.tickets.get() else { return };
+        let antennas: Vec<Pos> = self
+            .with_level(dimension, |level| {
+                let Some(index) = level.engine.device_of_network(network) else { return Vec::new() };
+                let members = level.engine.topology().network_of(index).map(|network| network.devices.clone()).unwrap_or_default();
+                members
+                    .into_iter()
+                    .filter_map(|id| level.engine.device(id).filter(|device| device.kind() == DeviceKind::Satellite).map(|device| device.pos()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let Some(level) = host.level(dimension) else { return };
+        for pos in antennas {
+            if let Some(chunk) = host.chunk(level, [pos.x >> 4, pos.z >> 4]) {
+                chunk.set_mod_forced(host, controller, mod_api::TicketOwner::Block([pos.x, pos.y, pos.z]), forced, false);
+            }
+        }
+    }
+
     /// Relie le réseau `here` (dimension `dimension`) au réseau `there` (`other`), qui ont chacun
-    /// une antenne alimentée et un serveur réseau.
-    pub fn link_satellite(&self, dimension: &str, here: NetworkId, other: &str, there: NetworkId) -> Result<(), String> {
+    /// une antenne alimentée et un serveur réseau. Les chunks des antennes restent chargés.
+    pub fn link_satellite(&self, host: &mut dyn ServerHost, dimension: &str, here: NetworkId, other: &str, there: NetworkId) -> Result<(), String> {
+        self.join_satellites(dimension, here, other, there)?;
+        self.force_antennas(host, dimension, here, true);
+        self.force_antennas(host, other, there, true);
+        Ok(())
+    }
+
+    fn join_satellites(&self, dimension: &str, here: NetworkId, other: &str, there: NetworkId) -> Result<(), String> {
         let mut levels = self.levels.lock().expect("niveaux");
         let [Some(a), Some(b)] = levels.get_disjoint_mut([dimension, other]) else {
             return Err("L'autre dimension n'est pas chargée : quelqu'un doit y être.".to_owned());
@@ -1104,8 +1145,19 @@ impl World {
         Ok(())
     }
 
-    /// Coupe les liaisons satellite du réseau `network` ; renvoie combien.
-    pub fn cut_satellites(&self, dimension: &str, network: NetworkId) -> usize {
+    /// Coupe les liaisons satellite du réseau `network`, et rend les chunks de leurs antennes ;
+    /// renvoie combien.
+    pub fn cut_satellites(&self, host: &mut dyn ServerHost, dimension: &str, network: NetworkId) -> usize {
+        let ends = self.satellites_of(dimension, network);
+        let count = self.unlink_satellites(dimension, network);
+        self.force_antennas(host, dimension, network, false);
+        for end in ends {
+            self.force_antennas(host, &end.dimension, end.remote, false);
+        }
+        count
+    }
+
+    fn unlink_satellites(&self, dimension: &str, network: NetworkId) -> usize {
         let mut levels = self.levels.lock().expect("niveaux");
         let Some(here) = levels.get_mut(dimension) else { return 0 };
         let ends: Vec<SatelliteEnd> = here.satellites.iter().filter(|end| end.network == network).cloned().collect();

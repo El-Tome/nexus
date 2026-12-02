@@ -13,6 +13,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
+use mod_api::ServerHost;
 use nexus_engine::{DeviceKind, Engine, ItemShare, LinkError, LinkId, NetworkId, Pos, ResourceKey, ShareEvent, Shares};
 
 use crate::items::ItemTable;
@@ -52,6 +53,51 @@ impl Invites {
         let invite = self.pending.lock().expect("invitations").remove(&code)?;
         (invite.expires > Instant::now()).then_some(invite)
     }
+}
+
+/// Qui règle le partage d'un réseau : son propriétaire (le premier joueur qui l'a réglé, qui le
+/// devient alors), ou un opérateur. La console règle tout. Renvoie un mot pour le joueur qui
+/// vient d'en devenir propriétaire.
+pub fn authorize(
+    world: &World,
+    host: &mut dyn ServerHost,
+    dimension: &str,
+    pos: Pos,
+    player: Option<mod_api::PlayerRef>,
+) -> Result<Option<String>, String> {
+    let Some(player) = player else { return Ok(None) };
+    let operator = player.permission_level(&*host).is_some_and(|level| level >= 2);
+    let uuid = player.uuid();
+    let owner = world
+        .with_level(dimension, |level| {
+            let network = network_at(&level.engine, pos)?;
+            match level.owners.get(&network) {
+                Some(&owner) => Ok(Some(owner)),
+                None => {
+                    level.owners.insert(network, uuid);
+                    level.mark_dirty();
+                    Ok::<_, String>(None)
+                }
+            }
+        })
+        .ok_or("Niveau pas encore chargé.".to_owned())??;
+    match owner {
+        None => Ok(Some("Vous êtes maintenant propriétaire de ce réseau : vous seul en réglez le partage.".to_owned())),
+        Some(owner) if owner == uuid || operator => Ok(None),
+        Some(owner) => {
+            let name = host.player(owner).and_then(|other| other.name(&*host)).unwrap_or_else(|| "un autre joueur".to_owned());
+            Err(format!("Ce réseau appartient à {name} : lui seul en règle le partage."))
+        }
+    }
+}
+
+/// Le propriétaire d'un réseau, pour `list`.
+pub fn owner_of(world: &World, host: &dyn mod_api::Host, dimension: &str, pos: Pos) -> Option<String> {
+    let owner = world.with_level(dimension, |level| {
+        let network = network_at(&level.engine, pos).ok()?;
+        level.owners.get(&network).copied()
+    })??;
+    Some(host.player(owner).and_then(|player| player.name(host)).unwrap_or_else(|| format!("{owner:032x}")))
 }
 
 /// Le réseau de l'appareil en `pos`, avec son identifiant.
@@ -110,7 +156,7 @@ pub fn invite(world: &World, dimension: &str, pos: Pos) -> String {
     }
 }
 
-pub fn join(world: &World, dimension: &str, pos: Pos, code: i64) -> String {
+pub fn join(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos, code: i64) -> String {
     let Some(invite) = u32::try_from(code).ok().and_then(|code| world.invites.take(code)) else {
         return "Code inconnu ou expiré.".to_owned();
     };
@@ -122,7 +168,7 @@ pub fn join(world: &World, dimension: &str, pos: Pos, code: i64) -> String {
             Some(Err(error)) => return error,
             None => return "Niveau pas encore chargé.".to_owned(),
         };
-        return match world.link_satellite(dimension, mine, &invite.dimension, invite.network) {
+        return match world.link_satellite(host, dimension, mine, &invite.dimension, invite.network) {
             Ok(()) => format!(
                 "Liaison satellite entre le réseau n°{} ({dimension}) et le réseau n°{} ({}) : chaque terminal voit et prend le stock de l'autre côté.",
                 mine.0, invite.network.0, invite.dimension
@@ -221,7 +267,7 @@ pub fn lend_cores(world: &World, dimension: &str, pos: Pos, cores: i64) -> Strin
         .map_or_else(|| "Niveau pas encore chargé.".to_owned(), |result| result.unwrap_or_else(|error| error))
 }
 
-pub fn cut(world: &World, dimension: &str, pos: Pos) -> String {
+pub fn cut(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos) -> String {
     let result = world.with_level(dimension, |level| {
         let network = network_at(&level.engine, pos)?;
         let links = live_links(&level.engine, network);
@@ -233,7 +279,7 @@ pub fn cut(world: &World, dimension: &str, pos: Pos) -> String {
     });
     match result {
         Some(Ok((network, links))) => {
-            let satellites = world.cut_satellites(dimension, network);
+            let satellites = world.cut_satellites(host, dimension, network);
             format!("{links} lien(s) et {satellites} liaison(s) satellite coupé(s). Les lots déjà partis finissent ; rien ne se perd.")
         }
         Some(Err(error)) => error,

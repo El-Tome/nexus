@@ -67,6 +67,9 @@ fn is_terminal(screen: &ScreenView<'_>) -> bool {
 #[mod_api::horizon_mod]
 impl Hooks for Nexus {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
+        // Les antennes satellite gardent chargés les chunks de leurs liaisons (spec 11.1).
+        let tickets = r.register_ticket_controller("satellite", false);
+        self.world.set_ticket_controller(tickets);
         blocks::register(r, &self.world, &self.terminal, &self.port, &self.scheduler);
         net::register(r, self.world.clone(), self.terminal.clone(), self.port.clone(), self.scheduler.clone());
     }

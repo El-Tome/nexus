@@ -127,10 +127,23 @@ fn share(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos, ev
         Some(CommandArgumentValue::Item(stack)) => world.item_key(host, dimension, &ItemResource::of(stack)),
         _ => None,
     };
-    match event.command.literals.get(2).map(String::as_str) {
+    let verb = event.command.literals.get(2).map(String::as_str);
+    // Régler un partage demande d'être le propriétaire du réseau (ou opérateur) ; lire, non.
+    let mut claimed = None;
+    if verb != Some("list") {
+        let player = match &event.source {
+            CommandSource::Player { player, .. } => Some(*player),
+            _ => None,
+        };
+        match sharing::authorize(world, host, dimension, pos, player) {
+            Ok(message) => claimed = message,
+            Err(refusal) => return refusal,
+        }
+    }
+    let message = match verb {
         Some("invite") => sharing::invite(world, dimension, pos),
         Some("join") => match integer("code") {
-            Some(code) => sharing::join(world, dimension, pos, code),
+            Some(code) => sharing::join(world, host, dimension, pos, code),
             None => "Code invalide.".to_owned(),
         },
         Some("item") => {
@@ -147,9 +160,16 @@ fn share(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos, ev
         },
         Some("machine") => sharing::toggle_machine(world, dimension, pos),
         Some("cores") => sharing::lend_cores(world, dimension, pos, integer("count").unwrap_or(0)),
-        Some("cut") => sharing::cut(world, dimension, pos),
-        Some("list") => sharing::list(world, dimension, pos),
+        Some("cut") => sharing::cut(world, host, dimension, pos),
+        Some("list") => {
+            let owner = sharing::owner_of(world, &*host, dimension, pos).map_or(String::new(), |name| format!("Propriétaire : {name}\n"));
+            format!("{owner}{}", sharing::list(world, dimension, pos))
+        }
         _ => "Sous-commande inconnue.".to_owned(),
+    };
+    match claimed {
+        Some(claimed) => format!("{claimed}\n{message}"),
+        None => message,
     }
 }
 

@@ -257,4 +257,6 @@ Contenu : antenne satellite, `nexus-api` 1.0, guide pour les modpacks, publicati
    - chargeur de smartphone, et recharge payée sur la réserve, sur le PC aussi (`Engine::draw_energy`) ;
    - chaleur de chaque baie dans l'onglet État du PC ;
    - consommation des serveurs (spec 13) : au repos par serveur, en activité par support et par cœur, payée chaque seconde avec la chaleur ;
-   - essais max réglables par programme (spec 7.3) : clic droit sur le bouton de chance.
+   - essais max réglables par programme (spec 7.3) : clic droit sur le bouton de chance ;
+   - propriété des réseaux pour le partage (le premier qui le règle), gardée dans la sauvegarde du niveau ;
+   - tickets de chunk des antennes satellite liées : l'autre dimension reste chargée.

@@ -39,6 +39,8 @@ pub struct SavedLevel {
     pub next_link: u64,
     /// Les liaisons satellite de ce niveau : (réseau d'ici, dimension, réseau de là-bas).
     pub satellites: Vec<(u64, String, u64)>,
+    /// Le propriétaire de chaque réseau pour le partage : (réseau, UUID du joueur).
+    pub owners: Vec<(u64, u128)>,
 }
 
 /// Un lien entre réseaux d'amis, ses objets par leur identité.
@@ -537,6 +539,7 @@ impl SavedLevel {
             links: state.links.iter().map(|(id, link)| LinkRecord::of(*id, link, items)).collect(),
             next_link: state.next_link,
             satellites: Vec::new(),
+            owners: Vec::new(),
             orders: state
                 .orders
                 .iter()
@@ -1209,6 +1212,18 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
         ("links".into(), Tag::List(level.links.iter().map(|link| Tag::Compound(encode_link(link))).collect())),
         ("next_link".into(), Tag::Long(level.next_link as i64)),
         (
+            "owners".into(),
+            Tag::List(
+                level
+                    .owners
+                    .iter()
+                    .map(|&(network, player)| {
+                        Tag::Compound([("network".into(), Tag::Long(network as i64)), ("player".into(), u128_tag(player))].into())
+                    })
+                    .collect(),
+            ),
+        ),
+        (
             "satellites".into(),
             Tag::List(
                 level
@@ -1323,6 +1338,13 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
         orders: list(compound, "orders")?.iter().map(|order| decode_order(compound_of(order)?)).collect::<Result<_, _>>()?,
         links: list(compound, "links")?.iter().map(|link| decode_link(compound_of(link)?)).collect::<Result<_, _>>()?,
         next_link: long(compound, "next_link").map_or(1, |next| next as u64),
+        owners: list(compound, "owners")?
+            .iter()
+            .map(|tag| {
+                let entry = compound_of(tag)?;
+                Ok((long(entry, "network")? as u64, tag_u128(get(entry, "player")?)?))
+            })
+            .collect::<Result<_, AttachmentError>>()?,
         satellites: list(compound, "satellites")?
             .iter()
             .map(|tag| {
