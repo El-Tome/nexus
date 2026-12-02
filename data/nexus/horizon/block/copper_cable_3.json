@@ -4,5 +4,10 @@
   "thickness": 4,
   "properties": {
     "hardness": 0.5
+  },
+  "state_properties": {
+    "out_of_range": {
+      "type": "boolean"
+    }
   }
 }

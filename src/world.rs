@@ -16,6 +16,7 @@ use nexus_engine::{
     Pos, ResourceKey, Tier,
 };
 
+use crate::indicators::Indicators;
 use crate::items::{self, ItemTable};
 use crate::persist::{LEVEL, MediumRecord, SavedLevel};
 
@@ -56,6 +57,8 @@ pub struct Level {
     dirty: bool,
     /// La sauvegarde n'a pas pu être lue : on n'écrit rien par-dessus.
     read_only: bool,
+    /// Le voyant rouge des câbles hors de portée.
+    indicators: Indicators,
 }
 
 impl Level {
@@ -81,7 +84,15 @@ impl Level {
         };
         // Topologie et partage sur des workers dès que le réseau est gros (conception).
         engine.set_compute(Compute::threads());
-        Level { engine, items, players: HashMap::new(), drops, dirty: false, read_only }
+        Level {
+            engine,
+            items,
+            players: HashMap::new(),
+            drops,
+            dirty: false,
+            read_only,
+            indicators: Indicators::default(),
+        }
     }
 
     fn save(&mut self, host: &mut dyn ServerHost) {
@@ -199,6 +210,7 @@ impl World {
         if !report.moved.is_empty() || !report.finished.is_empty() {
             level.dirty = true;
         }
+        level.indicators.sync(host, &mut level.engine);
         if level.dirty {
             level.save(host);
         }

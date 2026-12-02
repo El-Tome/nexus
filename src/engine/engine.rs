@@ -240,6 +240,8 @@ pub struct Engine {
     transfers: BTreeMap<TransferId, Transfer>,
     topology: Arc<Topology>,
     topology_dirty: bool,
+    /// Change à chaque nouvelle topologie appliquée.
+    topology_version: u64,
     next_device: u64,
     next_network: u64,
     next_transfer: u64,
@@ -269,6 +271,7 @@ impl Engine {
             transfers: BTreeMap::new(),
             topology: Arc::new(Topology::default()),
             topology_dirty: false,
+            topology_version: 0,
             next_device: 1,
             next_network: 1,
             next_transfer: 1,
@@ -518,6 +521,12 @@ impl Engine {
         }
     }
 
+    /// Change à chaque nouvelle topologie : la couche de jeu ne relit les voyants des câbles
+    /// qu'à ce moment-là.
+    pub fn topology_version(&self) -> u64 {
+        self.topology_version
+    }
+
     /// Le stock du réseau de cet appareil : la somme de ses supports. Toujours lisible, même
     /// sans énergie (spec 2).
     pub fn network_stock(&mut self, id: DeviceId) -> BTreeMap<ResourceKey, u128> {
@@ -676,6 +685,7 @@ impl Engine {
             .collect();
         self.media_levels = vec![None; topology.networks().len()];
         self.topology = Arc::new(topology);
+        self.topology_version += 1;
         self.media_gen += 1;
         self.flow_dirty = true;
     }

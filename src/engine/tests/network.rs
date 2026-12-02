@@ -53,6 +53,24 @@ fn a_higher_tier_reaches_further() {
 }
 
 #[test]
+fn cables_past_their_length_show_red_but_lone_cables_do_not() {
+    let mut engine = engine();
+    drive(&mut engine, at(0), 0);
+    copper(&mut engine, 1, 20, Tier::One);
+    // Une ligne de câble qui ne touche aucune origine : elle n'est reliée à rien.
+    for z in 5..8 {
+        engine.place_cable(nexus_engine::Pos::new(0, 0, z), nexus_engine::CableKind::Copper(Tier::One)).unwrap();
+    }
+    let red: Vec<i32> = engine.topology().out_of_range().iter().map(|pos| pos.x).collect();
+    assert_eq!(red, [17, 18, 19, 20], "au-delà des 16 blocs du cuivre 1");
+
+    let version = engine.topology_version();
+    engine.place_device(at(21), nexus_engine::DeviceKind::DesktopDrive).unwrap();
+    assert!(engine.topology().out_of_range().is_empty(), "un lecteur au bout : tout est à portée");
+    assert!(engine.topology_version() > version);
+}
+
+#[test]
 fn a_network_without_rack_or_pc_has_no_id() {
     let mut engine = engine();
     drive(&mut engine, at(0), 0);

@@ -4,7 +4,7 @@
 //! Le calcul part d'une vue figée des câbles et des appareils et ne touche à rien d'autre : il
 //! peut tourner sur un worker (conception, « Topologie »).
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::balance::{Balance, KO_PER_MO, Tier};
 
@@ -141,6 +141,7 @@ pub struct Topology {
     device_network: HashMap<DeviceId, (usize, usize)>,
     device_node: HashMap<DeviceId, Node>,
     distance: HashMap<Pos, u32>,
+    out_of_range: Vec<Pos>,
     tree: Vec<TreeNode>,
 }
 
@@ -154,6 +155,7 @@ impl Topology {
         next_id: &mut u64,
     ) -> Topology {
         let distance = copper_distances(cables, devices, balance);
+        let out_of_range = out_of_range(cables, &distance);
         let occupied: HashMap<Pos, DeviceId> = devices.iter().map(|&(id, device)| (device.pos, id)).collect();
         let mut index: HashMap<Pos, Node> = HashMap::with_capacity(devices.len() + distance.len());
         let mut tree: Vec<TreeNode> = Vec::with_capacity(devices.len() + distance.len());
@@ -213,7 +215,7 @@ impl Topology {
                 Network { id, devices: members, cables: links }
             })
             .collect();
-        Topology { networks, device_network, device_node, distance, tree }
+        Topology { networks, device_network, device_node, distance, out_of_range, tree }
     }
 
     pub fn networks(&self) -> &[Network] {
@@ -238,6 +240,13 @@ impl Topology {
     /// transmet pas (hors de portée : voyant rouge) ou si ce n'est pas un câble.
     pub fn copper_distance(&self, pos: Pos) -> Option<u32> {
         self.distance.get(&pos).copied()
+    }
+
+    /// Les câbles au voyant rouge, triés : au-delà de leur longueur max, mais reliés par d'autres
+    /// câbles à un câble qui transmet (spec 1.2). Un câble relié à aucune origine n'y est pas :
+    /// il ne dépasse rien, il n'est relié à rien.
+    pub fn out_of_range(&self) -> &[Pos] {
+        &self.out_of_range
     }
 
     /// Les câbles qu'emprunte le trafic entre deux appareils : le chemin qui les relie dans
@@ -327,6 +336,30 @@ fn copper_distances(
         }
     }
     distance
+}
+
+/// Les câbles qui ne transmettent pas mais touchent, de câble en câble, un câble qui transmet.
+fn out_of_range(cables: &HashMap<Pos, CableKind>, distance: &HashMap<Pos, u32>) -> Vec<Pos> {
+    let beyond = |pos: &Pos| cables.contains_key(pos) && !distance.contains_key(pos);
+    let mut red: HashSet<Pos> = HashSet::new();
+    let mut queue: VecDeque<Pos> = VecDeque::new();
+    for pos in distance.keys() {
+        for next in pos.neighbors() {
+            if beyond(&next) && red.insert(next) {
+                queue.push_back(next);
+            }
+        }
+    }
+    while let Some(pos) = queue.pop_front() {
+        for next in pos.neighbors() {
+            if beyond(&next) && red.insert(next) {
+                queue.push_back(next);
+            }
+        }
+    }
+    let mut red: Vec<Pos> = red.into_iter().collect();
+    red.sort_unstable();
+    red
 }
 
 /// Identifiants des morceaux (spec 1.1). Chaque morceau revendique l'identifiant de son meilleur

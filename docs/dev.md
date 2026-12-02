@@ -52,7 +52,7 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
 
 ## En jeu (jalon 0)
 
-- **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. **Objets** : `nexus:floppy_disk_1` à `_3`. Pas encore de recettes : on les prend dans l'onglet créatif « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet.
+- **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. Un câble hors de portée a un cœur rouge (propriété d'état `out_of_range`, tenue à jour par `src/indicators.rs`). **Objets** : `nexus:floppy_disk_1` à `_3`. Pas encore de recettes : on les prend dans l'onglet créatif « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet.
 - **Disquettes** : clic droit sur un lecteur avec une disquette en main pour l'insérer, clic droit main vide pour éjecter la dernière. Une disquette éjectée, ou tombée d'un lecteur cassé, garde son contenu.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur).
 - **Commandes** :
@@ -83,6 +83,6 @@ Mesures du 2 décembre 2026 (Apple M4 Pro, profil release) :
 
 En mode `Compute::Threads` (celui du jeu), le résultat d'un worker s'applique au premier tick où il est prêt. Le mode `Compute::Inline` (par défaut dans le moteur, et dans les tests) calcule tout sur place et reste déterministe. Le test de conservation tourne dans les deux modes.
 
-## Reste à faire pour fermer le jalon 0
+## Jalon 0 : fermé
 
-- Le voyant rouge d'un câble hors de portée. L'information n'est visible pour l'instant que via `/nexus info`.
+Tout le cahier des charges du jalon 0 est fait (voir `NEXUS_BRIEF.md`), et la porte (benchmark ci-dessus) passe. Prochaine étape : le jalon 1 (PC de bureau, switch, baie).

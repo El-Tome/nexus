@@ -63,6 +63,14 @@
       "when": {
         "down": "true"
       }
+    },
+    {
+      "apply": {
+        "model": "nexus:block/cable_out_of_range"
+      },
+      "when": {
+        "out_of_range": "true"
+      }
     }
   ]
 }

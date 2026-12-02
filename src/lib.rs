@@ -5,6 +5,7 @@
 
 mod blocks;
 mod commands;
+mod indicators;
 mod items;
 mod persist;
 mod world;

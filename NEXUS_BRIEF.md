@@ -87,9 +87,9 @@ Version de travail partagée (commentable) : le doc « Nexus — conception d'un
 | 4. Grande base | SSD | Fibre rapide, Wi-Fi, smartphone | Plusieurs serveurs de calcul | Radiateurs, ventirads |
 | 5. Fin de partie | Technos futures | Antenne satellite | Très nombreux cœurs | Watercooling |
 
-## État au 1er décembre 2026
+## État au 2 décembre 2026
 
-Le jalon 0 fonctionne en jeu. Le moteur (`src/engine/`, 34 tests) est branché sur Horizon :
+Le jalon 0 fonctionne en jeu. Le moteur (`src/engine/`, 41 tests) est branché sur Horizon :
 - câbles cuivre 1 à 3 ;
 - lecteur de bureau ;
 - disquettes qui gardent leur contenu ;
@@ -97,7 +97,7 @@ Le jalon 0 fonctionne en jeu. Le moteur (`src/engine/`, 34 tests) est branché s
 - sauvegarde ;
 - commandes `/nexus`.
 
-Le benchmark de la porte du jalon 0 passe (1 M types, 10 000 machines : pire tick 1,3 ms pour 2 ms de budget), avec topologie et partage sur des workers. Voir `docs/dev.md` pour compiler, tester, lancer le benchmark, et pour ce qui reste avant de fermer le jalon 0 (voyant rouge).
+Le benchmark de la porte du jalon 0 passe (1 M types, 10 000 machines : pire tick 1,3 ms pour 2 ms de budget), avec topologie et partage sur des workers, et les câbles hors de portée ont leur voyant rouge : **le jalon 0 est fermé** (2 décembre 2026). Voir `docs/dev.md` pour compiler, tester et lancer le benchmark.
 
 ## Jalon 0 (cahier des charges d'origine)
 

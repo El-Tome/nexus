@@ -41,6 +41,7 @@ Le réseau transporte des objets entre appareils ; sa seule limite est la bande 
 
 - Câble cuivre en trois niveaux de bande passante (10 Mo/s, 100 Mo/s, 1 Go/s) ; fibre en deux niveaux (10 Go/s, 100 Go/s). Valeurs en section 13.
 - Le cuivre a une **longueur max**, comptée en blocs de câble par le plus court chemin depuis l'origine la plus proche. Une origine est un switch, une baie, un PC de bureau ou un lecteur de bureau. Au-delà, le câble ne transmet plus et affiche un voyant rouge ; rien ne se casse.
+- Le voyant rouge s'allume sur les câbles au-delà de leur longueur max, et sur ceux qui ne sont reliés au réseau que par eux. Un câble qui ne touche aucune origine, même de loin, reste normal : il ne dépasse rien, il n'est relié à rien. Le voyant s'éteint dès que le câble repasse à portée (une origine plus proche, un câble de niveau supérieur).
 - Seuls les blocs de câble comptent dans la longueur. Un appareil qui n'est pas une origine (un port, par exemple) relie les câbles qui le touchent, mais ne relance pas le compte.
 - La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants.
 - Un câble ne compte pas des objets : il offre une bande passante que se partagent les machines qui travaillent à travers lui (1.4).
