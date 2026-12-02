@@ -18,6 +18,7 @@ use nexus_engine::{
 
 use crate::config::BalanceConfig;
 use crate::indicators::Indicators;
+use crate::log;
 use crate::net::{self, PortCell, PortUpdate};
 use crate::port::{self, PortAction};
 use crate::sessions::Sessions;
@@ -160,13 +161,13 @@ impl Level {
                 match Engine::from_state(balance.clone(), state) {
                     Ok(engine) => (engine, drops, false),
                     Err(error) => {
-                        eprintln!("[nexus] sauvegarde incohérente ({error:?}) : le niveau reste en lecture seule");
+                        log::error(format!("sauvegarde incohérente ({error:?}) : le niveau reste en lecture seule"));
                         (empty(), drops, true)
                     }
                 }
             }
             Err(error) => {
-                eprintln!("[nexus] sauvegarde illisible ({error:?}) : le niveau reste en lecture seule");
+                log::error(format!("sauvegarde illisible ({error:?}) : le niveau reste en lecture seule"));
                 (empty(), Vec::new(), true)
             }
         };
@@ -193,7 +194,7 @@ impl Level {
         }
         let saved = SavedLevel::of(&self.engine.state(), &self.drops, &self.items);
         if let Err(error) = LEVEL.set(host, mod_api::Holder::Level, saved) {
-            eprintln!("[nexus] écriture de la sauvegarde refusée : {error:?}");
+            log::error(format!("écriture de la sauvegarde refusée : {error:?}"));
         }
         self.dirty = false;
     }
@@ -358,7 +359,7 @@ impl World {
     pub fn tick(&self, host: &mut dyn ServerHost) {
         let dimension = host.dimension();
         let taken = self.levels.lock().expect("niveaux").remove(dimension);
-        self.balance.flush_log(host);
+        log::flush(&*host);
         let mut level = taken.unwrap_or_else(|| Level::load(host, &self.balance));
         if let Some((version, balance)) = self.balance.newer_than(level.balance_version) {
             level.engine.set_balance(balance);
@@ -447,7 +448,7 @@ impl World {
         });
         if let Some(Err(medium)) = inserted {
             // Impossible en pratique (l'emplacement était libre au même tick) ; on rend le support.
-            eprintln!("[nexus] emplacement pris entre-temps, support rendu");
+            log::warn("emplacement pris entre-temps, support rendu");
             self.give_back(host, click.player, dimension, Drop::Medium(medium));
         }
         Some(InteractionResult::Success)
@@ -481,7 +482,7 @@ impl World {
             .unwrap_or_default();
         let (Some(channel), Some(player)) = (net::port(), host.player(player)) else { return };
         if let Err(error) = channel.send(host, player, &update) {
-            eprintln!("[nexus] envoi des filtres d'un port refusé : {error:?}");
+            log::warn(format!("envoi des filtres d'un port refusé : {error:?}"));
         }
     }
 

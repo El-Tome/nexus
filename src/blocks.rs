@@ -37,6 +37,16 @@ pub const PORTS: [&str; 6] = [
     "export_port_3",
 ];
 
+/// Les blocs qu'un clic droit actionne : lecteur, PC, baies et ports. Comme un coffre, ils
+/// n'utilisent pas l'objet en main, sauf accroupi (voir `right_click_block` dans `lib.rs`).
+pub fn acts_on_click(id: &str) -> bool {
+    id == DRIVE
+        || id == PC
+        || id == "nexus:rack"
+        || id == "nexus:large_rack"
+        || id.strip_prefix("nexus:").is_some_and(|name| PORTS.contains(&name))
+}
+
 pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<TerminalClient>, port_client: &Arc<PortClient>) {
     let drive_type = r.block_entity_type("desktop_drive").blocks(&["desktop_drive"]).build();
     r.block_entity_part(&drive_type, DrivePart { world: world.clone() })

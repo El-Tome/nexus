@@ -7,17 +7,18 @@
 //! Le fichier est de type `Server` : un monde peut avoir le sien dans `serverconfig/`.
 //!
 //! Les avertissements (clé inconnue, valeur hors bornes, fichier illisible) vont dans le journal
-//! du serveur. On ne peut y écrire qu'une fois le monde ouvert : ils attendent le tick suivant.
+//! du serveur (`crate::log`).
 
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mod_api::{
-    Config, ConfigFile, ConfigKind, ConsoleLevel, FileToIdConverter, Identifier, ReloadApply,
-    ReloadResourceError, ServerHost, ServerReloadContext, ServerReloadListener, ServerReloadListeners,
+    Config, ConfigFile, ConfigKind, FileToIdConverter, Identifier, ReloadApply, ReloadResourceError,
+    ServerReloadContext, ServerReloadListener, ServerReloadListeners,
 };
 use nexus_engine::{Balance, Entry, parse_json, parse_toml};
 
-const MOD_ID: &str = "nexus";
+use crate::log::{self, MOD_ID};
+
 /// Relatif à `config/`.
 const FILE: &str = "nexus/balance.toml";
 /// Relatif à `data/<espace de noms>/`.
@@ -32,14 +33,11 @@ struct State {
     balance: Balance,
     /// Change à chaque nouvel équilibrage.
     version: u64,
-    /// Les lignes à écrire dans le journal du serveur au prochain tick.
-    log: Vec<(ConsoleLevel, String)>,
 }
 
-impl State {
-    fn report(&mut self, source: &str, warnings: &[String]) {
-        let lines = warnings.iter().map(|warning| (ConsoleLevel::Warn, format!("{source}, {warning} : valeur ignorée")));
-        self.log.extend(lines);
+fn report(source: &str, warnings: &[String]) {
+    for warning in warnings {
+        log::warn(format!("{source}, {warning} : valeur ignorée"));
     }
 }
 
@@ -66,11 +64,9 @@ impl BalanceConfig {
         let parsed = parse_toml(&config.text);
         let name = format!("config/{}", config.file);
         let warnings = Balance::default().apply(&parsed.entries);
-        self.update(|state| {
-            state.report(&name, &parsed.warnings);
-            state.report(&name, &warnings);
-            state.file = parsed.entries;
-        });
+        report(&name, &parsed.warnings);
+        report(&name, &warnings);
+        self.update(|state| state.file = parsed.entries);
     }
 
     /// `config_unloading` : le monde ferme ; le suivant relira son fichier.
@@ -86,7 +82,7 @@ impl BalanceConfig {
             return;
         };
         if let Err(error) = listeners.add_listener(id, converter, Arc::new(PackListener { config: self.clone() })) {
-            self.state().log.push((ConsoleLevel::Error, format!("data packs d'équilibrage non lus : {error:?}")));
+            log::error(format!("data packs d'équilibrage non lus : {error:?}"));
         }
     }
 
@@ -102,14 +98,6 @@ impl BalanceConfig {
         (state.version != seen).then(|| (state.version, state.balance.clone()))
     }
 
-    /// Écrit dans le journal du serveur ce qui attendait. Appelé à chaque tick.
-    pub fn flush_log(&self, host: &dyn ServerHost) {
-        let lines = std::mem::take(&mut self.state().log);
-        for (level, line) in lines {
-            let _ = host.messages().console_log(MOD_ID, level, &line);
-        }
-    }
-
     fn update(&self, change: impl FnOnce(&mut State)) {
         let mut state = self.state();
         change(&mut state);
@@ -122,9 +110,9 @@ impl BalanceConfig {
         if balance == state.balance {
             return;
         }
-        let changes = state.balance.differences(&balance);
-        let lines = changes.into_iter().map(|(key, before, after)| (ConsoleLevel::Info, format!("équilibrage : {key} = {after} (avant : {before})")));
-        state.log.extend(lines);
+        for (key, before, after) in state.balance.differences(&balance) {
+            log::info(format!("équilibrage : {key} = {after} (avant : {before})"));
+        }
         state.balance = balance;
         state.version += 1;
     }
@@ -143,23 +131,21 @@ struct PackListener {
 impl ServerReloadListener for PackListener {
     fn prepare(&self, context: &ServerReloadContext) -> Result<Box<dyn ReloadApply>, ReloadResourceError> {
         let mut packs = Vec::new();
-        let mut log = State::default();
         for id in context.list() {
             let name = format!("data/{}/{PACK_DIRECTORY}/{}.json", id.namespace(), id.path());
             let Some(text) = context.read(id).and_then(|bytes| std::str::from_utf8(bytes).ok()) else {
-                log.log.push((ConsoleLevel::Warn, format!("{name} : illisible (pas du texte UTF-8), fichier ignoré")));
+                log::warn(format!("{name} : illisible (pas du texte UTF-8), fichier ignoré"));
                 continue;
             };
             match parse_json(text) {
                 Ok(parsed) => {
-                    log.report(&name, &parsed.warnings);
-                    log.report(&name, &Balance::default().apply(&parsed.entries));
+                    report(&name, &parsed.warnings);
+                    report(&name, &Balance::default().apply(&parsed.entries));
                     packs.push((name, parsed.entries));
                 }
-                Err(message) => log.log.push((ConsoleLevel::Warn, format!("{name}, {message} : fichier ignoré"))),
+                Err(message) => log::warn(format!("{name}, {message} : fichier ignoré")),
             }
         }
-        self.config.state().log.append(&mut log.log);
         let config = self.config.clone();
         Ok(<dyn ReloadApply>::new(move || config.update(|state| state.packs = packs)))
     }

@@ -50,7 +50,7 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
 "$CTL" --socket /tmp/nexus-ctl.sock messages
 ```
 
-Les `eprintln!` du mod n'arrivent pas dans le journal du jeu : on écrit avec `host.messages().console_log`, qui n'est permis qu'une fois le monde ouvert (les lignes lues avant attendent le tick suivant, voir `src/config.rs`).
+Les `eprintln!` du mod n'arrivent pas dans le journal du jeu. Côté serveur, on écrit avec `log::info`, `log::warn` ou `log::error` (`src/log.rs`) : les lignes attendent dans une file que le tick du monde vide, car `console_log` n'est permis qu'une fois le monde ouvert. Elles sortent dans `logs/latest.log`, préfixées `[nexus]`. Côté client, il n'y a pas de journal où écrire.
 
 Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s'il n'y a rien dessous et un écran ouvert se ferme dès qu'il est trop loin (prévoir un plancher). `click-at X Y [right]` prend des pixels d'interface : à l'échelle 4, un écran de 176 × 166 a son coin en (232, 97) sur une fenêtre de 2560 × 1440. `place` clique la face d'un voisin solide : contre un coffre, il ouvre le coffre au lieu de poser.
 

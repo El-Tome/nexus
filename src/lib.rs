@@ -8,6 +8,7 @@ mod commands;
 mod config;
 mod indicators;
 mod items;
+mod log;
 mod net;
 mod persist;
 mod port;
@@ -24,7 +25,7 @@ use mod_api::{
     ConfigUnloadingEvent, Flow, Host, HostSide, Hooks, LevelTickPostEvent, LevelUnloadEvent,
     PlayerContainerCloseEvent, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
     RegistrationContext, RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseScrolledPreEvent, ScreenView, ServerHost,
+    RightClickBlockEvent, ScreenMouseScrolledPreEvent, ScreenView, ServerHost, TriState,
 };
 
 use crate::config::BalanceConfig;
@@ -52,6 +53,31 @@ impl Hooks for Nexus {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         blocks::register(r, &self.world, &self.terminal, &self.port);
         net::register(r, self.terminal.clone(), self.port.clone());
+    }
+
+    /// Un clic droit sur un appareil qui a une action (lecteur, PC, baie, port) n'utilise pas
+    /// l'objet en main, sauf accroupi, comme un coffre. L'action ne tourne que sur le serveur :
+    /// sans ce réglage, aussi lu par le client, le client prédit la pose du bloc tenu en main et
+    /// le retire de son inventaire alors que le serveur le garde.
+    fn right_click_block(&self, mut host: HostSide, event: &mut RightClickBlockEvent<'_>) -> Flow {
+        let host: &dyn Host = match &mut host {
+            HostSide::Server(host) => &**host,
+            HostSide::Client(host) => &**host,
+        };
+        let click = event.click;
+        let acts = host
+            .level(click.dimension.key().id())
+            .and_then(|level| level.block(host, click.pos))
+            .is_some_and(|block| blocks::acts_on_click(&block.id(host)));
+        // Le client voit la posture accroupie de son joueur, pas toujours sa touche ; le serveur
+        // voit la touche.
+        let sneaking = u32::try_from(click.player_entity_id).ok().and_then(|id| host.entity(id)).is_some_and(|entity| {
+            entity.is_shift_key_down(host).unwrap_or(false) || entity.is_crouching(host).unwrap_or(false)
+        });
+        if acts && !sneaking {
+            *event.use_item = TriState::False;
+        }
+        Flow::Continue
     }
 
     /// `config/nexus/balance.toml` (spec : toute valeur numérique est une clé de config).

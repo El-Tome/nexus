@@ -7,6 +7,7 @@ use mod_api::{ServerHost, Tag};
 use nexus_engine::{DeviceId, Engine, Pos, ResourceKey, StockCursor};
 
 use crate::items::ItemTable;
+use crate::log;
 use crate::net::{self, TerminalUpdate, MAX_ENTRIES};
 
 /// Les écarts partent tous les tant de ticks (5 fois par seconde).
@@ -56,7 +57,7 @@ impl Sessions {
             let Some(device) = engine.device_at(session.pos) else { return false };
             for update in session.diff(engine, device, items) {
                 if let Err(error) = channel.send(host, player, &update) {
-                    eprintln!("[nexus] envoi du stock refusé ({error:?}) : il repartira en entier");
+                    log::warn(format!("envoi du stock refusé ({error:?}) : il repartira en entier"));
                     session.cursor = None;
                     break;
                 }
@@ -98,7 +99,7 @@ impl Session {
                 let bytes = items.identity(key).and_then(|nbt| Tag::Compound(nbt.clone()).to_network_bytes().ok());
                 match bytes {
                     Some(bytes) => types.push((key.0, bytes)),
-                    None => eprintln!("[nexus] objet #{} sans identité lisible : pas affiché", key.0),
+                    None => log::warn(format!("objet #{} sans identité lisible : pas affiché", key.0)),
                 }
             }
             if amount == 0 {
