@@ -94,8 +94,17 @@ Règle de base : le thread de tick ne fait que lire un instantané et appliquer 
 - Valeurs par défaut = section 13 de `spec.md`.
 - La règle 1 objet = 1 Mo (stockage, RAM) n'est pas réglable : c'est elle qui rend les capacités comparables entre elles. La bande passante est une grandeur à part, réglée par câble et par machine.
 - Schéma validé au démarrage ; clé inconnue = avertissement, pas d'erreur bloquante.
-- Préréglages : `preset = "standard" | "expert" | "casual"`.
-- La config d'équilibrage est envoyée au client à la connexion (infobulles justes).
+- Préréglages : `preset = "standard" | "expert" | "casual"` (pas encore fait).
+- La config d'équilibrage est envoyée au client à la connexion (infobulles justes). Pas encore fait : le client n'affiche encore aucune valeur d'équilibrage.
+
+**Équilibrage, tel que codé au jalon 1** (`src/engine/config.rs` pour la lecture, `src/config.rs` pour le branchement au jeu) :
+
+- **Clés** : des clés à points, une par champ de `Balance` : `copper.tier_1.bandwidth`, `switch.tier_2.ports`, `bundle.max_length`, `media.hard_drive.tier_3.capacity`, `port.tier_1.speed`, `pc.power.idle`, `energy.buffer`… La liste complète, avec les valeurs par défaut, est dans le fichier écrit au premier lancement. Toutes les valeurs sont des entiers.
+- **Fichier** : `config/nexus/balance.toml`, config Horizon de type `Server`. Un monde peut avoir le sien dans `serverconfig/nexus/balance.toml`. Écrit au premier lancement avec chaque clé en commentaire : une ligne laissée en commentaire suit la valeur par défaut du mod, même quand celle-ci change d'une version à l'autre. Relu dès qu'il est enregistré (Horizon regarde sa date une fois par seconde).
+- **Data packs** : des fichiers JSON dans `data/<espace de noms>/nexus/balance/`, avec les mêmes clés, imbriquées (`{"copper": {"tier_1": {"bandwidth": 20}}}`) ou à points (`{"copper.tier_1.bandwidth": 20}`). Relus à `/reload`. Un fichier mal formé est ignoré en entier ; dans un fichier lisible, seule la valeur fautive l'est.
+- **Priorité** : valeurs par défaut, puis le fichier, puis les data packs dans l'ordre de leurs identifiants (espace de noms, puis nom de fichier). Pour une même clé, la dernière valeur l'emporte. Entre deux packs qui fournissent le même fichier, c'est l'ordre des packs du jeu qui choisit, comme pour toute donnée.
+- **Avertissements** : dans le journal du serveur, avec le fichier et la ligne. Chaque valeur qui change y est notée (`équilibrage : clé = valeur (avant : …)`). `/nexus balance` liste les valeurs qui diffèrent du défaut.
+- **TOML** : seule une partie est lue (tables, clés à points, tables en ligne, entiers avec `_`, `0x`, `0o` et `0b`). Les tableaux, textes, booléens, nombres à virgule et dates sont reconnus pour être signalés. Le mod n'ajoute pas de crate pour autant : le lecteur fait 300 lignes et ses tests couvrent les cas.
 
 ## API pour addons
 

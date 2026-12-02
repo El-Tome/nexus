@@ -10,6 +10,7 @@
 //! perdu, et les tests le vérifient sur des séquences aléatoires.
 
 pub mod balance;
+pub mod config;
 pub mod engine;
 pub mod flow;
 mod index;
@@ -21,6 +22,7 @@ pub mod topology;
 mod worker;
 
 pub use balance::{Balance, KO_PER_MO, Machine, SwitchTier, TICKS_PER_SECOND, Tier};
+pub use config::{Entry, Parsed, Value, parse_json, parse_toml};
 pub use engine::{
     Bandwidth, Blocked, CREATIVE_ENERGY, Device, Direction, Engine, ExternalId, Externals, PlaceError, RemovedDevice,
     Slot, StockCursor, TickReport, Transfer, TransferId,

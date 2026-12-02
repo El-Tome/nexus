@@ -4,7 +4,7 @@ use mod_api::{
     Command, CommandArgumentValue, CommandSource, Flow, ItemResource, RegisterCommandsEvent,
     RunModCommandEvent, ServerHost, Text,
 };
-use nexus_engine::{Bandwidth, Blocked, Direction, KO_PER_MO, Pos};
+use nexus_engine::{Balance, Bandwidth, Blocked, Direction, KO_PER_MO, Pos};
 
 use crate::world::World;
 
@@ -20,6 +20,8 @@ pub fn register(event: &mut RegisterCommandsEvent<'_>) {
         Command::op("nexus fill <pos:block_pos> <types:integer>", 2),
         // Un même objet sur des dizaines de disquettes : le terminal n'en montre qu'une case.
         Command::op("nexus spread <pos:block_pos> <item:item>", 2),
+        // Les valeurs d'équilibrage qui ne sont pas celles par défaut (config et data packs).
+        Command::new("nexus balance"),
     ]);
 }
 
@@ -27,6 +29,10 @@ pub fn run(world: &World, host: &mut dyn ServerHost, event: &mut RunModCommandEv
     let literals = &event.command.literals;
     if literals.first().map(String::as_str) != Some("nexus") {
         return Flow::Continue;
+    }
+    if literals.get(1).map(String::as_str) == Some("balance") {
+        let _ = host.commands().feedback(Text::literal(balance(world)));
+        return Flow::Cancel;
     }
     let Some(CommandArgumentValue::BlockPos([x, y, z])) = event.command.argument("pos") else {
         return Flow::Continue;
@@ -383,4 +389,16 @@ fn spread(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos, r
             format!("{} serveurs ajoutés : {items} objets répartis sur {media} disquettes.", free.len())
         })
         .unwrap_or_else(|| "Niveau pas encore chargé.".to_owned())
+}
+
+/// L'équilibrage en vigueur, clé par clé, là où il diffère des valeurs par défaut.
+fn balance(world: &World) -> String {
+    let (_, balance) = world.balance.current();
+    let changed = Balance::default().differences(&balance);
+    if changed.is_empty() {
+        return "Équilibrage : toutes les valeurs par défaut.".to_owned();
+    }
+    let mut lines = vec![format!("Équilibrage : {} valeur(s) changée(s).", changed.len())];
+    lines.extend(changed.into_iter().map(|(key, default, value)| format!("{key} = {value} (défaut : {default})")));
+    lines.join("\n")
 }

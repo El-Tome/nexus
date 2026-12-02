@@ -312,6 +312,15 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 
 Ces valeurs servent à coder et à tester ; elles seront rééquilibrées en jouant. Les capacités sont des valeurs de jeu, pas des tailles réelles. Capacités et RAM suivent la règle 1 objet = 1 Mo, en multiples binaires.
 
+**Réglage.** Les valeurs déjà codées se règlent dans `config/nexus/balance.toml` et par data pack (clés et ordre de priorité : `conception.md`, « Configuration »). Un changement s'applique en cours de partie sans rien perdre :
+
+- un support plus petit que son contenu garde tout et n'accepte plus rien ;
+- un tampon d'énergie au-dessus du nouveau maximum y est ramené ;
+- les machines au travail prennent leur nouvelle vitesse et leur nouvelle bande passante ;
+- câbles, switchs et faisceaux sont revus au tick suivant.
+
+Le nombre d'emplacements des appareils (2 supports pour le lecteur de bureau, 4 ou 8 serveurs pour une baie, 4 ou 8 supports pour un serveur) ne se règle pas : il fixe la forme des appareils déjà posés et de leurs écrans.
+
 **Supports** (1 Mo = 1 objet ou 1 seau ; pour comparer, un coffre simple contient 1 728 objets)
 
 | Support | Niveau 1 | Niveau 2 | Niveau 3 | Types max |

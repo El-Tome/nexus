@@ -5,17 +5,18 @@
 //! la table ; les changements de blocs arrivent dans une file à part.
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use mod_api::{
     BlockClick, Capability, Direction, Host, HostTransaction, Identifier, InteractionResult, ItemResource,
     ItemStack, ResourceHandler, ServerHost, Tag, ENTITY_ITEMS, ITEMS,
 };
 use nexus_engine::{
-    Balance, CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode,
+    CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode,
     PortFilter, Pos, ResourceKey, Side, Tier,
 };
 
+use crate::config::BalanceConfig;
 use crate::indicators::Indicators;
 use crate::net::{self, PortCell, PortUpdate};
 use crate::port::{self, PortAction};
@@ -143,17 +144,20 @@ pub struct Level {
     /// Les inventaires visés par les ports, refaits quand un port est posé ou cassé.
     port_targets: HashMap<ExternalId, PortTarget>,
     ports_dirty: bool,
+    /// La version de l'équilibrage que suit le moteur.
+    balance_version: u64,
 }
 
 impl Level {
-    fn load(host: &mut dyn ServerHost) -> Level {
+    fn load(host: &mut dyn ServerHost, config: &BalanceConfig) -> Level {
         let mut items = ItemTable::default();
         let saved = LEVEL.get(host, mod_api::Holder::Level);
-        let empty = || Engine::new(Balance::default());
+        let (balance_version, balance) = config.current();
+        let empty = || Engine::new(balance.clone());
         let (mut engine, drops, read_only) = match saved {
             Ok(saved) => {
                 let (state, drops) = saved.restore(host_ref(host), &mut items);
-                match Engine::from_state(Balance::default(), state) {
+                match Engine::from_state(balance.clone(), state) {
                     Ok(engine) => (engine, drops, false),
                     Err(error) => {
                         eprintln!("[nexus] sauvegarde incohérente ({error:?}) : le niveau reste en lecture seule");
@@ -179,6 +183,7 @@ impl Level {
             sessions: Sessions::default(),
             port_targets: HashMap::new(),
             ports_dirty: true,
+            balance_version,
         }
     }
 
@@ -330,6 +335,8 @@ pub fn host_ref(host: &mut dyn ServerHost) -> &dyn Host {
 pub struct World {
     levels: Mutex<HashMap<&'static str, Level>>,
     pending: Mutex<Vec<(&'static str, Pos, Change)>>,
+    /// L'équilibrage du serveur : fichier de config et data packs.
+    pub balance: Arc<BalanceConfig>,
 }
 
 impl World {
@@ -351,7 +358,12 @@ impl World {
     pub fn tick(&self, host: &mut dyn ServerHost) {
         let dimension = host.dimension();
         let taken = self.levels.lock().expect("niveaux").remove(dimension);
-        let mut level = taken.unwrap_or_else(|| Level::load(host));
+        self.balance.flush_log(host);
+        let mut level = taken.unwrap_or_else(|| Level::load(host, &self.balance));
+        if let Some((version, balance)) = self.balance.newer_than(level.balance_version) {
+            level.engine.set_balance(balance);
+            level.balance_version = version;
+        }
         let changes: Vec<(Pos, Change)> = {
             let mut pending = self.pending.lock().expect("file des changements");
             let (mine, others): (Vec<_>, Vec<_>) = pending.drain(..).partition(|(d, _, _)| *d == dimension);

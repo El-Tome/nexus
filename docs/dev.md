@@ -50,6 +50,8 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
 "$CTL" --socket /tmp/nexus-ctl.sock messages
 ```
 
+Les `eprintln!` du mod n'arrivent pas dans le journal du jeu : on écrit avec `host.messages().console_log`, qui n'est permis qu'une fois le monde ouvert (les lignes lues avant attendent le tick suivant, voir `src/config.rs`).
+
 Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s'il n'y a rien dessous et un écran ouvert se ferme dès qu'il est trop loin (prévoir un plancher). `click-at X Y [right]` prend des pixels d'interface : à l'échelle 4, un écran de 176 × 166 a son coin en (232, 97) sur une fenêtre de 2560 × 1440. `place` clique la face d'un voisin solide : contre un coffre, il ouvre le coffre au lieu de poser.
 
 ## En jeu (jalon 0)
@@ -61,6 +63,7 @@ Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s
 - **Ports** (`nexus:import_port_1` à `_3`, `nexus:export_port_1` à `_3`) : posés contre un inventaire, ils le regardent (propriété d'état `facing`). Clic droit pour l'écran (`src/port.rs`, menu `nexus:port`) : neuf cases de filtre, et pour l'entrée le bouton « Tout sauf » / « Seulement » et le clic droit objet → mod → tags. Les cases passent au client par le paquet `nexus:port_update`, l'état du port par les données du menu.
 - **Supports** : disquettes, CD (`nexus:cd_1` à `_3`) et disques durs (`nexus:hard_drive_1` à `_3`). Le lecteur prend disquettes et CD ; les baies prennent tout.
 - **Disquettes** : clic droit sur un lecteur avec une disquette en main pour l'insérer, clic droit main vide pour éjecter la dernière. Une disquette éjectée, ou tombée d'un lecteur cassé, garde son contenu.
+- **Équilibrage** : `config/nexus/balance.toml` dans le dossier de l'instance (`~/Library/Application Support/horizon/instances/nexus-dev/config/`). Retirer le `#` d'une ligne pour changer sa valeur : le jeu le relit à l'enregistrement. Les avertissements (clé inconnue, valeur hors bornes) sont dans `logs/latest.log`, préfixés `[nexus]`.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur), ou un **onduleur créatif** (`nexus:creative_ups`, onglet créatif) branché sur le réseau la garde pleine en permanence.
 - **Commandes** :
   - `/nexus stock <pos>` : le stock du réseau ;
@@ -68,6 +71,7 @@ Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s
   - `/nexus insert <pos> <objet> <quantité>` : de l'inventaire du joueur vers le réseau ;
   - `/nexus extract <pos> <objet> <quantité>` : du réseau vers l'inventaire du joueur ;
   - `/nexus fill <pos> <types>` (opérateur) : garnit la baie visée de serveurs avancés pleins de disques durs, puis y range `types` objets de test tous différents, pour mesurer l'écran du PC.
+  - `/nexus balance` : les valeurs d'équilibrage qui diffèrent du défaut (fichier de config et data packs).
   - `/nexus spread <pos> <objet>` (opérateur) : garnit les emplacements libres de la baie visée de serveurs avancés à disquettes, chacune remplie aux trois quarts de cet objet. Un même objet se retrouve sur des dizaines de supports ; le terminal n'en montre qu'une case, avec la somme.
 
 Les objets de `/nexus fill` sont renommés « Test 00000 », « Test 00001 »… : ce sont des types différents, chacun dans sa propre case, même quand l'icône est la même. Le terminal regroupe par type sur tous les supports du réseau : 300 diamants ordinaires répartis sur 100 disques font une seule case « 300 ».
@@ -80,15 +84,15 @@ cargo +1.99.1 bench -p nexus-engine --bench tick
 
 Le réseau du benchmark (`src/engine/benches/tick.rs`) : 10 000 lecteurs de bureau sur 100 rangées de cuivre 3, reliées par une seule colonne, et 1 M types sur des SSD rangés dans 123 grandes baies le long de la colonne (depuis le jalon 1, le lecteur de bureau ne prend plus que disquettes et CD). Toutes les machines passent par la colonne : c'est le pire cas pour le partage. Le budget est de 2 ms par tick sur le thread de tick, jugé sur le pire tick.
 
-Mesures du 2 décembre 2026 (Apple M4 Pro, profil release), avec les ports dans le moteur :
+Mesures du 2 décembre 2026 (Apple M4 Pro, profil release), après l'étape 6 du jalon 1 (config) :
 
 | Situation | Tick (médiane) | Tick (pire) | Worker |
 | --- | --- | --- | --- |
-| Au repos | 0,1 µs | 0,3 µs | topologie 13 ms |
-| 1 000 machines au travail | 94 µs | 108 µs | partage 1,4 ms |
-| 10 000 machines au travail | 0,39 ms | 0,61 ms | partage 13 à 15 ms |
-| 10 000 machines qui démarrent au même tick | — | 1,5 ms | |
-| Câble cassé ou reposé, 10 000 machines au travail | — | 1,3 ms | topologie 14 ms, partage 14 ms |
+| Au repos | 0,1 µs | 0,2 µs | topologie 14 ms |
+| 1 000 machines au travail | 75 µs | 113 µs | partage 1,4 ms |
+| 10 000 machines au travail | 0,36 à 0,43 ms | 0,54 ms | partage 14 à 15 ms |
+| 10 000 machines qui démarrent au même tick | — | 1,2 ms | |
+| Câble cassé ou reposé, 10 000 machines au travail | — | 1,3 ms | topologie 15 ms, partage 15 ms |
 
 `/nexus stock` sur 1 M types prend 40 ms : c'est une commande, pas un calcul de tick.
 
@@ -107,7 +111,7 @@ Porte : l'écran du PC reste fluide avec des milliers d'objets. Ordre de travail
 3. **Baie et serveur de stockage** (fait, en un bloc de haut) : écran dessiné, clics par boutons du menu, case d'insertion ; casser une baie rend ses serveurs pleins.
 4. **Ports d'entrée et de sortie** (fait) : trois niveaux, filtres (cases dessinées : Horizon n'a pas d'emplacements fantômes ; objet, mod ou tag pour l'entrée), cadence qui ralentit sans travail. Le moteur tient la cadence et choisit le travail (`src/engine/port.rs`) ; la couche de jeu lit l'inventaire visé et juge le mod et les tags (`offered` dans `src/world.rs`).
 5. **Switch, faisceau et fibre** (fait ; spec 1.2 et 1.3). Le moteur suit chaque ligne de faisceau depuis son switch (`Lines` dans `src/engine/topology.rs`) ; le bloc retient le côté d'où il vient (propriété `from`, posée par `state_for_placement`), et `src/indicators.rs` reporte sur les blocs la suite (`to`), l'épaisseur (`size`) et le voyant rouge.
-6. **Config** : `config/nexus/balance.toml` et surcharge par data pack.
+6. **Config** (fait ; conception, « Configuration ») : `config/nexus/balance.toml` écrit au premier lancement, relu à chaud ; data packs dans `data/<espace>/nexus/balance/*.json`, relus à `/reload`, qui l'emportent sur le fichier. Le moteur lit les deux formats et applique un nouvel équilibrage en pleine partie (`Engine::set_balance`) ; la couche de jeu tient les sources et transmet le résultat aux niveaux au tick suivant (`src/config.rs`).
 7. **Recettes** de tous les objets, pour jouer en survie.
 
 API d'Horizon à utiliser (lue dans la doc du fork) : `block_container` + `menu`, `BlockEntityPart::screen` / `screen_draw` / `screen_click` / `menu_button` / `menu_quick_move`, les hooks globaux `screen_*_pre` pour la grille et le clavier, `payload_handlers()` pour les paquets (pas de codec `ItemStack` : on passe par le NBT réseau).

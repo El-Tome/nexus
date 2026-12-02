@@ -5,6 +5,7 @@
 
 mod blocks;
 mod commands;
+mod config;
 mod indicators;
 mod items;
 mod net;
@@ -19,12 +20,14 @@ mod world;
 use std::sync::Arc;
 
 use mod_api::{
-    ClientHost, Flow, HostSide, Hooks, LevelTickPostEvent, LevelUnloadEvent,
-    PlayerContainerCloseEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
-    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    AddServerReloadListenersEvent, ClientHost, ConfigLoadingEvent, ConfigReloadingEvent,
+    ConfigUnloadingEvent, Flow, Host, HostSide, Hooks, LevelTickPostEvent, LevelUnloadEvent,
+    PlayerContainerCloseEvent, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
+    RegistrationContext, RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
     ScreenMouseScrolledPreEvent, ScreenView, ServerHost,
 };
 
+use crate::config::BalanceConfig;
 use crate::port::PortClient;
 use crate::terminal_client::TerminalClient;
 use crate::world::World;
@@ -49,6 +52,28 @@ impl Hooks for Nexus {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         blocks::register(r, &self.world, &self.terminal, &self.port);
         net::register(r, self.terminal.clone(), self.port.clone());
+    }
+
+    /// `config/nexus/balance.toml` (spec : toute valeur numérique est une clé de config).
+    fn register_configs(&self, _: HostSide, event: &mut RegisterConfigsEvent<'_>) {
+        BalanceConfig::declare(event.configs);
+    }
+
+    fn config_loading(&self, _: HostSide, event: &mut ConfigLoadingEvent<'_>) {
+        self.world.balance.file_read(event.config);
+    }
+
+    fn config_reloading(&self, _: HostSide, event: &mut ConfigReloadingEvent<'_>) {
+        self.world.balance.file_read(event.config);
+    }
+
+    fn config_unloading(&self, _: &mut dyn ServerHost, event: &mut ConfigUnloadingEvent<'_>) {
+        self.world.balance.file_dropped(event.config);
+    }
+
+    /// Les data packs peuvent changer l'équilibrage, par-dessus le fichier de config.
+    fn add_server_reload_listeners(&self, _: &dyn Host, event: &mut AddServerReloadListenersEvent<'_>) {
+        self.world.balance.listen(event.listeners);
     }
 
     /// Le moteur avance une fois par tick serveur et par niveau, après les block entities.

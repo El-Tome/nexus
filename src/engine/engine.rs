@@ -425,6 +425,32 @@ impl Engine {
         &self.balance
     }
 
+    /// Remplace l'équilibrage en cours de partie (config relue, `/reload`). Rien ne se perd : un
+    /// support plus petit que son contenu le garde et n'accepte plus rien ; un tampon plus plein
+    /// que le nouveau maximum y est ramené, comme au chargement. Les transferts prennent la
+    /// vitesse et la bande passante nouvelles de leur machine ; câbles, switchs et faisceaux sont
+    /// revus au tick suivant.
+    pub fn set_balance(&mut self, balance: Balance) {
+        if balance == self.balance {
+            return;
+        }
+        self.balance = balance;
+        let buffer = self.balance.energy_buffer;
+        for device in self.devices.values_mut().filter(|device| device.kind != DeviceKind::CreativeUps) {
+            device.energy = device.energy.min(buffer);
+        }
+        for transfer in self.transfers.values_mut() {
+            if let Some(machine) = self.devices.get(&transfer.device).and_then(|device| self.balance.machine(device.kind)) {
+                transfer.machine = machine;
+            }
+        }
+        // Réserves et consommations tout de suite : le tick suivant paie avec les nouvelles.
+        self.power = self.network_power(&self.topology);
+        self.media_changed();
+        self.topology_dirty = true;
+        self.flow_dirty = true;
+    }
+
     pub fn ticks(&self) -> u64 {
         self.ticks
     }
@@ -1106,13 +1132,30 @@ impl Engine {
     fn install_topology(&mut self, (topology, next_network, time): TopologyResult) {
         self.times.topology = time;
         self.next_network = next_network;
-        // Un seul parcours des appareils : identifiants des ancrages, réserves, consommations.
-        let mut sums: Vec<(u64, BTreeMap<u8, (u64, u64)>)> = vec![(0, BTreeMap::new()); topology.networks().len()];
         for (&id, device) in self.devices.iter_mut() {
-            let Some((network, _)) = topology.place_of(id) else { continue };
-            if device.kind.anchor_rank().is_some() {
+            if device.kind.anchor_rank().is_some()
+                && let Some((network, _)) = topology.place_of(id)
+            {
                 device.network_id = topology.networks()[network].id;
             }
+        }
+        self.power = self.network_power(&topology);
+        self.media_levels = vec![None; topology.networks().len()];
+        self.topology = Arc::new(topology);
+        self.topology_version += 1;
+        self.stock_epoch += 1;
+        self.journal_start += self.journal.len() as u64;
+        self.journal.clear();
+        self.media_gen += 1;
+        self.flow_dirty = true;
+    }
+
+    /// La réserve de chaque réseau de `topology` (somme des tampons) et la consommation de ses
+    /// classes de pause.
+    fn network_power(&self, topology: &Topology) -> Vec<NetworkPower> {
+        let mut sums: Vec<(u64, BTreeMap<u8, (u64, u64)>)> = vec![(0, BTreeMap::new()); topology.networks().len()];
+        for (&id, device) in &self.devices {
+            let Some((network, _)) = topology.place_of(id) else { continue };
             let (reserve, classes) = &mut sums[network];
             *reserve += device.energy;
             let use_of = self.balance.power(device.kind);
@@ -1122,23 +1165,14 @@ impl Engine {
                 class.1 += use_of.active.saturating_sub(use_of.idle);
             }
         }
-        self.power = sums
-            .into_iter()
+        sums.into_iter()
             .map(|(reserve, classes)| {
                 let mut power = NetworkPower { reserve, ..NetworkPower::default() };
                 (power.classes, power.extra) =
                     classes.into_iter().rev().map(|(order, (idle, extra))| ((order, idle), extra)).unzip();
                 power
             })
-            .collect();
-        self.media_levels = vec![None; topology.networks().len()];
-        self.topology = Arc::new(topology);
-        self.topology_version += 1;
-        self.stock_epoch += 1;
-        self.journal_start += self.journal.len() as u64;
-        self.journal.clear();
-        self.media_gen += 1;
-        self.flow_dirty = true;
+            .collect()
     }
 
     /// Chaque réseau paie la consommation de ses appareils sur sa réserve commune. Si elle ne
