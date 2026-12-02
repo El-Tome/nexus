@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "P": "nexus:export_port_1",
+    "Q": "minecraft:quartz"
+  },
+  "pattern": [
+    " G ",
+    "QPQ",
+    " G "
+  ],
+  "result": {
+    "id": "nexus:export_port_2"
+  }
+}

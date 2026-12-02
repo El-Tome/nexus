@@ -32,6 +32,8 @@
     "nexus:cd_3",
     "nexus:hard_drive_1",
     "nexus:hard_drive_2",
-    "nexus:hard_drive_3"
+    "nexus:hard_drive_3",
+    "nexus:upgrade_kit_2",
+    "nexus:upgrade_kit_3"
   ]
 }

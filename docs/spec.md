@@ -137,7 +137,7 @@ Le stockage du réseau est la somme de tous les supports insérés (lecteurs, se
 
 - Quatre familles : disquette, CD, disque dur, SSD ; chacune en trois niveaux (section 13). D'autres familles pourront s'ajouter en fin de partie.
 - Un support a une **capacité** (en Mo, 1 Mo par objet) et un **nombre max de types** différents. Pas de surcoût par type : la capacité affichée est celle qu'on obtient.
-- **Amélioration** : on fait passer un support au niveau supérieur de sa famille en le craftant avec un kit d'amélioration ; son contenu est conservé.
+- **Amélioration** : on fait passer un support au niveau supérieur de sa famille en le craftant avec un kit d'amélioration ; son contenu est conservé. Il y a deux kits, communs à toutes les familles : le kit niveau 2 (du niveau 1 au 2) et le kit niveau 3 (du 2 au 3). Un support de niveau 2 ou 3 n'a pas d'autre recette : un neuf se fait aussi à partir d'un support vide du niveau d'en dessous.
 - Un support retiré garde son contenu (affiché dans l'infobulle) et peut être remis dans n'importe quel réseau.
 
 **5.2 Où vont les objets**
@@ -418,6 +418,41 @@ Exemple : une baie avec deux serveurs de calcul à deux processeurs « Serveur �
 - Onduleur : bloc 100 000 FE puis 1 000 000 FE ; module de baie 50 000 FE puis 500 000 FE.
 - Smartphone : batterie de 50 000 FE, 1 FE par tick quand il est ouvert.
 - Note technique : la capacité `ENERGY` d'Horizon travaille en `u32` ; la réserve interne de Nexus peut dépasser cette limite, mais chaque transfert avec un autre mod doit rester dans un `u32`.
+
+**Recettes** (établi)
+
+Seulement des matériaux vanilla, par étape de la progression : fer, cuivre, redstone, verre et papier pour le bureau ; or et quartz (le silicium des puces) pour la première baie ; diamant pour l'automatisation. Un objet qui en porte d'autres (serveur, support) n'entre dans une recette que par un kit, qui garde son contenu : rien ne peut consommer un serveur plein. Un niveau au-dessus se fait souvent à partir du niveau d'en dessous : le switch 24 ports en assemble trois de 8 ports, la grande baie deux baies.
+
+| Objet | Ingrédients | Donne |
+| --- | --- | --- |
+| Câble cuivre 10 Mo/s | 3 lingots de cuivre en ligne | 6 |
+| Câble cuivre 100 Mo/s | 8 câbles 10 Mo/s autour d'un lingot d'or | 8 |
+| Câble cuivre 1 Go/s | 8 câbles 100 Mo/s autour d'un diamant | 8 |
+| Fibre 10 Go/s | 6 blocs de verre, une ligne de 3 quartz au milieu | 8 |
+| Fibre 100 Go/s | 8 fibres 10 Go/s autour d'un diamant | 8 |
+| Faisceau | 8 câbles 10 Mo/s autour d'une ficelle | 8 |
+| Switch 8 ports | 3 câbles 10 Mo/s, 4 fer, 1 quartz, 1 redstone | 1 |
+| Switch 24 ports | 3 switchs 8 ports, 2 or, 1 bloc de quartz | 1 |
+| Switch 48 ports | 2 switchs 24 ports, 2 diamants, 1 bloc de quartz | 1 |
+| Lecteur de bureau | 6 fer, 2 redstone, 1 câble 10 Mo/s, le centre vide | 1 |
+| PC de bureau | 5 fer, 1 vitre, 2 redstone, 1 câble 10 Mo/s | 1 |
+| Baie | 4 fer, 1 barreaux de fer, 2 quartz, 1 bloc de redstone, 1 câble 10 Mo/s | 1 |
+| Grande baie | 2 baies, 1 bloc de fer, 2 or | 1 |
+| Serveur de stockage | 3 fer, 2 quartz, 1 redstone, 2 or, 1 câble 10 Mo/s | 1 |
+| Serveur de stockage avancé | 2 fer, 1 diamant, 2 quartz, 1 bloc de redstone, 2 or, 1 câble 100 Mo/s | 1 |
+| Port d'entrée niveau 1 | 1 entonnoir, 2 fer, 2 redstone, 1 câble 10 Mo/s | 1 |
+| Port de sortie niveau 1 | 1 dropper, 2 fer, 2 redstone, 1 câble 10 Mo/s | 1 |
+| Port niveau 2 | le port niveau 1, 2 or, 2 quartz | 1 |
+| Port niveau 3 | le port niveau 2, 2 diamants, 2 blocs de quartz | 1 |
+| Disquette 512 Mo | 7 papier, 1 fer, 1 redstone | 1 |
+| CD 4 Go | 4 vitres, 4 pépites d'or, 1 quartz | 1 |
+| Disque dur 64 Go | 4 fer, 1 or, 2 quartz, 1 diamant, 1 redstone | 1 |
+| Kit d'amélioration niveau 2 | 2 or, 2 redstone, 1 fer | 1 |
+| Kit d'amélioration niveau 3 | 2 or, 2 quartz, 1 diamant | 1 |
+| Support niveau 2 ou 3 | le support du niveau d'en dessous et le kit du niveau visé, n'importe où dans la grille | 1 |
+| Onduleur créatif | pas de recette | — |
+
+Chaque recette se débloque dans le livre de recettes quand le joueur ramasse ce qui y mène : le quartz ouvre le CD, la fibre, le switch et la baie ; un câble 10 Mo/s ouvre le lecteur, le PC et les ports.
 
 ## 14. Ce qui n'existe pas dans Nexus
 

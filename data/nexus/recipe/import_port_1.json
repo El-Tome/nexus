@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "H": "minecraft:hopper",
+    "I": "minecraft:iron_ingot",
+    "K": "nexus:copper_cable_1",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "IHI",
+    "RKR"
+  ],
+  "result": {
+    "id": "nexus:import_port_1"
+  }
+}

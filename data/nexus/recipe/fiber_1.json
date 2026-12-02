@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "G": "minecraft:glass",
+    "Q": "minecraft:quartz"
+  },
+  "pattern": [
+    "GGG",
+    "QQQ",
+    "GGG"
+  ],
+  "result": {
+    "id": "nexus:fiber_1",
+    "count": 8
+  }
+}

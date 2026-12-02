@@ -46,5 +46,7 @@
   "block.nexus.switch_1": "Switch (8 ports)",
   "block.nexus.switch_2": "Switch (24 ports)",
   "block.nexus.switch_3": "Switch (48 ports)",
-  "block.nexus.bundle": "Faisceau"
+  "block.nexus.bundle": "Faisceau",
+  "item.nexus.upgrade_kit_2": "Kit d'amélioration (niveau 2)",
+  "item.nexus.upgrade_kit_3": "Kit d'amélioration (niveau 3)"
 }

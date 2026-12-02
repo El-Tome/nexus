@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "K": "nexus:copper_cable_1",
+    "S": "minecraft:string"
+  },
+  "pattern": [
+    "KKK",
+    "KSK",
+    "KKK"
+  ],
+  "result": {
+    "id": "nexus:bundle",
+    "count": 8
+  }
+}

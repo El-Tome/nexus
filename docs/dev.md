@@ -54,15 +54,16 @@ Les `eprintln!` du mod n'arrivent pas dans le journal du jeu : on écrit avec `h
 
 Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s'il n'y a rien dessous et un écran ouvert se ferme dès qu'il est trop loin (prévoir un plancher). `click-at X Y [right]` prend des pixels d'interface : à l'échelle 4, un écran de 176 × 166 a son coin en (232, 97) sur une fenêtre de 2560 × 1440. `place` clique la face d'un voisin solide : contre un coffre, il ouvre le coffre au lieu de poser.
 
-## En jeu (jalon 0)
+## En jeu
 
-- **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. Un câble hors de portée a un cœur rouge (propriété d'état `out_of_range`, tenue à jour par `src/indicators.rs`). **Objets** : `nexus:floppy_disk_1` à `_3`. Pas encore de recettes : on les prend dans l'onglet créatif « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet.
+- **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. Un câble hors de portée a un cœur rouge (propriété d'état `out_of_range`, tenue à jour par `src/indicators.rs`). **Objets** : `nexus:floppy_disk_1` à `_3`. En créatif, tout est dans l'onglet « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet et avoir sa recette (sauf l'onduleur créatif).
 - **PC de bureau** (`nexus:desktop_pc`) : clic droit pour ouvrir le terminal. Grille du stock du réseau (9 × 6 par défaut, réglable dans Options > Mods > Nexus), recherche (`@mod` pour filtrer par mod), tri, case de dépôt à droite de la barre d'outils. Le serveur envoie le stock à l'ouverture puis ses écarts 5 fois par seconde (`src/sessions.rs`, paquet `nexus:terminal_update`) ; le client filtre et trie (`src/terminal_client.rs`).
 - **Baies** (`nexus:rack`, 4 serveurs ; `nexus:large_rack`, 8) et **serveurs de stockage** (`nexus:storage_server`, 4 supports ; `nexus:advanced_storage_server`, 8) : clic droit pour ouvrir l'écran de la baie (`src/rack.rs`). L'état passe au client par les données du menu `nexus:rack` (72 valeurs).
 - **Fibre** (`nexus:fiber_1` et `_2`), **switchs** (`nexus:switch_1` à `_3` : 8, 24 et 48 ports) et **faisceau** (`nexus:bundle`) : la fibre ne se branche qu'aux switchs et aux baies ; le faisceau se pose contre un switch puis bloc après bloc, et chaque appareil collé prend un brin. `/nexus info` sur un bloc de faisceau donne ses brins libres.
 - **Ports** (`nexus:import_port_1` à `_3`, `nexus:export_port_1` à `_3`) : posés contre un inventaire, ils le regardent (propriété d'état `facing`). Clic droit pour l'écran (`src/port.rs`, menu `nexus:port`) : neuf cases de filtre, et pour l'entrée le bouton « Tout sauf » / « Seulement » et le clic droit objet → mod → tags. Les cases passent au client par le paquet `nexus:port_update`, l'état du port par les données du menu.
 - **Supports** : disquettes, CD (`nexus:cd_1` à `_3`) et disques durs (`nexus:hard_drive_1` à `_3`). Le lecteur prend disquettes et CD ; les baies prennent tout.
 - **Disquettes** : clic droit sur un lecteur avec une disquette en main pour l'insérer, clic droit main vide pour éjecter la dernière. Une disquette éjectée, ou tombée d'un lecteur cassé, garde son contenu.
+- **Recettes** : à l'établi, dans `data/nexus/recipe/` (liste dans la spec, section 13). Chacune a un progrès dans `data/nexus/advancement/recipes/` qui la débloque dans le livre de recettes. Les niveaux 2 et 3 des supports se font avec un kit d'amélioration (`nexus:upgrade_kit_2` et `_3`) en `minecraft:crafting_transmute`, qui copie les composants : le contenu suit. Un data pack remplace une recette en fournissant un fichier de même chemin (`data/nexus/recipe/rack.json`).
 - **Équilibrage** : `config/nexus/balance.toml` dans le dossier de l'instance (`~/Library/Application Support/horizon/instances/nexus-dev/config/`). Retirer le `#` d'une ligne pour changer sa valeur : le jeu le relit à l'enregistrement. Les avertissements (clé inconnue, valeur hors bornes) sont dans `logs/latest.log`, préfixés `[nexus]`.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur), ou un **onduleur créatif** (`nexus:creative_ups`, onglet créatif) branché sur le réseau la garde pleine en permanence.
 - **Commandes** :
@@ -102,9 +103,9 @@ En mode `Compute::Threads` (celui du jeu), le résultat d'un worker s'applique a
 
 Tout le cahier des charges du jalon 0 est fait (voir `NEXUS_BRIEF.md`), et la porte (benchmark ci-dessus) passe.
 
-## Jalon 1 : plan
+## Jalon 1 : fermé
 
-Porte : l'écran du PC reste fluide avec des milliers d'objets. Ordre de travail, du plus risqué au plus sûr :
+Fermé le 2 décembre 2026 : les sept étapes ci-dessous sont faites, et la porte passe (l'écran du PC reste fluide avec des milliers d'objets, mesure à l'étape 1). Ordre de travail suivi, du plus risqué au plus sûr :
 
 1. **PC de bureau, onglet stock** (fait ; porte mesurée le 2 décembre 2026 : avec 4 000 types, l'écran reste à 120 images/s, 99e centile 8,5 ms, comme sans écran, en défilant comme en tapant une recherche) : menu déclaré en data (`data/nexus/horizon/menu/`), ouvert au clic droit ; le jeu gère l'inventaire du joueur, Nexus dessine la grille, la recherche et le tri. Le serveur envoie au joueur une table des types puis des écarts (type, quantité) par paquets typés ; le client trie et cherche sur son propre thread. Retrait au clic, dépôt de la pile portée ou en maj-clic. Mesure de la porte : temps d'image avec 10 000 types.
 2. **CD et disques durs** (fait) : objets supports ; le lecteur de bureau prend disquettes et CD.
@@ -112,6 +113,6 @@ Porte : l'écran du PC reste fluide avec des milliers d'objets. Ordre de travail
 4. **Ports d'entrée et de sortie** (fait) : trois niveaux, filtres (cases dessinées : Horizon n'a pas d'emplacements fantômes ; objet, mod ou tag pour l'entrée), cadence qui ralentit sans travail. Le moteur tient la cadence et choisit le travail (`src/engine/port.rs`) ; la couche de jeu lit l'inventaire visé et juge le mod et les tags (`offered` dans `src/world.rs`).
 5. **Switch, faisceau et fibre** (fait ; spec 1.2 et 1.3). Le moteur suit chaque ligne de faisceau depuis son switch (`Lines` dans `src/engine/topology.rs`) ; le bloc retient le côté d'où il vient (propriété `from`, posée par `state_for_placement`), et `src/indicators.rs` reporte sur les blocs la suite (`to`), l'épaisseur (`size`) et le voyant rouge.
 6. **Config** (fait ; conception, « Configuration ») : `config/nexus/balance.toml` écrit au premier lancement, relu à chaud ; data packs dans `data/<espace>/nexus/balance/*.json`, relus à `/reload`, qui l'emportent sur le fichier. Le moteur lit les deux formats et applique un nouvel équilibrage en pleine partie (`Engine::set_balance`) ; la couche de jeu tient les sources et transmet le résultat aux niveaux au tick suivant (`src/config.rs`).
-7. **Recettes** de tous les objets, pour jouer en survie.
+7. **Recettes** (fait) : tous les objets sauf l'onduleur créatif, et les deux kits d'amélioration des supports. Vérifié en jeu à l'établi : une recette en forme (la baie), un kit, puis une disquette pleine passée au niveau 2 avec son contenu.
 
 API d'Horizon à utiliser (lue dans la doc du fork) : `block_container` + `menu`, `BlockEntityPart::screen` / `screen_draw` / `screen_click` / `menu_button` / `menu_quick_move`, les hooks globaux `screen_*_pre` pour la grille et le clavier, `payload_handlers()` pour les paquets (pas de codec `ItemStack` : on passe par le NBT réseau).

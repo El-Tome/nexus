@@ -101,6 +101,17 @@ Le jalon 0 fonctionne en jeu. Le moteur (`src/engine/`, 41 tests) est branché s
 
 Le benchmark de la porte du jalon 0 passe (1 M types, 10 000 machines : pire tick 1,3 ms pour 2 ms de budget), avec topologie et partage sur des workers, et les câbles hors de portée ont leur voyant rouge : **le jalon 0 est fermé** (2 décembre 2026). Voir `docs/dev.md` pour compiler, tester et lancer le benchmark.
 
+**Le jalon 1 est fermé** le même jour (81 tests du moteur). Il apporte :
+- le PC de bureau et son terminal ;
+- CD et disques durs ;
+- baies et serveurs de stockage ;
+- ports d'entrée et de sortie ;
+- switch, faisceau et fibre ;
+- l'équilibrage réglable par fichier et data pack ;
+- les recettes de tous les objets, avec les kits d'amélioration des supports.
+
+On peut jouer en survie. La porte passe : avec 4 000 types, l'écran du PC reste à 120 images/s. Le détail des étapes est dans `docs/dev.md`.
+
 ## Jalon 0 (cahier des charges d'origine)
 
 Créer le projet (`cargo horizon-mod new nexus --template native`, Rust ≥ 1.95) et coder la plus petite tranche jouable :

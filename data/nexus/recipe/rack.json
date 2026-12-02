@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "B": "minecraft:iron_bars",
+    "I": "minecraft:iron_ingot",
+    "K": "nexus:copper_cable_1",
+    "Q": "minecraft:quartz",
+    "R": "minecraft:redstone_block"
+  },
+  "pattern": [
+    "IBI",
+    "QRQ",
+    "IKI"
+  ],
+  "result": {
+    "id": "nexus:rack"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "D": "minecraft:diamond",
+    "K": "nexus:copper_cable_2"
+  },
+  "pattern": [
+    "KKK",
+    "KDK",
+    "KKK"
+  ],
+  "result": {
+    "id": "nexus:copper_cable_3",
+    "count": 8
+  }
+}

@@ -46,5 +46,7 @@
   "block.nexus.switch_1": "Switch (8 ports)",
   "block.nexus.switch_2": "Switch (24 ports)",
   "block.nexus.switch_3": "Switch (48 ports)",
-  "block.nexus.bundle": "Cable Bundle"
+  "block.nexus.bundle": "Cable Bundle",
+  "item.nexus.upgrade_kit_2": "Upgrade Kit (Tier 2)",
+  "item.nexus.upgrade_kit_3": "Upgrade Kit (Tier 3)"
 }

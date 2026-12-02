@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "B": "minecraft:quartz_block",
+    "D": "minecraft:diamond",
+    "S": "nexus:switch_2"
+  },
+  "pattern": [
+    " D ",
+    "SBS",
+    " D "
+  ],
+  "result": {
+    "id": "nexus:switch_3"
+  }
+}

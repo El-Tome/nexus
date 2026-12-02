@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "B": "minecraft:quartz_block",
+    "D": "minecraft:diamond",
+    "P": "nexus:export_port_2"
+  },
+  "pattern": [
+    " D ",
+    "BPB",
+    " D "
+  ],
+  "result": {
+    "id": "nexus:export_port_3"
+  }
+}

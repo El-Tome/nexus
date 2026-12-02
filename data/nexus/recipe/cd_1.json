@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "N": "minecraft:gold_nugget",
+    "P": "minecraft:glass_pane",
+    "Q": "minecraft:quartz"
+  },
+  "pattern": [
+    "PNP",
+    "NQN",
+    "PNP"
+  ],
+  "result": {
+    "id": "nexus:cd_1"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "G": "minecraft:gold_ingot",
+    "K": "nexus:copper_cable_1"
+  },
+  "pattern": [
+    "KKK",
+    "KGK",
+    "KKK"
+  ],
+  "result": {
+    "id": "nexus:copper_cable_2",
+    "count": 8
+  }
+}

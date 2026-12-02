@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "B": "minecraft:iron_block",
+    "G": "minecraft:gold_ingot",
+    "R": "nexus:rack"
+  },
+  "pattern": [
+    " G ",
+    "RBR",
+    " G "
+  ],
+  "result": {
+    "id": "nexus:large_rack"
+  }
+}

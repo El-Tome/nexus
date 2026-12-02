@@ -1,0 +1,16 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "B": "minecraft:quartz_block",
+    "G": "minecraft:gold_ingot",
+    "S": "nexus:switch_1"
+  },
+  "pattern": [
+    "SSS",
+    "GBG"
+  ],
+  "result": {
+    "id": "nexus:switch_2"
+  }
+}
