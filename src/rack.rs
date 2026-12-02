@@ -119,6 +119,7 @@ fn server_code(kind: Option<ServerKind>) -> i32 {
         Some(ServerKind::Compute) => 3,
         Some(ServerKind::Ups(Tier::One)) => 4,
         Some(ServerKind::Ups(_)) => 5,
+        Some(ServerKind::Network) => 6,
     }
 }
 
@@ -129,6 +130,7 @@ fn server_of(code: i32) -> Option<ServerKind> {
         3 => Some(ServerKind::Compute),
         4 => Some(ServerKind::Ups(Tier::One)),
         5 => Some(ServerKind::Ups(Tier::Two)),
+        6 => Some(ServerKind::Network),
         _ => None,
     }
 }

@@ -16,9 +16,11 @@ use std::time::{Duration, Instant};
 mod heat;
 mod orders;
 mod scheduler;
+mod sharing;
 
 pub use heat::{Cooler, EXCHANGER_MODULES, PAUSE_AT, RESUME_BELOW, ROOM_TEMPERATURE, RackHeat, SLOW_FROM, cooling};
 pub use scheduler::{Rule, RuleAction, SCHEDULER_RULES, Scheduler, Trigger};
+pub use sharing::{ItemShare, JOURNAL_LINES, Link, LinkError, LinkId, ShareEntry, ShareEvent, Shares};
 
 pub use orders::{
     AutomateConfig, Crafted, FABRICATOR_PROGRAMS, LaunchError, Order, OrderId, OrderState, OrderStep, PlanId, PlanStatus,
@@ -512,6 +514,10 @@ pub struct Engine {
     heat: BTreeMap<DeviceId, RackHeat>,
     /// Les bornes Wi-Fi.
     access_points: BTreeSet<DeviceId>,
+    /// Les liens entre réseaux d'amis.
+    links: BTreeMap<sharing::LinkId, sharing::Link>,
+    next_link: u64,
+    link_cache: sharing::LinkCache,
     /// Une baie au moins est ralentie par la chaleur.
     heat_slowed: bool,
 }
@@ -550,6 +556,9 @@ impl Engine {
             heat: BTreeMap::new(),
             heat_slowed: false,
             access_points: BTreeSet::new(),
+            links: BTreeMap::new(),
+            next_link: 1,
+            link_cache: sharing::LinkCache::default(),
         }
     }
 
@@ -993,6 +1002,9 @@ impl Engine {
                 }
             }
         }
+        if let Some(index) = self.topology.network_index(id) {
+            self.shared_stock(index, &mut stock);
+        }
         stock
     }
 
@@ -1031,12 +1043,48 @@ impl Engine {
     /// qui ont ce type.
     pub fn network_amount(&self, id: DeviceId, key: ResourceKey) -> u128 {
         let Some(network) = self.topology.network_index(id) else { return 0 };
-        self.holders
+        let own: u128 = self
+            .holders
             .of(key)
             .filter(|slot| self.topology.network_index(slot.device) == Some(network))
             .filter_map(|slot| self.devices.get(&slot.device)?.slots.get(slot.index)?.as_ref())
             .map(|medium| medium.amount(key))
+            .sum();
+        own + self.shared_amount(network, key)
+    }
+
+    /// Ce que le réseau peut sortir de cet objet maintenant, sur ses propres supports alimentés.
+    fn amount_own(&self, network: usize, key: ResourceKey) -> u128 {
+        self.holders
+            .of(key)
+            .filter(|slot| self.topology.network_index(slot.device) == Some(network))
+            .filter_map(|slot| {
+                let device = self.devices.get(&slot.device).filter(|device| device.powered)?;
+                Some(device.slots.get(slot.index)?.as_ref()?.amount(key))
+            })
             .sum()
+    }
+
+    /// Sort jusqu'à `max` objets `key` des supports du réseau, selon les règles de sortie
+    /// (spec 5.2).
+    fn extract_own(&mut self, network: usize, key: ResourceKey, max: u128) -> u128 {
+        let mut left = max;
+        while left > 0 {
+            let Some(slot) = self.export_source(network, key) else { break };
+            let medium = self.devices.get_mut(&slot.device).and_then(|d| d.slots[slot.index].as_mut()).expect("support choisi");
+            let got = medium.extract(key, left);
+            if medium.amount(key) == 0 {
+                self.holders.remove(key, slot);
+            }
+            if got == 0 {
+                break;
+            }
+            left -= got;
+        }
+        if left < max {
+            self.journal.push(key);
+        }
+        max - left
     }
 
     /// Où en est le journal du stock maintenant.
@@ -1115,6 +1163,10 @@ impl Engine {
             left -= got;
             taken += got;
         }
+        // Ce qui manque se prend chez les amis qui le partagent.
+        if left > 0 {
+            taken += self.take_shared(network, key, left);
+        }
         if taken > 0 {
             self.journal.push(key);
             self.spend_burst(id, taken);
@@ -1138,8 +1190,15 @@ impl Engine {
         self.store(network, key, amount)
     }
 
-    /// Range des objets dans un réseau selon les règles d'entrée (spec 5.2).
+    /// Range des objets dans un réseau selon les règles d'entrée (spec 5.2) ; ce qui n'y tient
+    /// pas va chez les amis qui ouvrent cet objet en écriture.
     fn store(&mut self, network: usize, key: ResourceKey, amount: u128) -> u128 {
+        let stored = self.store_own(network, key, amount);
+        if stored < amount { stored + self.store_shared(network, key, amount - stored) } else { stored }
+    }
+
+    /// Range des objets sur les supports du réseau, selon les règles d'entrée (spec 5.2).
+    fn store_own(&mut self, network: usize, key: ResourceKey, amount: u128) -> u128 {
         let mut left = amount;
         let mut stored = 0;
         while left > 0 {
@@ -1415,6 +1474,7 @@ impl Engine {
         self.fill_creative();
         self.update_power();
         self.run_heat();
+        self.refresh_links();
         self.run_ports(externals);
         self.plan_waiting(externals);
         let mut orders = TickReport::default();
@@ -1425,6 +1485,7 @@ impl Engine {
         let mut report = self.move_items(externals);
         let pulled = self.run_machine_lots(externals);
         report.orders_changed = self.run_lots() || pulled || orders.orders_changed || !orders.orders_done.is_empty();
+        self.tidy_links();
         report.orders_done = orders.orders_done;
         report
     }

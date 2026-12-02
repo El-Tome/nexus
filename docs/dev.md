@@ -222,5 +222,9 @@ Porte : trois modpacks de test jouables de bout en bout. Ordre de travail :
    - Le menu du smartphone n'a pas de bloc : il se dessine par les crochets d'écran génériques, et ses clics partent au serveur par un paquet (`nexus:phone_action`), traité au tick du niveau du joueur.
    - Le serveur ne peut pas renvoyer au client une pile posée sur sa souris dans ce menu. Les prises vont donc dans l'inventaire, et l'on range en cliquant sur une pile de l'inventaire.
    - Clés de config : `access_point.<niveau>.range` et `access_point.power.*`.
-5. **Partage entre amis** (spec 11.2) : serveur réseau, objets, machines et cœurs partagés.
+5. **Partage entre amis** (fait ; spec 11.2 et 11.3) :
+   - Moteur (`src/engine/engine/sharing.rs`) : liens entre réseaux qui ont un serveur réseau ; objets partagés en lecture ou en écriture, avec plafond ; machines et cœurs prêtés ; coupure en douceur ; journal.
+   - Les lectures et écritures du stock passent d'abord par le réseau, puis par ses amis : terminal, autocraft (plans, ingrédients, livraisons), et lots sur les machines prêtées.
+   - Tests : `tests/sharing.rs`, dont un fuzzing de 32 graines (prises, dépôts, commandes, liens coupés et refaits, serveur retiré, sauvegarde relue) sans perte ni duplication.
+   - Jeu : commandes `/nexus share` (`src/sharing.rs`). La sauvegarde passe en version 6, avec les liens.
 6. **Porte**.

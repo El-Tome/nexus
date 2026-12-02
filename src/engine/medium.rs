@@ -25,15 +25,18 @@ pub enum ServerKind {
     Compute,
     /// Module onduleur, niveau 1 ou 2 : il agrandit la réserve d'énergie de sa baie (spec 2).
     Ups(Tier),
+    /// Serveur réseau : il relie son réseau à celui d'un ami (spec 11.2).
+    Network,
 }
 
 impl ServerKind {
-    pub const ALL: [ServerKind; 5] = [
+    pub const ALL: [ServerKind; 6] = [
         ServerKind::Storage,
         ServerKind::AdvancedStorage,
         ServerKind::Compute,
         ServerKind::Ups(Tier::One),
         ServerKind::Ups(Tier::Two),
+        ServerKind::Network,
     ];
 
     /// Ses emplacements de support.
@@ -41,7 +44,7 @@ impl ServerKind {
         match self {
             ServerKind::Storage => 4,
             ServerKind::AdvancedStorage => 8,
-            ServerKind::Compute | ServerKind::Ups(_) => 0,
+            ServerKind::Compute | ServerKind::Ups(_) | ServerKind::Network => 0,
         }
     }
 }

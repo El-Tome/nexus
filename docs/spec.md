@@ -344,6 +344,24 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 - Le partage se coupe à tout moment. Les commandes de l'ami en cours finissent ce qu'elles ont commencé, puis s'arrêtent ; rien ne se perd.
 - Un journal liste ce que chacun a pris ou fabriqué chez l'autre.
 
+**11.3 Précisions (codé au jalon 3)**
+
+- Le serveur réseau est un serveur de baie sans support. Un lien vaut tant que les deux réseaux en ont un dans une baie alimentée.
+- **Invitation** : `/nexus share invite <appareil>` donne un code valable 5 minutes ; l'ami tape `/nexus share join <appareil de son réseau> <code>`.
+- **Objets** : `/nexus share item <appareil> <objet> <écriture> [plafond]`, et `unitem` pour retirer.
+  - En lecture seule, l'ami voit l'objet dans son terminal et le prend ; ses commandes de craft s'en servent.
+  - En écriture, son réseau y range aussi ce qu'il n'a plus la place de garder.
+  - Le plafond borne ce que l'ami voit à la fois, et ce qu'il range.
+- **Machines** : `/nexus share machine` sur un fabricateur ou un automate le prête, ou le reprend. Les commandes de l'ami y envoient leurs lots, et les programmes de ses clés comptent pour leurs plans.
+- **Cœurs** : `/nexus share cores <appareil> <nombre>` prête les premiers cœurs des serveurs de calcul.
+- Ce qu'un réseau partage vaut pour tous ses amis. `cut` coupe les liens : les lots déjà partis finissent, puis le lien disparaît. `list` montre les liens et la fin du journal (256 lignes gardées).
+- Pas encore codé :
+  - l'écran du serveur réseau (tout passe par commandes) ;
+  - la fibre exigée entre les deux réseaux ;
+  - les ports, qui ne voient pas les objets partagés ;
+  - la propriété des réseaux (qui a le droit de régler un partage) ;
+  - les liens entre dimensions (antenne satellite, jalon 4).
+
 ## 12. Options désactivées par défaut
 
 | Option | Clé | Effet |

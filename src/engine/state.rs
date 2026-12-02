@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::balance::{Balance, Tier};
 use crate::craft::{Part, Program};
-use crate::engine::{Cooler, Device, Engine, Order, OrderId, OrderState, OrderStep, Rule, SavedMachineLot};
+use crate::engine::{Cooler, Device, Engine, Link, LinkId, Order, OrderId, OrderState, OrderStep, Rule, SavedMachineLot};
 use crate::medium::{Medium, MediumFamily, ServerKind};
 use crate::port::{PortFilter, Side};
 use crate::resource::ResourceKey;
@@ -25,6 +25,9 @@ pub struct EngineState {
     pub next_network: u64,
     /// Les commandes de l'autocraft.
     pub orders: Vec<SavedOrder>,
+    /// Les liens entre réseaux d'amis, et le prochain identifiant de lien.
+    pub links: Vec<(LinkId, Link)>,
+    pub next_link: u64,
 }
 
 /// Une commande sauvegardée, ses lots repliés.
@@ -128,6 +131,8 @@ impl Engine {
     pub fn state(&self) -> EngineState {
         let (next_device, next_network) = self.counters();
         EngineState {
+            links: self.links().map(|(id, link)| (id, link.clone())).collect(),
+            next_link: self.link_counter(),
             cables: {
                 let mut cables: Vec<(Pos, CableKind)> = self.cables().collect();
                 cables.sort_by_key(|(pos, _)| *pos);
@@ -293,6 +298,10 @@ impl Engine {
             let restored = Order::restored(order.target, order.rack, order.server, order.ram, held, steps, order.cancelled, 0);
             engine.restore_order(order.id, restored, order.machine_lots);
         }
+        for (id, link) in state.links {
+            engine.restore_link(id, link);
+        }
+        engine.set_link_counter(state.next_link);
         Ok(engine)
     }
 }

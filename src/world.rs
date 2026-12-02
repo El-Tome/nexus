@@ -443,6 +443,8 @@ pub struct World {
     phones: Mutex<HashMap<u128, Phone>>,
     /// Les actions reçues des smartphones, traitées au tick du niveau du joueur.
     phone_actions: Mutex<Vec<(u128, PhoneInput)>>,
+    /// Les invitations au partage entre amis, en attente.
+    pub invites: crate::sharing::Invites,
 }
 
 /// Ce que fait un joueur dans l'écran de son smartphone.

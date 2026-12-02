@@ -19,6 +19,7 @@ mod port;
 mod programs;
 mod rack;
 mod scheduler;
+mod sharing;
 mod sessions;
 mod terminal;
 mod terminal_client;

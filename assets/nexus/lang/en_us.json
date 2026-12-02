@@ -161,5 +161,6 @@
   "block.nexus.access_point_3": "Wi-Fi Access Point (128 blocks)",
   "nexus.phone.network": "Network",
   "nexus.phone.battery": "Battery",
-  "nexus.phone.unlinked": "Not linked: right-click a PC with it"
+  "nexus.phone.unlinked": "Not linked: right-click a PC with it",
+  "item.nexus.network_server": "Network Server"
 }

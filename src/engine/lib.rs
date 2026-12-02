@@ -33,7 +33,7 @@ pub use engine::{
     LaunchError, Order, OrderId, OrderState, OrderStep, PlaceError, PlanId, PlanStatus, RemovedDevice, RemovedServer,
     SavedMachineLot, Slot, Stall, StockCursor, TickReport, Transfer, TransferId, AutomateConfig, Rule, RuleAction,
     SCHEDULER_RULES, Scheduler, Trigger, Cooler, EXCHANGER_MODULES, PAUSE_AT, RESUME_BELOW, ROOM_TEMPERATURE, RackHeat,
-    SLOW_FROM, cooling,
+    SLOW_FROM, cooling, ItemShare, JOURNAL_LINES, Link, LinkError, LinkId, ShareEntry, ShareEvent, Shares,
 };
 pub use medium::{Medium, MediumFamily, ServerKind, SERVER_SLOT_MEDIA};
 pub use port::{FilterRule, MatchMode, Port, PortFilter, Side, FILTER_CELLS};

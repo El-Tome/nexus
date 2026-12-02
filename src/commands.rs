@@ -8,6 +8,7 @@ use nexus_engine::{
     Balance, Bandwidth, Blocked, Direction, KO_PER_MO, LaunchError, OrderId, OrderState, PlanOutcome, PlanStatus, Pos, Stall,
 };
 
+use crate::sharing;
 use crate::world::World;
 
 pub fn register(event: &mut RegisterCommandsEvent<'_>) {
@@ -28,6 +29,16 @@ pub fn register(event: &mut RegisterCommandsEvent<'_>) {
         Command::new("nexus craft <pos:block_pos> <item:item> <count:integer>"),
         Command::new("nexus orders <pos:block_pos>"),
         Command::new("nexus cancel <pos:block_pos> <order:integer>"),
+        // Partage entre amis (spec 11.2).
+        Command::new("nexus share invite <pos:block_pos>"),
+        Command::new("nexus share join <pos:block_pos> <code:integer>"),
+        Command::new("nexus share item <pos:block_pos> <item:item> <write:boolean>"),
+        Command::new("nexus share item <pos:block_pos> <item:item> <write:boolean> <cap:integer>"),
+        Command::new("nexus share unitem <pos:block_pos> <item:item>"),
+        Command::new("nexus share machine <pos:block_pos>"),
+        Command::new("nexus share cores <pos:block_pos> <count:integer>"),
+        Command::new("nexus share cut <pos:block_pos>"),
+        Command::new("nexus share list <pos:block_pos>"),
     ]);
 }
 
@@ -66,6 +77,7 @@ pub fn run(world: &World, host: &mut dyn ServerHost, event: &mut RunModCommandEv
             _ => "Objet ou quantité invalide.".to_owned(),
         },
         Some("orders") => orders(world, dimension, pos),
+        Some("share") => share(world, host, dimension, pos, event),
         Some("cancel") => match event.command.argument("order") {
             Some(CommandArgumentValue::Integer(order)) => cancel(world, dimension, u64::try_from(*order).unwrap_or(0)),
             _ => "Numéro de commande invalide.".to_owned(),
@@ -100,6 +112,42 @@ pub fn run(world: &World, host: &mut dyn ServerHost, event: &mut RunModCommandEv
     };
     let _ = host.commands().feedback(Text::literal(message));
     Flow::Cancel
+}
+
+/// `/nexus share …` : le partage entre amis.
+fn share(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos, event: &RunModCommandEvent<'_>) -> String {
+    let integer = |name: &str| match event.command.argument(name) {
+        Some(CommandArgumentValue::Integer(value)) => Some(i64::from(*value)),
+        _ => None,
+    };
+    let item = match event.command.argument("item") {
+        Some(CommandArgumentValue::Item(stack)) => world.item_key(host, dimension, &ItemResource::of(stack)),
+        _ => None,
+    };
+    match event.command.literals.get(2).map(String::as_str) {
+        Some("invite") => sharing::invite(world, dimension, pos),
+        Some("join") => match integer("code") {
+            Some(code) => sharing::join(world, dimension, pos, code),
+            None => "Code invalide.".to_owned(),
+        },
+        Some("item") => {
+            let write = matches!(event.command.argument("write"), Some(CommandArgumentValue::Boolean(true)));
+            let cap = integer("cap").map(|cap| u128::try_from(cap.max(0)).unwrap_or(0));
+            match item {
+                Some(key) => sharing::share_item(world, dimension, pos, key, write, cap),
+                None => "Objet invalide.".to_owned(),
+            }
+        }
+        Some("unitem") => match item {
+            Some(key) => sharing::unshare_item(world, dimension, pos, key),
+            None => "Objet invalide.".to_owned(),
+        },
+        Some("machine") => sharing::toggle_machine(world, dimension, pos),
+        Some("cores") => sharing::lend_cores(world, dimension, pos, integer("count").unwrap_or(0)),
+        Some("cut") => sharing::cut(world, dimension, pos),
+        Some("list") => sharing::list(world, dimension, pos),
+        _ => "Sous-commande inconnue.".to_owned(),
+    }
 }
 
 /// Calcule le plan et lance la commande tout de suite (sans montrer le plan d'abord).

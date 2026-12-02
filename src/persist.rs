@@ -8,7 +8,8 @@ use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Host, 
 use nexus_engine::{
     CableKind, DeviceId, DeviceKind, EngineState, FilterRule, MatchMode, Medium, MediumFamily, NetworkId, OrderId,
     Part, PortFilter, Pos, Processor, Program, ProgramKind, RamStick, ResourceKey, SavedDevice, SavedMachineLot,
-    SavedMedium, SavedOrder, SavedPort, SavedStep, ServerKind, Side, Tier, CERTAIN, Rule, RuleAction, Trigger,
+    SavedMedium, SavedOrder, SavedPort, SavedStep, ServerKind, Side, Tier, CERTAIN, Rule, RuleAction, Trigger, ItemShare,
+    Link, LinkId, ShareEntry, ShareEvent, Shares,
 };
 
 use crate::items::ItemTable;
@@ -33,6 +34,185 @@ pub struct SavedLevel {
     pub drops: Vec<(Pos, DropRecord)>,
     /// Les commandes de l'autocraft (depuis la version 5).
     pub orders: Vec<OrderRecord>,
+    /// Les liens entre réseaux d'amis (depuis la version 6).
+    pub links: Vec<LinkRecord>,
+    pub next_link: u64,
+}
+
+/// Un lien entre réseaux d'amis, ses objets par leur identité.
+#[derive(Clone, Debug)]
+pub struct LinkRecord {
+    pub id: u64,
+    pub networks: [u64; 2],
+    pub shares: [SharesRecord; 2],
+    pub cut: bool,
+    pub journal: Vec<EntryRecord>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct SharesRecord {
+    /// (identité, écriture, plafond).
+    pub items: Vec<(Compound, bool, Option<u128>)>,
+    pub machines: Vec<u64>,
+    pub cores: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct EntryRecord {
+    pub tick: u64,
+    pub by: u64,
+    pub event: u8,
+    pub identity: Compound,
+    pub amount: u128,
+}
+
+impl LinkRecord {
+    fn of(id: LinkId, link: &Link, items: &ItemTable) -> Self {
+        let shares = |shares: &Shares| SharesRecord {
+            items: shares.items.iter().map(|share| (identity(items, share.key), share.write, share.cap)).collect(),
+            machines: shares.machines.iter().map(|machine| machine.0).collect(),
+            cores: shares.cores,
+        };
+        LinkRecord {
+            id: id.0,
+            networks: link.networks.map(|network| network.0),
+            shares: [shares(&link.shares[0]), shares(&link.shares[1])],
+            cut: link.cut,
+            journal: link
+                .journal
+                .iter()
+                .map(|entry| EntryRecord {
+                    tick: entry.tick,
+                    by: entry.by.0,
+                    event: match entry.event {
+                        ShareEvent::Took => 0,
+                        ShareEvent::Stored => 1,
+                        ShareEvent::Crafted => 2,
+                    },
+                    identity: identity(items, entry.key),
+                    amount: entry.amount,
+                })
+                .collect(),
+        }
+    }
+
+    fn restore(self, host: &dyn Host, items: &mut ItemTable) -> (LinkId, Link) {
+        let mut shares = |record: SharesRecord| Shares {
+            items: record
+                .items
+                .into_iter()
+                .map(|(identity, write, cap)| ItemShare { key: items.key_of_saved(host, identity), write, cap })
+                .collect(),
+            machines: record.machines.into_iter().map(DeviceId).collect(),
+            cores: record.cores,
+        };
+        let [first, second] = self.shares;
+        let shares = [shares(first), shares(second)];
+        let journal = self
+            .journal
+            .into_iter()
+            .map(|entry| ShareEntry {
+                tick: entry.tick,
+                by: NetworkId(entry.by),
+                event: match entry.event {
+                    0 => ShareEvent::Took,
+                    1 => ShareEvent::Stored,
+                    _ => ShareEvent::Crafted,
+                },
+                key: items.key_of_saved(host, entry.identity),
+                amount: entry.amount,
+            })
+            .collect();
+        (LinkId(self.id), Link { networks: self.networks.map(NetworkId), shares, cut: self.cut, journal })
+    }
+}
+
+fn encode_link(link: &LinkRecord) -> Compound {
+    let shares = |shares: &SharesRecord| {
+        let items = shares
+            .items
+            .iter()
+            .map(|(identity, write, cap)| {
+                let mut entry: Compound =
+                    [("item".into(), Tag::Compound(identity.clone())), ("write".into(), Tag::Byte(i8::from(*write)))].into();
+                if let Some(cap) = cap {
+                    entry.insert("cap".into(), u128_tag(*cap));
+                }
+                Tag::Compound(entry)
+            })
+            .collect();
+        let machines = shares.machines.iter().map(|&machine| machine as i64).collect();
+        Tag::Compound(
+            [("items".into(), Tag::List(items)), ("machines".into(), Tag::LongArray(machines)), ("cores".into(), Tag::Int(shares.cores as i32))]
+                .into(),
+        )
+    };
+    let journal = link
+        .journal
+        .iter()
+        .map(|entry| {
+            Tag::Compound(
+                [
+                    ("tick".into(), Tag::Long(entry.tick as i64)),
+                    ("by".into(), Tag::Long(entry.by as i64)),
+                    ("event".into(), Tag::Int(i32::from(entry.event))),
+                    ("item".into(), Tag::Compound(entry.identity.clone())),
+                    ("amount".into(), u128_tag(entry.amount)),
+                ]
+                .into(),
+            )
+        })
+        .collect();
+    [
+        ("id".into(), Tag::Long(link.id as i64)),
+        ("networks".into(), Tag::LongArray(link.networks.iter().map(|&id| id as i64).collect())),
+        ("shares".into(), Tag::List(link.shares.iter().map(shares).collect())),
+        ("cut".into(), Tag::Byte(i8::from(link.cut))),
+        ("journal".into(), Tag::List(journal)),
+    ]
+    .into()
+}
+
+fn decode_link(compound: &Compound) -> Result<LinkRecord, AttachmentError> {
+    let networks = match get(compound, "networks")? {
+        Tag::LongArray(v) if v.len() == 2 => [v[0] as u64, v[1] as u64],
+        _ => return Err(AttachmentError::Decode),
+    };
+    let byte = |compound: &Compound, key: &str| matches!(compound.get(&key.into()), Some(Tag::Byte(1)));
+    let shares = list(compound, "shares")?
+        .iter()
+        .map(|tag| {
+            let shares = compound_of(tag)?;
+            let items = list(shares, "items")?
+                .iter()
+                .map(|item| {
+                    let item = compound_of(item)?;
+                    let cap = item.get(&"cap".into()).map(tag_u128).transpose()?;
+                    Ok((compound_of(get(item, "item")?)?.clone(), byte(item, "write"), cap))
+                })
+                .collect::<Result<Vec<_>, AttachmentError>>()?;
+            let machines = match shares.get(&"machines".into()) {
+                Some(Tag::LongArray(v)) => v.iter().map(|&id| id as u64).collect(),
+                _ => Vec::new(),
+            };
+            Ok(SharesRecord { items, machines, cores: int(shares, "cores")?.max(0) as u32 })
+        })
+        .collect::<Result<Vec<_>, AttachmentError>>()?;
+    let [first, second]: [SharesRecord; 2] = shares.try_into().map_err(|_| AttachmentError::Decode)?;
+    let journal = list(compound, "journal")?
+        .iter()
+        .map(|tag| {
+            let entry = compound_of(tag)?;
+            Ok(EntryRecord {
+                tick: long(entry, "tick")? as u64,
+                by: long(entry, "by")? as u64,
+                event: int(entry, "event")?.clamp(0, 2) as u8,
+                identity: compound_of(get(entry, "item")?)?.clone(),
+                amount: tag_u128(get(entry, "amount")?)?,
+            })
+        })
+        .collect::<Result<Vec<_>, AttachmentError>>()?;
+    Ok(LinkRecord { id: long(compound, "id")? as u64, networks, shares: [first, second], cut: byte(compound, "cut"), journal })
 }
 
 /// Ce qui attend de tomber au sol : un support, un serveur avec ses supports ou ses pièces, une
@@ -339,6 +519,8 @@ impl SavedLevel {
             next_device: state.next_device,
             next_network: state.next_network,
             drops: drops.iter().map(|(pos, drop)| (*pos, DropRecord::of(drop, items))).collect(),
+            links: state.links.iter().map(|(id, link)| LinkRecord::of(*id, link, items)).collect(),
+            next_link: state.next_link,
             orders: state
                 .orders
                 .iter()
@@ -449,12 +631,15 @@ impl SavedLevel {
                     .collect(),
             })
             .collect();
+        let links = self.links.into_iter().map(|link| link.restore(host, items)).collect();
         let state = EngineState {
             cables: self.cables,
             devices,
             next_device: self.next_device,
             next_network: self.next_network,
             orders,
+            links,
+            next_link: self.next_link,
         };
         let drops = self.drops.into_iter().map(|(pos, record)| (pos, record.restore(host, items))).collect();
         (state, drops)
@@ -688,6 +873,7 @@ pub fn server_code(kind: ServerKind) -> i32 {
         ServerKind::Compute => 2,
         ServerKind::Ups(Tier::One) => 3,
         ServerKind::Ups(_) => 4,
+        ServerKind::Network => 5,
     }
 }
 
@@ -698,6 +884,7 @@ pub fn server_of(code: i32) -> Option<ServerKind> {
         2 => Some(ServerKind::Compute),
         3 => Some(ServerKind::Ups(Tier::One)),
         4 => Some(ServerKind::Ups(Tier::Two)),
+        5 => Some(ServerKind::Network),
         _ => None,
     }
 }
@@ -990,8 +1177,10 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
         .collect();
     let orders = level.orders.iter().map(|order| Tag::Compound(encode_order(order))).collect();
     Ok([
-        ("version".into(), Tag::Int(5)),
+        ("version".into(), Tag::Int(6)),
         ("orders".into(), Tag::List(orders)),
+        ("links".into(), Tag::List(level.links.iter().map(|link| Tag::Compound(encode_link(link))).collect())),
+        ("next_link".into(), Tag::Long(level.next_link as i64)),
         ("cables".into(), Tag::List(cables)),
         ("devices".into(), Tag::List(devices)),
         ("next_device".into(), Tag::Long(level.next_device as i64)),
@@ -1007,7 +1196,7 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
     }
     // Version 1 : sans baies ni serveurs ; 2 : sans ports ; 3 : sans fibre, switch ni faisceau ;
     // 4 : sans autocraft. Elles se relisent telles quelles.
-    if !matches!(int(compound, "version")?, 1..=5) {
+    if !matches!(int(compound, "version")?, 1..=6) {
         return Err(AttachmentError::Decode);
     }
     let cables = list(compound, "cables")?.iter().map(|tag| decode_cable(compound_of(tag)?)).collect::<Result<_, _>>()?;
@@ -1086,5 +1275,7 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
         next_network: long(compound, "next_network")? as u64,
         drops,
         orders: list(compound, "orders")?.iter().map(|order| decode_order(compound_of(order)?)).collect::<Result<_, _>>()?,
+        links: list(compound, "links")?.iter().map(|link| decode_link(compound_of(link)?)).collect::<Result<_, _>>()?,
+        next_link: long(compound, "next_link").map_or(1, |next| next as u64),
     })
 }

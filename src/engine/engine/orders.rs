@@ -460,10 +460,12 @@ impl Engine {
         }
     }
 
+    /// Les programmes des machines du réseau, et de celles que lui prêtent ses amis.
     fn programs_of(&self, network: usize) -> Vec<Program> {
         let mut programs: Vec<Program> = Vec::new();
+        let shared = self.shared_machines(network);
         for id in self.craft.fabricators.iter().chain(&self.craft.automates) {
-            if self.topology.network_index(*id) != Some(network) {
+            if self.topology.network_index(*id) != Some(network) && !shared.contains(id) {
                 continue;
             }
             for program in self.devices.get(id).into_iter().flat_map(|device| device.programs.iter().flatten()) {
@@ -547,16 +549,10 @@ impl Engine {
         stock
     }
 
-    /// Ce que le réseau peut sortir de cet objet maintenant : sur les supports alimentés.
+    /// Ce que le réseau peut sortir de cet objet maintenant : sur ses supports alimentés, et
+    /// chez les amis qui le partagent.
     pub(super) fn available_in(&self, network: usize, key: ResourceKey) -> u128 {
-        self.holders
-            .of(key)
-            .filter(|slot| self.topology.network_index(slot.device) == Some(network))
-            .filter_map(|slot| {
-                let device = self.devices.get(&slot.device).filter(|device| device.powered)?;
-                Some(device.slots.get(slot.index)?.as_ref()?.amount(key))
-            })
-            .sum()
+        self.amount_own(network, key) + self.shared_amount(network, key)
     }
 
     pub fn plan_status(&self, plan: PlanId) -> Option<&PlanStatus> {
@@ -645,24 +641,10 @@ impl Engine {
     }
 
     /// Sort jusqu'à `max` objets `key` du réseau, selon les règles de sortie (spec 5.2).
+    /// Chez soi d'abord, puis chez les amis qui le partagent.
     fn extract_from(&mut self, network: usize, key: ResourceKey, max: u128) -> u128 {
-        let mut left = max;
-        while left > 0 {
-            let Some(slot) = self.export_source(network, key) else { break };
-            let medium = self.devices.get_mut(&slot.device).and_then(|d| d.slots[slot.index].as_mut()).expect("support choisi");
-            let got = medium.extract(key, left);
-            if medium.amount(key) == 0 {
-                self.holders.remove(key, slot);
-            }
-            if got == 0 {
-                break;
-            }
-            left -= got;
-        }
-        if left < max {
-            self.journal.push(key);
-        }
-        max - left
+        let own = self.extract_own(network, key, max);
+        if own < max { own + self.take_shared(network, key, max - own) } else { own }
     }
 
     // --- Commandes en cours ------------------------------------------------------------------
@@ -925,9 +907,10 @@ impl Engine {
         if !self.devices.get(&order.rack).is_some_and(|rack| rack.powered) {
             return Stall::Unpowered;
         }
-        let fabricator = self.craft.fabricators.iter().any(|machine| {
-            self.topology.network_index(*machine) == Some(network) && self.devices.get(machine).is_some_and(|device| device.powered)
-        });
+        let shared = self.shared_machines(network);
+        let in_reach = |machine: &DeviceId| self.topology.network_index(*machine) == Some(network) || shared.contains(machine);
+        let fabricator =
+            self.craft.fabricators.iter().any(|machine| in_reach(machine) && self.devices.get(machine).is_some_and(|device| device.powered));
         if order.steps.iter().any(OrderStep::unlucky) {
             return Stall::Unlucky;
         }
@@ -937,7 +920,7 @@ impl Engine {
         }
         let automate = |program: &Program| {
             self.craft.automates.iter().any(|machine| {
-                self.topology.network_index(*machine) == Some(network)
+                in_reach(machine)
                     && self.devices.get(machine).is_some_and(|device| device.powered && device.programs.iter().flatten().any(|p| p == program))
             })
         };
@@ -980,7 +963,16 @@ impl Engine {
 
     /// Les cœurs des serveurs de calcul d'un réseau, avec le nombre de lots que chacun envoie
     /// par seconde.
+    /// Les cœurs du réseau, puis ceux que lui prêtent ses amis (les premiers de leurs serveurs).
     fn network_cores(&self, network: usize) -> Vec<(CoreRef, u32)> {
+        let mut cores = self.own_cores(network);
+        for (partner, lent) in self.lent_cores(network) {
+            cores.extend(self.own_cores(partner).into_iter().take(lent as usize));
+        }
+        cores
+    }
+
+    fn own_cores(&self, network: usize) -> Vec<(CoreRef, u32)> {
         let mut cores = Vec::new();
         for &rack in &self.craft.computes {
             if self.topology.network_index(rack) != Some(network) {
@@ -1007,15 +999,15 @@ impl Engine {
     /// Les fabricateurs et les cœurs libres d'un réseau, calculés une fois par tick.
     fn free_of(&self, network: usize) -> Free {
         let now = self.ticks;
+        // Les machines du réseau, puis celles que prêtent ses amis.
+        let shared = self.shared_machines(network);
+        let in_reach = |id: &DeviceId| self.topology.network_index(*id) == Some(network) || shared.contains(id);
         let machines = self
             .craft
             .fabricators
             .iter()
             .copied()
-            .filter(|id| {
-                self.topology.network_index(*id) == Some(network)
-                    && self.devices.get(id).is_some_and(|device| device.powered && device.lot.is_none())
-            })
+            .filter(|id| in_reach(id) && self.devices.get(id).is_some_and(|device| device.powered && device.lot.is_none()))
             .collect();
         let mut cores: Vec<CoreRef> = self
             .network_cores(network)
@@ -1031,7 +1023,7 @@ impl Engine {
             .iter()
             .copied()
             .filter(|id| {
-                self.topology.network_index(*id) == Some(network)
+                in_reach(id)
                     && self.devices.get(id).is_some_and(|device| {
                         device.powered && device.lot.is_none() && device.automate.as_ref().is_some_and(|config| config.push.is_some())
                     })
@@ -1066,6 +1058,13 @@ impl Engine {
                     free.insert(network, self.free_of(network));
                 }
                 let pool = free.get_mut(&network).expect("calculé");
+                // Une machine ou un cœur prêté a pu servir l'autre réseau du lien ce tick-ci.
+                while pool.cores.last().is_some_and(|core| self.craft.busy_cores.contains(core)) {
+                    pool.cores.pop();
+                }
+                while pool.machines.front().is_some_and(|machine| self.devices.get(machine).is_none_or(|device| device.lot.is_some())) {
+                    pool.machines.pop_front();
+                }
                 let Some(core) = pool.cores.last().copied() else { return sent };
                 let launched = match program.kind() {
                     ProgramKind::Craft => {
@@ -1078,7 +1077,9 @@ impl Engine {
                             .automates
                             .iter()
                             .copied()
-                            .filter(|machine| self.devices.get(machine).is_some_and(|device| device.programs.iter().flatten().any(|p| *p == program)))
+                            .filter(|machine| {
+                                self.devices.get(machine).is_some_and(|device| device.lot.is_none() && device.programs.iter().flatten().any(|p| *p == program))
+                            })
                             .collect();
                         let mut launched = false;
                         for machine in holders {
@@ -1278,6 +1279,7 @@ impl Engine {
     fn finish_machine_lot(&mut self, id: TransferId) {
         let Some(lot) = self.craft.lots.remove(&id) else { return };
         self.release_lot(id, &lot);
+        self.note_crafted(lot.machine, lot.rack, &lot.outputs);
         let now = self.ticks;
         let Some(order) = self.craft.orders.get_mut(&lot.order) else { return };
         let step = &mut order.steps[lot.step];
@@ -1339,7 +1341,13 @@ impl Engine {
             let (machine, rack) = (lot.machine, lot.rack);
             let powered = |device: DeviceId| self.devices.get(&device).is_some_and(|device| device.powered);
             let network = self.topology.network_index(machine);
-            let should = powered(machine) && powered(rack) && network.is_some() && network == self.topology.network_index(rack);
+            let rack_network = self.topology.network_index(rack);
+            // Une machine prêtée par un ami travaille pour la baie de l'autre réseau du lien.
+            let reached = match (network, rack_network) {
+                (Some(a), Some(b)) => a == b || self.linked(a, b),
+                _ => false,
+            };
+            let should = powered(machine) && powered(rack) && reached;
             if should == lot.working {
                 continue;
             }
@@ -1392,6 +1400,7 @@ impl Engine {
             }
             let lot = self.craft.lots.remove(&id).expect("listé");
             self.release_lot(id, &lot);
+            self.note_crafted(lot.machine, lot.rack, &lot.outputs);
             let order = self.craft.orders.get_mut(&lot.order).expect("un lot a sa commande");
             for (key, amount) in lot.outputs {
                 *order.held.entry(key).or_insert(0) += amount;
@@ -1400,6 +1409,15 @@ impl Engine {
             order.progress = now;
         }
         changed
+    }
+
+    /// Les réseaux de la machine et de la baie de chaque lot.
+    pub(super) fn lot_networks(&self) -> Vec<(usize, usize)> {
+        self.craft
+            .lots
+            .values()
+            .filter_map(|lot| Some((self.topology.network_index(lot.machine)?, self.topology.network_index(lot.rack)?)))
+            .collect()
     }
 
     /// Pour le partage de la bande passante : (lot, fabricateur, baie, demande).
