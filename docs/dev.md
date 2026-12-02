@@ -116,3 +116,29 @@ Fermé le 2 décembre 2026 : les sept étapes ci-dessous sont faites, et la port
 7. **Recettes** (fait) : tous les objets sauf l'onduleur créatif, et les deux kits d'amélioration des supports. Vérifié en jeu à l'établi : une recette en forme (la baie), un kit, puis une disquette pleine passée au niveau 2 avec son contenu.
 
 API d'Horizon à utiliser (lue dans la doc du fork) : `block_container` + `menu`, `BlockEntityPart::screen` / `screen_draw` / `screen_click` / `menu_button` / `menu_quick_move`, les hooks globaux `screen_*_pre` pour la grille et le clavier, `payload_handlers()` pour les paquets (pas de codec `ItemStack` : on passe par le NBT réseau).
+
+## Jalon 2 : plan
+
+Porte : zéro duplication ni perte d'objet en fuzzing. Ordre de travail, du plus risqué au plus sûr :
+
+1. **Moteur de l'autocraft** (fait ; spec 7 et 8) :
+   - programmes et calcul du plan dans `src/engine/craft.rs`, en Rust pur ;
+   - commandes, lots et ordonnanceur dans `src/engine/engine/orders.rs`.
+   
+   Le plan se calcule sur un worker en jeu, avec 250 ms au plus. Au lancement, les ingrédients passent d'un coup dans la RAM d'un serveur de calcul. Les cœurs envoient des lots aux fabricateurs, qui prennent leur bande passante comme une machine. À la fin, tout ce que la commande garde retourne au stock.
+   
+   Le moteur tient le compte des crafts (`Engine::crafted`). Le test aléatoire de `tests/craft.rs` vérifie qu'à tout moment, supports + commandes = départ + produits − consommés. Il le fait en lançant et en annulant des commandes, en cassant des fabricateurs, en coupant l'énergie et le réseau, et en cassant la baie.
+   
+   Sauvegarde au format 5 : pièces des serveurs de calcul, clés des fabricateurs et commandes, les lots repliés dans leur commande.
+2. **Objets et blocs** :
+   - clé USB, processeurs, barrettes de RAM ;
+   - serveur de calcul ;
+   - fabricateur et son écran de clés ;
+   - pièces dans l'écran de la baie ;
+   - leurs recettes.
+3. **PC, onglet programmes** : écrire une recette d'établi sur une clé USB vierge.
+4. **PC, onglet craft** : demander N objets, voir le plan ou les manques, confirmer ; suivre et annuler les commandes. Filtre « fabricable » dans le stock.
+5. **Automate et crafts à probabilité** : programmes de traitement pour les machines d'autres mods.
+6. **Planificateur** : règles « quand … alors … ».
+7. **Port de sortie** : commander ce qui manque pour tenir un niveau.
+8. **Porte** : fuzzing de bout en bout et benchmark avec des commandes.

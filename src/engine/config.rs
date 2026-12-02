@@ -9,6 +9,7 @@
 use std::collections::HashSet;
 
 use crate::balance::{Balance, Machine, Power, Tier};
+use crate::craft::{Processor, RamStick};
 use crate::medium::MediumFamily;
 
 /// Une valeur lue dans un fichier.
@@ -94,6 +95,26 @@ fn family_key(family: MediumFamily) -> &'static str {
     }
 }
 
+fn processor_key(processor: Processor) -> &'static str {
+    match processor {
+        Processor::Basic => "basic",
+        Processor::Standard => "standard",
+        Processor::Advanced => "advanced",
+        Processor::Pro => "pro",
+        Processor::Server => "server",
+        Processor::Endgame => "endgame",
+    }
+}
+
+fn ram_key(stick: RamStick) -> &'static str {
+    match stick {
+        RamStick::Mb512 => "mb_512",
+        RamStick::Gb2 => "gb_2",
+        RamStick::Gb8 => "gb_8",
+        RamStick::Gb32 => "gb_32",
+    }
+}
+
 /// Le commentaire de chaque groupe de clés, dans le fichier par défaut.
 const SECTIONS: &[(&str, &str)] = &[
     ("copper", "Câble cuivre : bande passante en Mo/s, longueur max en blocs depuis l'origine la plus proche."),
@@ -112,6 +133,13 @@ const SECTIONS: &[(&str, &str)] = &[
     ("rack", "Baie : consommation en FE par tick."),
     ("large_rack", "Grande baie : consommation en FE par tick."),
     ("port", "Ports d'entrée et de sortie : bande passante et vitesse par niveau, puis leur consommation."),
+    (
+        "fabricator",
+        "Fabricateurs : bande passante prise quand ils travaillent (Mo/s) et vitesse en crafts par\n# seconde, par niveau, puis leur consommation.",
+    ),
+    ("processor", "Processeurs des serveurs de calcul : cœurs, et lots qu'un cœur envoie par seconde."),
+    ("ram", "Barrettes de RAM : capacité en Mo (1 objet en cours de commande = 1 Mo)."),
+    ("order", "Commandes : secondes sans progrès avant qu'une commande passe en « bloqué »."),
     ("energy", "Tampon d'énergie de chaque appareil, en FE : les tampons d'un réseau forment sa réserve."),
 ];
 
@@ -169,6 +197,11 @@ impl Balance {
             large_rack_power,
             port_machines,
             port_power,
+            fabricator_machines,
+            fabricator_power,
+            processors,
+            ram,
+            order_stall_seconds,
         } = self;
         let mut fields = Vec::new();
         for (tier, copper) in Tier::ALL.into_iter().zip(copper) {
@@ -201,6 +234,19 @@ impl Balance {
             fields.extend(machine(&format!("port.{}", tier_key(tier)), port));
         }
         fields.extend(power("port", port_power));
+        for (tier, fabricator) in Tier::ALL.into_iter().zip(fabricator_machines) {
+            fields.extend(machine(&format!("fabricator.{}", tier_key(tier)), fabricator));
+        }
+        fields.extend(power("fabricator", fabricator_power));
+        for (processor, tier) in Processor::ALL.into_iter().zip(processors) {
+            let prefix = format!("processor.{}", processor_key(processor));
+            fields.push(field(format!("{prefix}.cores"), Number::U32(&mut tier.cores), 1));
+            fields.push(field(format!("{prefix}.lots_per_second"), Number::U32(&mut tier.lots_per_second), 1));
+        }
+        for (stick, capacity) in RamStick::ALL.into_iter().zip(ram) {
+            fields.push(field(format!("ram.{}.capacity", ram_key(stick)), Number::U128(capacity), 1));
+        }
+        fields.push(field("order.stall_seconds".into(), Number::U64(order_stall_seconds), 1));
         fields.push(field("energy.buffer".into(), Number::U64(energy_buffer), 1));
         fields
     }

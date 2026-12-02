@@ -2,12 +2,14 @@
 //!
 //! La couche de jeu l'écrit avec ses Attachments et traduit chaque [`ResourceKey`], qui ne vaut
 //! que pour la session, en identité d'objet durable. Les transferts en cours ne sont pas
-//! sauvegardés : ce qui n'a pas encore bougé est resté dans sa source, rien ne se perd.
+//! sauvegardés : ce qui n'a pas encore bougé est resté dans sa source, rien ne se perd. Les lots
+//! de l'autocraft sont repliés dans leur commande : ce qu'ils portent revient dans sa RAM.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::balance::{Balance, Tier};
-use crate::engine::{Device, Engine, CREATIVE_ENERGY};
+use crate::craft::{Part, Program};
+use crate::engine::{Device, Engine, Order, OrderId, OrderState, CREATIVE_ENERGY};
 use crate::medium::{Medium, MediumFamily, ServerKind};
 use crate::port::{PortFilter, Side};
 use crate::resource::ResourceKey;
@@ -21,6 +23,24 @@ pub struct EngineState {
     pub next_device: u64,
     /// Prochain identifiant de réseau.
     pub next_network: u64,
+    /// Les commandes de l'autocraft.
+    pub orders: Vec<SavedOrder>,
+}
+
+/// Une commande sauvegardée, ses lots repliés.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedOrder {
+    pub id: OrderId,
+    pub target: (ResourceKey, u128),
+    /// La baie et l'emplacement de son serveur de calcul.
+    pub rack: DeviceId,
+    pub server: usize,
+    pub ram: u128,
+    /// Ce que sa RAM garde.
+    pub held: Vec<(ResourceKey, u128)>,
+    /// Chaque programme et ses exécutions pas encore faites.
+    pub steps: Vec<(Program, u128)>,
+    pub cancelled: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +56,10 @@ pub struct SavedDevice {
     pub servers: Vec<Option<ServerKind>>,
     /// Le côté et le filtre d'un port.
     pub port: Option<SavedPort>,
+    /// Les pièces des serveurs de calcul d'une baie, à leur place.
+    pub parts: Vec<Option<Part>>,
+    /// Les programmes des clés USB d'un fabricateur.
+    pub programs: Vec<Option<Program>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,6 +95,10 @@ pub enum StateError {
     /// Un appareil avec plus de supports que d'emplacements. Les supports en trop sont rendus
     /// dans l'erreur pour que la couche de jeu les fasse tomber au sol plutôt que de les perdre.
     TooManySlots(DeviceId, Vec<SavedMedium>),
+    /// Des pièces ou des programmes sans place : rendus de même.
+    TooManyParts(DeviceId, Vec<Part>, Vec<Program>),
+    /// Une commande dont le serveur de calcul n'existe plus : ce qu'elle gardait est rendu.
+    OrphanOrder(OrderId, Vec<(ResourceKey, u128)>),
 }
 
 impl Engine {
@@ -95,10 +123,29 @@ impl Engine {
                     slots: device.slots().iter().map(|slot| slot.as_ref().map(SavedMedium::of)).collect(),
                     servers: device.servers().to_vec(),
                     port: device.port().map(|port| SavedPort { face: port.face(), filter: port.filter().clone() }),
+                    parts: device.parts().to_vec(),
+                    programs: device.programs().to_vec(),
                 })
                 .collect(),
             next_device,
             next_network,
+            orders: self
+                .saved_orders()
+                .into_iter()
+                .map(|(id, order)| {
+                    let (rack, server) = order.server();
+                    SavedOrder {
+                        id,
+                        target: order.target(),
+                        rack,
+                        server,
+                        ram: order.ram(),
+                        held: order.held().collect(),
+                        steps: order.steps().iter().map(|step| (step.program.clone(), step.waiting)).collect(),
+                        cancelled: order.state() == OrderState::Cancelled,
+                    }
+                })
+                .collect(),
         }
     }
 
@@ -151,11 +198,30 @@ impl Engine {
             if let Some(port) = saved.port {
                 device = device.with_port(port.face, port.filter);
             }
+            let (device, extra_parts, extra_programs) = device.with_craft(saved.parts, saved.programs);
+            if !extra_parts.is_empty() || !extra_programs.is_empty() {
+                return Err(StateError::TooManyParts(saved.id, extra_parts, extra_programs));
+            }
             devices.insert(saved.id, device);
+        }
+        for order in &state.orders {
+            let compute = devices
+                .get(&order.rack)
+                .and_then(|rack| rack.servers().get(order.server).copied().flatten())
+                == Some(crate::medium::ServerKind::Compute);
+            if !compute {
+                return Err(StateError::OrphanOrder(order.id, order.held.clone()));
+            }
         }
         let cables: HashMap<Pos, CableKind> = state.cables.into_iter().collect();
         let used_networks = devices.values().filter_map(Device::network_id).map(|id| id.0 + 1).max();
         let next_network = state.next_network.max(used_networks.unwrap_or(1));
-        Ok(Engine::restored(balance, cables, devices, occupied, next_device.max(1), next_network))
+        let mut engine = Engine::restored(balance, cables, devices, occupied, next_device.max(1), next_network);
+        for order in state.orders {
+            let held: BTreeMap<ResourceKey, u128> = order.held.into_iter().filter(|(_, amount)| *amount > 0).collect();
+            let restored = Order::restored(order.target, order.rack, order.server, order.ram, held, order.steps, order.cancelled, 0);
+            engine.restore_order(order.id, restored);
+        }
+        Ok(engine)
     }
 }

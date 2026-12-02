@@ -2,6 +2,7 @@
 //!
 //! Chaque champ deviendra une clé de `config/nexus/balance.toml` (voir `docs/conception.md`).
 
+use crate::craft::{Processor, RamStick};
 use crate::medium::{MediumFamily, SERVER_SLOT_MEDIA};
 use crate::topology::DeviceKind;
 
@@ -91,6 +92,14 @@ pub struct Machine {
     pub speed: u64,
 }
 
+/// Un processeur : ses cœurs mènent chacun un lot à la fois (spec 7.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProcessorTier {
+    pub cores: u32,
+    /// Lots qu'un cœur envoie par seconde, au plus.
+    pub lots_per_second: u32,
+}
+
 /// Consommation d'un appareil, en FE par tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Power {
@@ -125,6 +134,15 @@ pub struct Balance {
     /// Ports d'entrée et de sortie, niveaux 1 à 3.
     pub port_machines: [Machine; 3],
     pub port_power: Power,
+    /// Fabricateurs, niveaux 1 à 3 : vitesse en crafts par seconde.
+    pub fabricator_machines: [Machine; 3],
+    pub fabricator_power: Power,
+    /// Processeurs, dans l'ordre de [`Processor::ALL`].
+    pub processors: [ProcessorTier; 6],
+    /// Barrettes de RAM, en Mo (1 objet = 1 Mo), dans l'ordre de [`RamStick::ALL`].
+    pub ram: [u128; 4],
+    /// Secondes sans progrès avant qu'une commande passe en « bloqué » (spec 7.6).
+    pub order_stall_seconds: u64,
 }
 
 impl Balance {
@@ -145,6 +163,15 @@ impl Balance {
         self.media[family.index()][tier.index()]
     }
 
+    pub fn processor(&self, processor: Processor) -> ProcessorTier {
+        self.processors[processor.index()]
+    }
+
+    /// La capacité d'une barrette, en Mo.
+    pub fn ram(&self, stick: RamStick) -> u128 {
+        self.ram[stick.index()]
+    }
+
     pub fn power(&self, kind: DeviceKind) -> Power {
         match kind {
             DeviceKind::DesktopDrive => self.desktop_drive_power,
@@ -154,6 +181,7 @@ impl Balance {
             DeviceKind::CreativeUps => Power { idle: 0, active: 0 },
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => self.port_power,
             DeviceKind::Switch(_) => self.switch_power,
+            DeviceKind::Fabricator(_) => self.fabricator_power,
         }
     }
 
@@ -165,6 +193,7 @@ impl Balance {
             DeviceKind::Pc => Some(self.pc_machine),
             DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::CreativeUps | DeviceKind::Switch(_) => None,
             DeviceKind::ImportPort(tier) | DeviceKind::ExportPort(tier) => Some(self.port_machines[tier.index()]),
+            DeviceKind::Fabricator(tier) => Some(self.fabricator_machines[tier.index()]),
         }
     }
 
@@ -178,7 +207,8 @@ impl Balance {
             | DeviceKind::CreativeUps
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
-            | DeviceKind::Switch(_) => false,
+            | DeviceKind::Switch(_)
+            | DeviceKind::Fabricator(_) => false,
         }
     }
 
@@ -192,7 +222,8 @@ impl Balance {
             | DeviceKind::CreativeUps
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
-            | DeviceKind::Switch(_) => 0,
+            | DeviceKind::Switch(_)
+            | DeviceKind::Fabricator(_) => 0,
         }
     }
 
@@ -205,7 +236,8 @@ impl Balance {
             | DeviceKind::CreativeUps
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
-            | DeviceKind::Switch(_) => 0,
+            | DeviceKind::Switch(_)
+            | DeviceKind::Fabricator(_) => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -249,6 +281,22 @@ impl Default for Balance {
                 Machine { bandwidth: 64, speed: 512 },
             ],
             port_power: Power { idle: 0, active: 4 },
+            fabricator_machines: [
+                Machine { bandwidth: 2, speed: 1 },
+                Machine { bandwidth: 8, speed: 4 },
+                Machine { bandwidth: 32, speed: 16 },
+            ],
+            fabricator_power: Power { idle: 0, active: 16 },
+            processors: [
+                ProcessorTier { cores: 2, lots_per_second: 1 },
+                ProcessorTier { cores: 4, lots_per_second: 2 },
+                ProcessorTier { cores: 8, lots_per_second: 2 },
+                ProcessorTier { cores: 16, lots_per_second: 4 },
+                ProcessorTier { cores: 64, lots_per_second: 4 },
+                ProcessorTier { cores: 256, lots_per_second: 8 },
+            ],
+            ram: [512, 2_048, 8_192, 32_768],
+            order_stall_seconds: 30,
         }
     }
 }

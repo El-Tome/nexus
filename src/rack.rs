@@ -114,6 +114,7 @@ fn server_code(kind: Option<ServerKind>) -> i32 {
         None => 0,
         Some(ServerKind::Storage) => 1,
         Some(ServerKind::AdvancedStorage) => 2,
+        Some(ServerKind::Compute) => 3,
     }
 }
 
@@ -121,6 +122,7 @@ fn server_of(code: i32) -> Option<ServerKind> {
     match code {
         1 => Some(ServerKind::Storage),
         2 => Some(ServerKind::AdvancedStorage),
+        3 => Some(ServerKind::Compute),
         _ => None,
     }
 }
@@ -172,7 +174,7 @@ pub fn draw(layout: Layout, host: &dyn Host, draw: &mut dyn DrawContext, origin:
         let cell = at(layout.server_cell(server));
         slot_frame(draw, cell);
         let kind = server_of(data.get(server).copied().unwrap_or(0));
-        if let Some(stack) = kind.and_then(|kind| items::server_stack(host, kind, &[])) {
+        if let Some(stack) = kind.and_then(|kind| items::server_stack(host, kind, &[], &[])) {
             draw.item_stack(&stack, [cell[0] + 1.0, cell[1] + 1.0], 16.0);
         }
         let places = kind.map_or(0, ServerKind::media);
@@ -208,7 +210,7 @@ pub fn tooltip(layout: Layout, data: &[i32], at: [f32; 2], name: impl Fn(&ItemSt
         }
         Some(RackAction::Server(index)) => {
             let Some(kind) = server_of(data.get(index).copied().unwrap_or(0)) else { return Vec::new() };
-            items::server_stack(host, kind, &[]).map(|stack| vec![name(&stack)]).unwrap_or_default()
+            items::server_stack(host, kind, &[], &[]).map(|stack| vec![name(&stack)]).unwrap_or_default()
         }
         None => Vec::new(),
     }

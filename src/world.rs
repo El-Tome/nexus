@@ -13,7 +13,7 @@ use mod_api::{
 };
 use nexus_engine::{
     CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode,
-    PortFilter, Pos, ResourceKey, Side, Tier,
+    PortFilter, Pos, ResourceKey, ServerKind, Side, Tier,
 };
 
 use crate::config::BalanceConfig;
@@ -241,7 +241,11 @@ impl Level {
                 self.ports_dirty |= matches!(change, Change::Removed(Element::Port(..)));
                 if let Some(removed) = self.engine.device_at(pos).and_then(|id| self.engine.remove_device(id)) {
                     self.drops.extend(removed.media.into_iter().map(|medium| (pos, Drop::Medium(medium))));
-                    self.drops.extend(removed.servers.into_iter().map(|(kind, media)| (pos, Drop::Server(kind, media))));
+                    self.drops.extend(
+                        removed.servers.into_iter().map(|server| (pos, Drop::Server(server.kind, server.media, server.parts))),
+                    );
+                    self.drops.extend(removed.programs.into_iter().map(|program| (pos, Drop::Key(Some(program)))));
+                    self.drops.extend(removed.loose.into_iter().map(|(key, amount)| (pos, Drop::Items(key, amount))));
                 }
             }
         }
@@ -256,14 +260,27 @@ impl Level {
         }
         let Some(level) = host.level(host.dimension()) else { return };
         let pending = std::mem::take(&mut self.drops);
+        // Des objets en vrac tombent par piles : au plus 64 piles par tick, le reste au suivant.
+        let mut stacks_left = 64;
         for (pos, drop) in pending {
-            let record = DropRecord::of(&drop, &self.items);
-            let spawned = items::drop_stack(host_ref(host), &record).and_then(|stack| {
-                let (x, y, z) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5, f64::from(pos.z) + 0.5);
-                level.spawn_item(host, x, y, z, stack, 10).ok().flatten()
-            });
-            if spawned.is_none() {
-                self.drops.push((pos, drop));
+            let mut drop = drop;
+            loop {
+                let record = DropRecord::of(&drop, &self.items);
+                let stack = if stacks_left > 0 { items::drop_stack(host_ref(host), &record) } else { None };
+                let count = stack.as_ref().map_or(0, |stack| u128::from(stack.count()));
+                let spawned = stack.and_then(|stack| {
+                    let (x, y, z) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5, f64::from(pos.z) + 0.5);
+                    level.spawn_item(host, x, y, z, stack, 10).ok().flatten()
+                });
+                if spawned.is_none() {
+                    self.drops.push((pos, drop));
+                    break;
+                }
+                stacks_left -= 1;
+                match drop {
+                    Drop::Items(key, amount) if amount > count => drop = Drop::Items(key, amount - count),
+                    _ => break,
+                }
             }
         }
         self.dirty = true;
@@ -593,8 +610,8 @@ impl World {
                         let id = level.engine.device_at(pos)?;
                         let drop = match action {
                             RackAction::Server(index) => {
-                                let (kind, media) = level.engine.take_server(id, index)?;
-                                Drop::Server(kind, media)
+                                let server = level.engine.take_server(id, index)?;
+                                Drop::Server(server.kind, server.media, server.parts)
                             }
                             RackAction::Medium(index) => Drop::Medium(level.engine.take_medium(id, index)?),
                         };
@@ -609,8 +626,12 @@ impl World {
                     None => self.with_level(dimension, |level| {
                         if let Some(id) = level.engine.device_at(pos) {
                             let back = match (action, drop) {
-                                (RackAction::Server(index), Drop::Server(kind, media)) => {
-                                    level.engine.insert_server(id, index, kind, media).is_ok()
+                                (RackAction::Server(index), Drop::Server(kind, media, parts)) => {
+                                    if kind == ServerKind::Compute {
+                                        level.engine.insert_compute_server(id, index, parts).is_ok()
+                                    } else {
+                                        level.engine.insert_server(id, index, kind, media).is_ok()
+                                    }
                                 }
                                 (RackAction::Medium(index), Drop::Medium(medium)) => {
                                     level.engine.insert_medium(id, index, medium).is_ok()
@@ -641,6 +662,7 @@ impl World {
         let host_view = host_ref(host);
         if let Some(kind) = items::server_kind(host_view, stack) {
             let records = items::server_media(stack);
+            let parts = items::server_parts(stack);
             return self
                 .with_level(dimension, |level| {
                     let id = level.engine.device_at(pos)?;
@@ -650,8 +672,12 @@ impl World {
                         Some(RackAction::Medium(_)) => return None,
                         None => servers.iter().position(Option::is_none)?,
                     };
-                    let media = records.into_iter().map(|record| record.map(|record| record.restore(host_view, &mut level.items))).collect();
-                    level.engine.insert_server(id, index, kind, media).ok()?;
+                    if kind == ServerKind::Compute {
+                        level.engine.insert_compute_server(id, index, parts).ok()?;
+                    } else {
+                        let media = records.into_iter().map(|record| record.map(|record| record.restore(host_view, &mut level.items))).collect();
+                        level.engine.insert_server(id, index, kind, media).ok()?;
+                    }
                     level.mark_dirty();
                     Some(())
                 })

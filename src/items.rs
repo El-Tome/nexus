@@ -1,9 +1,9 @@
 //! Identité durable des objets, et supports (disquettes, CD…) en tant qu'objets du jeu.
 
 use mod_api::{Compound, Host, Identifier, ItemResource, ItemStack, Tag};
-use nexus_engine::{Interner, MediumFamily, ResourceKey, ServerKind, Tier};
+use nexus_engine::{Interner, MediumFamily, Part, ResourceKey, ServerKind, Tier};
 
-use crate::persist::{self, DropRecord, MediumRecord};
+use crate::persist::{self, DropRecord, MediumRecord, ProgramRecord};
 
 /// Les types d'objets que le réseau a vus : une clé de session et l'objet sérialisé, qui est
 /// son identité durable (objet + composants).
@@ -135,7 +135,50 @@ fn server_id(kind: ServerKind) -> &'static str {
     match kind {
         ServerKind::Storage => "nexus:storage_server",
         ServerKind::AdvancedStorage => "nexus:advanced_storage_server",
+        ServerKind::Compute => "nexus:compute_server",
     }
+}
+
+/// La pile d'un objet par son identifiant (`nexus:usb_key`).
+fn stack_of(host: &dyn Host, id: &str) -> Option<ItemStack> {
+    ItemStack::new(host.item_key(&Identifier::parse(id).ok()?)?, 1)
+}
+
+/// Ajoute `data` sous `name` dans les données personnalisées de la pile.
+fn with_data(mut stack: ItemStack, name: &str, data: Tag) -> Option<ItemStack> {
+    let data: Compound = [(name.into(), data)].into();
+    let patch: Compound = [("minecraft:custom_data".into(), Tag::Compound(data))].into();
+    stack.apply_components(&patch).ok()?;
+    Some(stack)
+}
+
+/// Les données personnalisées `name` d'une pile.
+fn data_of(stack: &ItemStack, name: &str) -> Option<Tag> {
+    let patch = stack.components()?.as_nbt();
+    let Some(Tag::Compound(data)) = patch.get(&"minecraft:custom_data".into()) else { return None };
+    data.get(&name.into()).cloned()
+}
+
+/// Les pièces d'un serveur de calcul (vide pour un serveur neuf).
+pub fn server_parts(stack: &ItemStack) -> Vec<Option<Part>> {
+    data_of(stack, "nexus_parts").and_then(|tag| persist::decode_parts(&tag).ok()).unwrap_or_default()
+}
+
+/// L'objet du jeu d'une clé USB, avec son programme ou vierge.
+pub fn key_stack(host: &dyn Host, program: Option<&ProgramRecord>) -> Option<ItemStack> {
+    let stack = stack_of(host, "nexus:usb_key")?;
+    match program {
+        Some(program) => with_data(stack, "nexus_program", Tag::Compound(persist::encode_program(program))),
+        None => Some(stack),
+    }
+}
+
+/// Une pile d'objets d'une identité durable : au plus une pile pleine.
+pub fn items_stack(host: &dyn Host, identity: &Compound, count: u128) -> Option<ItemStack> {
+    let mut stack = ItemStack::from_nbt(host, identity)?;
+    let max = host.max_stack_size(stack.item()).unwrap_or(64).max(1);
+    stack.set_count(u32::try_from(count).unwrap_or(u32::MAX).min(max)).ok()?;
+    Some(stack)
 }
 
 /// Le serveur que cette pile représente, si c'en est un.
@@ -154,22 +197,25 @@ pub fn server_media(stack: &ItemStack) -> Vec<Option<MediumRecord>> {
     data.get(&"nexus_server".into()).and_then(|media| persist::decode_server_media(media).ok()).unwrap_or_default()
 }
 
-/// L'objet du jeu d'un serveur qui porte ces supports.
-pub fn server_stack(host: &dyn Host, kind: ServerKind, media: &[Option<MediumRecord>]) -> Option<ItemStack> {
-    let id = Identifier::parse(server_id(kind)).ok()?;
-    let mut stack = ItemStack::new(host.item_key(&id)?, 1)?;
+/// L'objet du jeu d'un serveur qui porte ces supports, ou ces pièces pour un serveur de calcul.
+pub fn server_stack(host: &dyn Host, kind: ServerKind, media: &[Option<MediumRecord>], parts: &[Option<Part>]) -> Option<ItemStack> {
+    let mut stack = stack_of(host, server_id(kind))?;
     if media.iter().any(Option::is_some) {
-        let data: Compound = [("nexus_server".into(), persist::encode_server_media(media))].into();
-        let patch: Compound = [("minecraft:custom_data".into(), Tag::Compound(data))].into();
-        stack.apply_components(&patch).ok()?;
+        stack = with_data(stack, "nexus_server", persist::encode_server_media(media))?;
+    }
+    if parts.iter().any(Option::is_some) {
+        stack = with_data(stack, "nexus_parts", persist::encode_parts(parts))?;
     }
     Some(stack)
 }
 
-/// L'objet du jeu de ce qu'un appareil cassé rend.
+/// L'objet du jeu de ce qu'un appareil cassé rend. Pour des objets en vrac, une pile au plus :
+/// l'appelant fait tomber le reste ensuite.
 pub fn drop_stack(host: &dyn Host, record: &DropRecord) -> Option<ItemStack> {
     match record {
         DropRecord::Medium(record) => medium_stack(host, record),
-        DropRecord::Server(kind, media) => server_stack(host, *kind, media),
+        DropRecord::Server(kind, media, parts) => server_stack(host, *kind, media, parts),
+        DropRecord::Key(program) => key_stack(host, program.as_ref()),
+        DropRecord::Items(identity, count) => items_stack(host, identity, *count),
     }
 }

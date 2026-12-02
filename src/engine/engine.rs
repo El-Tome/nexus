@@ -13,7 +13,14 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod orders;
+
+pub use orders::{
+    Crafted, FABRICATOR_PROGRAMS, LaunchError, Order, OrderId, OrderState, OrderStep, PlanId, PlanStatus, Stall,
+};
+
 use crate::balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND};
+use crate::craft::{COMPUTE_PARTS, Part, Program};
 use crate::flow::{self, FlowRequest};
 use crate::index::Holders;
 use crate::medium::{Medium, ServerKind, SERVER_SLOT_MEDIA};
@@ -169,6 +176,13 @@ pub struct Device {
     burst_tick: u64,
     /// Le côté, le filtre et la cadence d'un port ; `None` pour les autres appareils.
     port: Option<Box<Port>>,
+    /// Les pièces des serveurs de calcul d'une baie : [`COMPUTE_PARTS`] places par emplacement
+    /// de serveur ; vide pour les autres appareils.
+    parts: Vec<Option<Part>>,
+    /// Les programmes des clés USB d'un fabricateur, par emplacement.
+    programs: Vec<Option<Program>>,
+    /// Le lot qu'exécute un fabricateur.
+    lot: Option<TransferId>,
 }
 
 impl Device {
@@ -195,7 +209,45 @@ impl Device {
             burst: FULL_BURST,
             burst_tick: 0,
             port: kind.is_port().then(|| Box::new(Port::new(Side::Down, PortFilter::default()))),
+            parts: vec![None; servers_len(kind) * COMPUTE_PARTS],
+            programs: vec![None; orders::keeps_programs(kind)],
+            lot: None,
         }
+    }
+
+    /// Avec les pièces de ses serveurs de calcul et ses programmes sauvegardés. Ce qui ne trouve
+    /// pas sa place (plus de serveur de calcul, emplacement en trop) est rendu.
+    pub(crate) fn with_craft(mut self, parts: Vec<Option<Part>>, programs: Vec<Option<Program>>) -> (Self, Vec<Part>, Vec<Program>) {
+        let mut extra_parts = Vec::new();
+        for (index, part) in parts.into_iter().enumerate() {
+            let Some(part) = part else { continue };
+            let server = index / COMPUTE_PARTS;
+            let fits = self.servers.get(server).copied().flatten() == Some(ServerKind::Compute)
+                && crate::craft::part_fits(index % COMPUTE_PARTS, part);
+            match self.parts.get_mut(index).filter(|_| fits) {
+                Some(slot) => *slot = Some(part),
+                None => extra_parts.push(part),
+            }
+        }
+        let mut extra_programs = Vec::new();
+        for (index, program) in programs.into_iter().enumerate() {
+            let Some(program) = program else { continue };
+            match self.programs.get_mut(index) {
+                Some(slot) => *slot = Some(program),
+                None => extra_programs.push(program),
+            }
+        }
+        (self, extra_parts, extra_programs)
+    }
+
+    /// Les pièces des serveurs de calcul, [`COMPUTE_PARTS`] par emplacement de serveur.
+    pub fn parts(&self) -> &[Option<Part>] {
+        &self.parts
+    }
+
+    /// Les programmes des clés USB d'un fabricateur.
+    pub fn programs(&self) -> &[Option<Program>] {
+        &self.programs
     }
 
     /// Avec la configuration sauvegardée d'un port (ignorée pour un autre appareil).
@@ -269,14 +321,28 @@ pub enum PlaceError {
     Occupied,
 }
 
+/// Un serveur sorti de sa baie, avec ses supports ou ses pièces à leur place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemovedServer {
+    pub kind: ServerKind,
+    pub media: Vec<Option<Medium>>,
+    /// Les pièces d'un serveur de calcul ; vide pour un serveur de stockage.
+    pub parts: Vec<Option<Part>>,
+}
+
 /// Ce qui reste d'un appareil cassé : la couche de jeu rend ses supports au joueur.
 #[derive(Clone, Debug)]
 pub struct RemovedDevice {
     pub kind: DeviceKind,
     /// Les supports d'un lecteur.
     pub media: Vec<Medium>,
-    /// Les serveurs d'une baie, chacun avec ses supports à leur place.
-    pub servers: Vec<(ServerKind, Vec<Option<Medium>>)>,
+    /// Les serveurs d'une baie, chacun avec ses supports ou ses pièces à leur place.
+    pub servers: Vec<RemovedServer>,
+    /// Les programmes des clés USB d'un fabricateur.
+    pub programs: Vec<Program>,
+    /// Ce que les commandes d'une baie gardaient et que le réseau n'a pas pu ranger : la couche
+    /// de jeu le fait tomber au sol.
+    pub loose: Vec<(ResourceKey, u128)>,
     /// Les transferts qui passaient par cet appareil. Les objets non déplacés sont restés dans
     /// leur inventaire.
     pub cancelled: Vec<(TransferId, Transfer)>,
@@ -288,6 +354,8 @@ pub struct TickReport {
     pub moved: Vec<(TransferId, u128)>,
     /// Transferts terminés ce tick.
     pub finished: Vec<TransferId>,
+    /// Commandes finies ce tick, livrées ou annulées : tout ce qu'elles gardaient est rangé.
+    pub orders_done: Vec<OrderId>,
 }
 
 /// L'énergie d'un réseau (spec 2), tenue à jour au fil des ticks pour ne pas reparcourir ses
@@ -350,6 +418,8 @@ pub struct Engine {
     creative: BTreeSet<DeviceId>,
     /// Les ports, qui cherchent du travail à chaque tick.
     ports: BTreeSet<DeviceId>,
+    /// L'autocraft : plans, commandes, lots.
+    craft: orders::Crafting,
 }
 
 impl Engine {
@@ -382,6 +452,7 @@ impl Engine {
             plans_left: 0,
             creative: BTreeSet::new(),
             ports: BTreeSet::new(),
+            craft: orders::Crafting::default(),
         }
     }
 
@@ -403,6 +474,15 @@ impl Engine {
         }
         let creative = devices.iter().filter(|(_, d)| d.kind == DeviceKind::CreativeUps).map(|(&id, _)| id).collect();
         let ports = devices.iter().filter(|(_, d)| d.port.is_some()).map(|(&id, _)| id).collect();
+        let mut craft = orders::Crafting::default();
+        for (&id, device) in &devices {
+            if matches!(device.kind, DeviceKind::Fabricator(_)) {
+                craft.fabricators.insert(id);
+            }
+            if device.servers.contains(&Some(ServerKind::Compute)) {
+                craft.computes.insert(id);
+            }
+        }
         Engine {
             cables,
             devices,
@@ -413,6 +493,7 @@ impl Engine {
             next_device,
             next_network,
             holders,
+            craft,
             ..Engine::new(balance)
         }
     }
@@ -524,11 +605,17 @@ impl Engine {
             burst: FULL_BURST,
             burst_tick: 0,
             port: kind.is_port().then(|| Box::new(Port::new(Side::Down, PortFilter::default()))),
+            parts: vec![None; self.balance.rack_servers(kind) * COMPUTE_PARTS],
+            programs: vec![None; orders::keeps_programs(kind)],
+            lot: None,
         };
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
         if kind == DeviceKind::CreativeUps {
             self.creative.insert(id);
+        }
+        if matches!(kind, DeviceKind::Fabricator(_)) {
+            self.craft.fabricators.insert(id);
         }
         if kind.is_port() {
             self.ports.insert(id);
@@ -540,6 +627,7 @@ impl Engine {
     /// Casse un appareil. Ses supports reviennent avec leur contenu ; les transferts qui
     /// entraient ou sortaient par lui sont annulés.
     pub fn remove_device(&mut self, id: DeviceId) -> Option<RemovedDevice> {
+        let network = self.topology.network_index(id);
         let device = self.devices.remove(&id)?;
         self.occupied.remove(&device.pos);
         self.creative.remove(&id);
@@ -571,21 +659,32 @@ impl Engine {
             }
         }
         self.flow_dirty |= !cancelled.is_empty();
+        if matches!(device.kind, DeviceKind::Fabricator(_)) {
+            self.machine_removed(id);
+        }
+        let loose = if device.servers.is_empty() { Vec::new() } else { self.rack_removed(id, network) };
         let (media, servers) = if device.servers.is_empty() {
             (device.slots.into_iter().flatten().collect(), Vec::new())
         } else {
             let mut slots = device.slots.into_iter();
+            let mut parts = device.parts.into_iter();
             let servers = device
                 .servers
                 .iter()
                 .map(|server| {
                     let media: Vec<Option<Medium>> = slots.by_ref().take(SERVER_SLOT_MEDIA).collect();
-                    server.map(|kind| (kind, media[..kind.media()].to_vec()))
+                    let parts: Vec<Option<Part>> = parts.by_ref().take(COMPUTE_PARTS).collect();
+                    server.map(|kind| RemovedServer {
+                        kind,
+                        media: media[..kind.media()].to_vec(),
+                        parts: if kind == ServerKind::Compute { parts } else { Vec::new() },
+                    })
                 })
                 .collect::<Vec<_>>();
             (Vec::new(), servers.into_iter().flatten().collect())
         };
-        Some(RemovedDevice { kind: device.kind, media, servers, cancelled })
+        let programs = device.programs.into_iter().flatten().collect();
+        Some(RemovedDevice { kind: device.kind, media, servers, programs, loose, cancelled })
     }
 
     pub fn device(&self, id: DeviceId) -> Option<&Device> {
@@ -665,12 +764,21 @@ impl Engine {
         Ok(())
     }
 
-    /// Sort le serveur de l'emplacement `index` d'une baie, avec ses supports à leur place.
-    pub fn take_server(&mut self, id: DeviceId, index: usize) -> Option<(ServerKind, Vec<Option<Medium>>)> {
+    /// Sort le serveur de l'emplacement `index` d'une baie, avec ses supports ou ses pièces à
+    /// leur place. Un serveur de calcul qui tient des commandes reste : il faut les annuler.
+    pub fn take_server(&mut self, id: DeviceId, index: usize) -> Option<RemovedServer> {
+        if self.server_has_orders(id, index) {
+            return None;
+        }
         let device = self.devices.get_mut(&id)?;
         let kind = device.servers.get_mut(index)?.take()?;
         let start = index * SERVER_SLOT_MEDIA;
         let media: Vec<Option<Medium>> = device.slots[start..start + kind.media()].iter_mut().map(Option::take).collect();
+        let parts: Vec<Option<Part>> = if kind == ServerKind::Compute {
+            device.parts[index * COMPUTE_PARTS..(index + 1) * COMPUTE_PARTS].iter_mut().map(Option::take).collect()
+        } else {
+            Vec::new()
+        };
         for (offset, medium) in media.iter().enumerate() {
             for (key, _) in medium.iter().flat_map(Medium::contents) {
                 self.holders.remove(key, Slot { device: id, index: start + offset });
@@ -678,7 +786,7 @@ impl Engine {
             }
         }
         self.media_changed();
-        Some((kind, media))
+        Some(RemovedServer { kind, media, parts })
     }
 
     /// Retire un support, avec son contenu.
@@ -1094,8 +1202,14 @@ impl Engine {
         self.update_power();
         self.run_ports(externals);
         self.plan_waiting(externals);
+        let mut orders = TickReport::default();
+        self.run_orders(&mut orders);
+        self.check_lots();
         self.refresh_flow();
-        self.move_items(externals)
+        let mut report = self.move_items(externals);
+        self.run_lots();
+        report.orders_done = orders.orders_done;
+        report
     }
 
     /// Applique une topologie calculée, et en lance une nouvelle si le monde a changé.
@@ -1367,6 +1481,10 @@ impl Engine {
             *users.entry(transfer.device).or_insert(0) += 1;
             *users.entry(transfer.peer.expect("au travail").device).or_insert(0) += 1;
         }
+        for (_, machine, rack, _) in self.lot_work() {
+            *users.entry(machine).or_insert(0) += 1;
+            *users.entry(rack).or_insert(0) += 1;
+        }
         let counts_match = self
             .devices
             .iter()
@@ -1517,12 +1635,13 @@ impl Engine {
         }
         self.flow_dirty = false;
         self.times.flow_runs += 1;
-        let work: Vec<(TransferId, DeviceId, DeviceId, u64)> = self
+        let mut work: Vec<(TransferId, DeviceId, DeviceId, u64)> = self
             .transfers
             .iter()
             .filter(|(_, t)| t.working())
             .map(|(&id, t)| (id, t.device, t.peer.expect("au travail").device, t.demand()))
             .collect();
+        work.extend(self.lot_work());
         let topology = Arc::clone(&self.topology);
         if self.compute.threads_flow(work.len()) {
             self.flow_job = Some(Job::spawn(move || share(&topology, &work)));
@@ -1537,6 +1656,20 @@ impl Engine {
     /// période, et ce tick dépasserait son budget. Le débit moyen ne change pas.
     fn install_flow(&mut self, (granted, time): FlowResult, spread: bool) {
         self.times.flow = time;
+        // Les lots des fabricateurs d'abord : il y en a peu, souvent aucun.
+        let granted = if self.craft.lots.is_empty() {
+            granted
+        } else {
+            let (lots, granted): (Vec<(TransferId, u64)>, Vec<(TransferId, u64)>) =
+                granted.into_iter().partition(|(id, _)| self.craft.lots.contains_key(id));
+            for (id, granted) in lots {
+                let lot = self.craft.lots.get_mut(&id).expect("vérifié");
+                if lot.working {
+                    lot.bandwidth = Some(Bandwidth { demand: lot.demand(), granted, speed: lot_speed(lot) });
+                }
+            }
+            granted
+        };
         // Les résultats sont dans l'ordre des transferts : un seul parcours, sans recherche.
         let mut results = granted.into_iter().peekable();
         for (&id, transfer) in self.transfers.iter_mut() {
@@ -1650,6 +1783,17 @@ impl Engine {
         transfer.moved += moved;
         moved
     }
+}
+
+/// La vitesse d'un fabricateur, en crafts par seconde.
+fn lot_speed(lot: &orders::Lot) -> u64 {
+    lot.speed()
+}
+
+/// Les emplacements de serveur d'une baie, d'après son genre (les valeurs par défaut de
+/// l'équilibrage, qui ne se règlent pas).
+fn servers_len(kind: DeviceKind) -> usize {
+    Balance::default().rack_servers(kind)
 }
 
 /// Le partage de la bande passante pour ces machines au travail : leurs routes dans l'arbre du

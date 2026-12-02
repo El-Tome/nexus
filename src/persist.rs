@@ -6,8 +6,9 @@
 
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Host, Tag};
 use nexus_engine::{
-    CableKind, DeviceId, DeviceKind, EngineState, FilterRule, MatchMode, Medium, MediumFamily, NetworkId,
-    PortFilter, Pos, SavedDevice, SavedMedium, SavedPort, ServerKind, Side, Tier,
+    CableKind, DeviceId, DeviceKind, EngineState, FilterRule, MatchMode, Medium, MediumFamily, NetworkId, OrderId,
+    Part, PortFilter, Pos, Processor, Program, ProgramKind, RamStick, ResourceKey, SavedDevice, SavedMedium,
+    SavedOrder, SavedPort, ServerKind, Side, Tier,
 };
 
 use crate::items::ItemTable;
@@ -30,41 +31,108 @@ pub struct SavedLevel {
     pub next_network: u64,
     /// Supports et serveurs sortis d'un appareil cassé, pas encore tombés au sol.
     pub drops: Vec<(Pos, DropRecord)>,
+    /// Les commandes de l'autocraft (depuis la version 5).
+    pub orders: Vec<OrderRecord>,
 }
 
-/// Ce qui attend de tomber au sol : un support, ou un serveur avec ses supports.
+/// Ce qui attend de tomber au sol : un support, un serveur avec ses supports ou ses pièces, une
+/// clé USB, ou des objets qu'une commande gardait.
 #[derive(Clone, Debug)]
 pub enum DropRecord {
     Medium(MediumRecord),
-    Server(ServerKind, Vec<Option<MediumRecord>>),
+    Server(ServerKind, Vec<Option<MediumRecord>>, Vec<Option<Part>>),
+    /// Une clé USB, avec son programme ou vierge.
+    Key(Option<ProgramRecord>),
+    Items(Compound, u128),
 }
 
 /// Ce qu'un appareil cassé rend, côté moteur.
 #[derive(Clone, Debug)]
 pub enum Drop {
     Medium(Medium),
-    Server(ServerKind, Vec<Option<Medium>>),
+    Server(ServerKind, Vec<Option<Medium>>, Vec<Option<Part>>),
+    Key(Option<Program>),
+    Items(ResourceKey, u128),
 }
 
 impl DropRecord {
     pub fn of(drop: &Drop, items: &ItemTable) -> Self {
         match drop {
             Drop::Medium(medium) => DropRecord::Medium(MediumRecord::of(medium, items)),
-            Drop::Server(kind, media) => DropRecord::Server(
+            Drop::Server(kind, media, parts) => DropRecord::Server(
                 *kind,
                 media.iter().map(|medium| medium.as_ref().map(|medium| MediumRecord::of(medium, items))).collect(),
+                parts.clone(),
             ),
+            Drop::Key(program) => DropRecord::Key(program.as_ref().map(|program| ProgramRecord::of(program, items))),
+            Drop::Items(key, amount) => DropRecord::Items(identity(items, *key), *amount),
         }
     }
 
     pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> Drop {
         match self {
             DropRecord::Medium(record) => Drop::Medium(record.restore(host, items)),
-            DropRecord::Server(kind, media) => {
-                Drop::Server(kind, media.into_iter().map(|record| record.map(|record| record.restore(host, items))).collect())
-            }
+            DropRecord::Server(kind, media, parts) => Drop::Server(
+                kind,
+                media.into_iter().map(|record| record.map(|record| record.restore(host, items))).collect(),
+                parts,
+            ),
+            // Un programme illisible (sans entrée ni sortie) : sa clé revient vierge.
+            DropRecord::Key(record) => Drop::Key(record.and_then(|record| record.restore(host, items))),
+            DropRecord::Items(identity, amount) => Drop::Items(items.key_of_saved(host, identity), amount),
         }
     }
+}
+
+fn identity(items: &ItemTable, key: ResourceKey) -> Compound {
+    items.identity(key).cloned().expect("toute clé du moteur vient de la table")
+}
+
+fn identities(items: &ItemTable, list: &[(ResourceKey, u128)]) -> Vec<(Compound, u128)> {
+    list.iter().map(|&(key, amount)| (identity(items, key), amount)).collect()
+}
+
+fn keys(host: &dyn Host, items: &mut ItemTable, list: Vec<(Compound, u128)>) -> Vec<(ResourceKey, u128)> {
+    list.into_iter().map(|(identity, amount)| (items.key_of_saved(host, identity), amount)).collect()
+}
+
+/// Un programme, ses objets par leur identité.
+#[derive(Clone, Debug)]
+pub struct ProgramRecord {
+    pub kind: ProgramKind,
+    pub priority: i32,
+    pub inputs: Vec<(Compound, u128)>,
+    pub outputs: Vec<(Compound, u128)>,
+}
+
+impl ProgramRecord {
+    pub fn of(program: &Program, items: &ItemTable) -> Self {
+        ProgramRecord {
+            kind: program.kind(),
+            priority: program.priority(),
+            inputs: identities(items, program.inputs()),
+            outputs: identities(items, program.outputs()),
+        }
+    }
+
+    pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> Option<Program> {
+        let inputs = keys(host, items, self.inputs);
+        let outputs = keys(host, items, self.outputs);
+        Program::new(self.kind, inputs, outputs).map(|program| program.with_priority(self.priority))
+    }
+}
+
+/// Une commande, ses objets par leur identité.
+#[derive(Clone, Debug)]
+pub struct OrderRecord {
+    pub id: u64,
+    pub target: (Compound, u128),
+    pub rack: u64,
+    pub server: usize,
+    pub ram: u128,
+    pub held: Vec<(Compound, u128)>,
+    pub steps: Vec<(ProgramRecord, u128)>,
+    pub cancelled: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -78,6 +146,10 @@ pub struct DeviceRecord {
     pub slots: Vec<Option<MediumRecord>>,
     pub servers: Vec<Option<ServerKind>>,
     pub port: Option<PortRecord>,
+    /// Les pièces des serveurs de calcul d'une baie.
+    pub parts: Vec<Option<Part>>,
+    /// Les programmes des clés d'un fabricateur.
+    pub programs: Vec<Option<ProgramRecord>>,
 }
 
 /// Le côté et le filtre d'un port, ses objets par leur identité.
@@ -156,11 +228,27 @@ impl SavedLevel {
                     slots: device.slots.iter().map(|slot| slot.as_ref().map(record)).collect(),
                     servers: device.servers.clone(),
                     port: device.port.as_ref().map(|port| PortRecord::of(port, items)),
+                    parts: device.parts.clone(),
+                    programs: device.programs.iter().map(|program| program.as_ref().map(|p| ProgramRecord::of(p, items))).collect(),
                 })
                 .collect(),
             next_device: state.next_device,
             next_network: state.next_network,
             drops: drops.iter().map(|(pos, drop)| (*pos, DropRecord::of(drop, items))).collect(),
+            orders: state
+                .orders
+                .iter()
+                .map(|order| OrderRecord {
+                    id: order.id.0,
+                    target: (identity(items, order.target.0), order.target.1),
+                    rack: order.rack.0,
+                    server: order.server,
+                    ram: order.ram,
+                    held: identities(items, &order.held),
+                    steps: order.steps.iter().map(|(program, waiting)| (ProgramRecord::of(program, items), *waiting)).collect(),
+                    cancelled: order.cancelled,
+                })
+                .collect(),
         }
     }
 
@@ -182,6 +270,24 @@ impl SavedLevel {
                     .collect(),
                 servers: device.servers,
                 port: device.port.map(|port| port.restore(host, items)),
+                parts: device.parts,
+                programs: device.programs.into_iter().map(|record| record.and_then(|record| record.restore(host, items))).collect(),
+            })
+            .collect();
+        let orders = self
+            .orders
+            .into_iter()
+            .map(|order| SavedOrder {
+                id: OrderId(order.id),
+                target: (items.key_of_saved(host, order.target.0), order.target.1),
+                rack: DeviceId(order.rack),
+                server: order.server,
+                ram: order.ram,
+                held: keys(host, items, order.held),
+                // Un programme illisible ne peut plus tourner : ses ingrédients restent dans la
+                // RAM et reviennent au réseau à la livraison.
+                steps: order.steps.into_iter().filter_map(|(record, waiting)| Some((record.restore(host, items)?, waiting))).collect(),
+                cancelled: order.cancelled,
             })
             .collect();
         let state = EngineState {
@@ -189,6 +295,7 @@ impl SavedLevel {
             devices,
             next_device: self.next_device,
             next_network: self.next_network,
+            orders,
         };
         let drops = self.drops.into_iter().map(|(pos, record)| (pos, record.restore(host, items))).collect();
         (state, drops)
@@ -266,6 +373,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::ImportPort(tier) => 10 + i32::from(tier.number()),
         DeviceKind::ExportPort(tier) => 20 + i32::from(tier.number()),
         DeviceKind::Switch(tier) => 30 + i32::from(tier.number()),
+        DeviceKind::Fabricator(tier) => 40 + i32::from(tier.number()),
     }
 }
 
@@ -279,6 +387,7 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         11..=13 => Ok(DeviceKind::ImportPort(tier_of(code - 10)?)),
         21..=23 => Ok(DeviceKind::ExportPort(tier_of(code - 20)?)),
         31..=33 => Ok(DeviceKind::Switch(tier_of(code - 30)?)),
+        41..=43 => Ok(DeviceKind::Fabricator(tier_of(code - 40)?)),
         _ => Err(AttachmentError::Decode),
     }
 }
@@ -399,11 +508,12 @@ pub fn decode_contents(compound: &Compound) -> Result<Vec<(Compound, u128)>, Att
         .collect()
 }
 
-/// Code d'un serveur : 0 = serveur de stockage, 1 = avancé.
+/// Code d'un serveur : 0 = serveur de stockage, 1 = avancé, 2 = calcul.
 pub fn server_code(kind: ServerKind) -> i32 {
     match kind {
         ServerKind::Storage => 0,
         ServerKind::AdvancedStorage => 1,
+        ServerKind::Compute => 2,
     }
 }
 
@@ -411,8 +521,127 @@ pub fn server_of(code: i32) -> Option<ServerKind> {
     match code {
         0 => Some(ServerKind::Storage),
         1 => Some(ServerKind::AdvancedStorage),
+        2 => Some(ServerKind::Compute),
         _ => None,
     }
+}
+
+/// Code d'une pièce : 100 + rang du processeur, 200 + rang de la barrette ; -1 pour une place
+/// libre.
+pub fn part_code(part: Option<Part>) -> i32 {
+    match part {
+        None => -1,
+        Some(Part::Processor(processor)) => 100 + processor.index() as i32,
+        Some(Part::Ram(stick)) => 200 + stick.index() as i32,
+    }
+}
+
+pub fn part_of(code: i32) -> Result<Option<Part>, AttachmentError> {
+    let index = |base: i32| usize::try_from(code - base).ok();
+    match code {
+        -1 => Ok(None),
+        100..=199 => index(100).and_then(|i| Processor::ALL.get(i)).map(|&p| Some(Part::Processor(p))).ok_or(AttachmentError::Decode),
+        200..=299 => index(200).and_then(|i| RamStick::ALL.get(i)).map(|&r| Some(Part::Ram(r))).ok_or(AttachmentError::Decode),
+        _ => Err(AttachmentError::Decode),
+    }
+}
+
+pub fn encode_parts(parts: &[Option<Part>]) -> Tag {
+    Tag::IntArray(parts.iter().map(|&part| part_code(part)).collect())
+}
+
+pub fn decode_parts(tag: &Tag) -> Result<Vec<Option<Part>>, AttachmentError> {
+    match tag {
+        Tag::IntArray(codes) => codes.iter().map(|&code| part_of(code)).collect(),
+        _ => Err(AttachmentError::Decode),
+    }
+}
+
+fn encode_amounts(list: &[(Compound, u128)]) -> Tag {
+    Tag::List(
+        list.iter()
+            .map(|(identity, amount)| Tag::Compound([("item".into(), Tag::Compound(identity.clone())), ("count".into(), u128_tag(*amount))].into()))
+            .collect(),
+    )
+}
+
+fn decode_amounts(compound: &Compound, key: &str) -> Result<Vec<(Compound, u128)>, AttachmentError> {
+    list(compound, key)?
+        .iter()
+        .map(|entry| {
+            let entry = compound_of(entry)?;
+            Ok((compound_of(get(entry, "item")?)?.clone(), tag_u128(get(entry, "count")?)?))
+        })
+        .collect()
+}
+
+/// Un programme : sa sorte (0 craft, 1 traitement), sa priorité, ses entrées et ses sorties.
+pub fn encode_program(program: &ProgramRecord) -> Compound {
+    let kind = match program.kind {
+        ProgramKind::Craft => 0,
+        ProgramKind::Processing => 1,
+    };
+    [
+        ("kind".into(), Tag::Int(kind)),
+        ("priority".into(), Tag::Int(program.priority)),
+        ("inputs".into(), encode_amounts(&program.inputs)),
+        ("outputs".into(), encode_amounts(&program.outputs)),
+    ]
+    .into()
+}
+
+pub fn decode_program(compound: &Compound) -> Result<ProgramRecord, AttachmentError> {
+    let kind = match int(compound, "kind")? {
+        0 => ProgramKind::Craft,
+        1 => ProgramKind::Processing,
+        _ => return Err(AttachmentError::Decode),
+    };
+    Ok(ProgramRecord {
+        kind,
+        priority: int(compound, "priority")?,
+        inputs: decode_amounts(compound, "inputs")?,
+        outputs: decode_amounts(compound, "outputs")?,
+    })
+}
+
+fn encode_order(order: &OrderRecord) -> Compound {
+    let steps = order
+        .steps
+        .iter()
+        .map(|(program, waiting)| Tag::Compound([("program".into(), Tag::Compound(encode_program(program))), ("waiting".into(), u128_tag(*waiting))].into()))
+        .collect();
+    [
+        ("id".into(), Tag::Long(order.id as i64)),
+        ("item".into(), Tag::Compound(order.target.0.clone())),
+        ("count".into(), u128_tag(order.target.1)),
+        ("rack".into(), Tag::Long(order.rack as i64)),
+        ("server".into(), Tag::Int(order.server as i32)),
+        ("ram".into(), u128_tag(order.ram)),
+        ("held".into(), encode_amounts(&order.held)),
+        ("steps".into(), Tag::List(steps)),
+        ("cancelled".into(), Tag::Byte(i8::from(order.cancelled))),
+    ]
+    .into()
+}
+
+fn decode_order(compound: &Compound) -> Result<OrderRecord, AttachmentError> {
+    let steps = list(compound, "steps")?
+        .iter()
+        .map(|step| {
+            let step = compound_of(step)?;
+            Ok((decode_program(compound_of(get(step, "program")?)?)?, tag_u128(get(step, "waiting")?)?))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(OrderRecord {
+        id: long(compound, "id")? as u64,
+        target: (compound_of(get(compound, "item")?)?.clone(), tag_u128(get(compound, "count")?)?),
+        rack: long(compound, "rack")? as u64,
+        server: usize::try_from(int(compound, "server")?).map_err(|_| AttachmentError::Decode)?,
+        ram: tag_u128(get(compound, "ram")?)?,
+        held: decode_amounts(compound, "held")?,
+        steps,
+        cancelled: matches!(compound.get(&"cancelled".into()), Some(Tag::Byte(1))),
+    })
 }
 
 /// Les supports d'un serveur, à leur place (un compound vide pour une place libre).
@@ -469,6 +698,17 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
             if let Some(port) = &device.port {
                 entry.insert("port".into(), Tag::Compound(encode_port(port)));
             }
+            if device.parts.iter().any(Option::is_some) {
+                entry.insert("parts".into(), encode_parts(&device.parts));
+            }
+            if device.programs.iter().any(Option::is_some) {
+                let programs = device
+                    .programs
+                    .iter()
+                    .map(|program| Tag::Compound(program.as_ref().map(encode_program).unwrap_or_default()))
+                    .collect();
+                entry.insert("programs".into(), Tag::List(programs));
+            }
             Tag::Compound(entry)
         })
         .collect();
@@ -478,16 +718,27 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
         .map(|(pos, drop)| {
             let what = match drop {
                 DropRecord::Medium(record) => ("medium".into(), Tag::Compound(encode_medium(record))),
-                DropRecord::Server(kind, media) => {
-                    let server: Compound = [("kind".into(), Tag::Int(server_code(*kind))), ("media".into(), encode_server_media(media))].into();
+                DropRecord::Server(kind, media, parts) => {
+                    let mut server: Compound =
+                        [("kind".into(), Tag::Int(server_code(*kind))), ("media".into(), encode_server_media(media))].into();
+                    if !parts.is_empty() {
+                        server.insert("parts".into(), encode_parts(parts));
+                    }
                     ("server".into(), Tag::Compound(server))
+                }
+                DropRecord::Key(program) => ("key".into(), Tag::Compound(program.as_ref().map(encode_program).unwrap_or_default())),
+                DropRecord::Items(identity, amount) => {
+                    let items: Compound = [("item".into(), Tag::Compound(identity.clone())), ("count".into(), u128_tag(*amount))].into();
+                    ("items".into(), Tag::Compound(items))
                 }
             };
             Tag::Compound([("pos".into(), pos_tag(*pos)), what].into())
         })
         .collect();
+    let orders = level.orders.iter().map(|order| Tag::Compound(encode_order(order))).collect();
     Ok([
-        ("version".into(), Tag::Int(4)),
+        ("version".into(), Tag::Int(5)),
+        ("orders".into(), Tag::List(orders)),
         ("cables".into(), Tag::List(cables)),
         ("devices".into(), Tag::List(devices)),
         ("next_device".into(), Tag::Long(level.next_device as i64)),
@@ -501,9 +752,9 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
     if compound.is_empty() {
         return Ok(SavedLevel::default());
     }
-    // Version 1 : sans baies ni serveurs ; 2 : sans ports ; 3 : sans fibre, switch ni faisceau.
-    // Elles se relisent telles quelles.
-    if !matches!(int(compound, "version")?, 1..=4) {
+    // Version 1 : sans baies ni serveurs ; 2 : sans ports ; 3 : sans fibre, switch ni faisceau ;
+    // 4 : sans autocraft. Elles se relisent telles quelles.
+    if !matches!(int(compound, "version")?, 1..=5) {
         return Err(AttachmentError::Decode);
     }
     let cables = list(compound, "cables")?.iter().map(|tag| decode_cable(compound_of(tag)?)).collect::<Result<_, _>>()?;
@@ -532,6 +783,14 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
                     Some(_) => return Err(AttachmentError::Decode),
                 },
                 port: entry.get(&"port".into()).map(|port| compound_of(port).and_then(decode_port)).transpose()?,
+                parts: entry.get(&"parts".into()).map(decode_parts).transpose()?.unwrap_or_default(),
+                programs: list(entry, "programs")?
+                    .iter()
+                    .map(|program| {
+                        let program = compound_of(program)?;
+                        if program.is_empty() { Ok(None) } else { decode_program(program).map(Some) }
+                    })
+                    .collect::<Result<_, _>>()?,
             })
         })
         .collect::<Result<_, _>>()?;
@@ -539,13 +798,19 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
         .iter()
         .map(|tag| {
             let entry = compound_of(tag)?;
-            let drop = match entry.get(&"server".into()) {
-                Some(server) => {
-                    let server = compound_of(server)?;
-                    let kind = server_of(int(server, "kind")?).ok_or(AttachmentError::Decode)?;
-                    DropRecord::Server(kind, decode_server_media(get(server, "media")?)?)
-                }
-                None => DropRecord::Medium(decode_medium(compound_of(get(entry, "medium")?)?)?),
+            let drop = if let Some(server) = entry.get(&"server".into()) {
+                let server = compound_of(server)?;
+                let kind = server_of(int(server, "kind")?).ok_or(AttachmentError::Decode)?;
+                let parts = server.get(&"parts".into()).map(decode_parts).transpose()?.unwrap_or_default();
+                DropRecord::Server(kind, decode_server_media(get(server, "media")?)?, parts)
+            } else if let Some(program) = entry.get(&"key".into()) {
+                let program = compound_of(program)?;
+                DropRecord::Key(if program.is_empty() { None } else { Some(decode_program(program)?) })
+            } else if let Some(items) = entry.get(&"items".into()) {
+                let items = compound_of(items)?;
+                DropRecord::Items(compound_of(get(items, "item")?)?.clone(), tag_u128(get(items, "count")?)?)
+            } else {
+                DropRecord::Medium(decode_medium(compound_of(get(entry, "medium")?)?)?)
             };
             Ok((tag_pos(get(entry, "pos")?)?, drop))
         })
@@ -556,5 +821,6 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
         next_device: long(compound, "next_device")? as u64,
         next_network: long(compound, "next_network")? as u64,
         drops,
+        orders: list(compound, "orders")?.iter().map(|order| decode_order(compound_of(order)?)).collect::<Result<_, _>>()?,
     })
 }

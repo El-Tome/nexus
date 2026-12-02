@@ -63,6 +63,10 @@ pub enum DeviceKind {
     /// Switch 8, 24 ou 48 ports (niveaux 1 à 3) : entrée en fibre ou en cuivre, sortie en
     /// faisceau (spec 1.3).
     Switch(Tier),
+    /// Fabricateur (spec 7.5) : exécute les recettes d'établi des commandes, sans machine
+    /// externe ; ses emplacements gardent des clés USB, qui font connaître leurs programmes au
+    /// réseau.
+    Fabricator(Tier),
 }
 
 impl DeviceKind {
@@ -77,7 +81,9 @@ impl DeviceKind {
             DeviceKind::DesktopDrive | DeviceKind::Pc | DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::Switch(_) => {
                 true
             }
-            DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => false,
+            DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) | DeviceKind::Fabricator(_) => {
+                false
+            }
         }
     }
 
@@ -90,7 +96,8 @@ impl DeviceKind {
             | DeviceKind::CreativeUps
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
-            | DeviceKind::Switch(_) => None,
+            | DeviceKind::Switch(_)
+            | DeviceKind::Fabricator(_) => None,
         }
     }
 
@@ -105,6 +112,7 @@ impl DeviceKind {
             | DeviceKind::CreativeUps
             | DeviceKind::Switch(_) => 3,
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
+            DeviceKind::Fabricator(_) => 1,
         }
     }
 }

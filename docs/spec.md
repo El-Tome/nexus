@@ -191,6 +191,8 @@ Une commande transforme une demande (« 64 processeurs ») en plan, réserve les
 
 - Les programmes s'écrivent sur le PC et se rangent sur une clé USB, insérée dans un automate ou un fabricateur.
 - Substitutions par tag possibles sur les programmes de craft. Sous-produits déclarés et rangés dans le réseau.
+- **Où tourne un programme** : un programme de craft, où que soit sa clé, tourne sur n'importe quel fabricateur du réseau. On range donc ses clés dans un fabricateur, et on en ajoute d'autres pour aller plus vite. Un programme de traitement tourne sur l'automate qui a sa clé : il est lié à sa machine.
+- Une commande garde sa copie des programmes de son plan : retirer une clé ne l'arrête pas.
 
 **7.2 Calcul du plan**
 
@@ -198,6 +200,11 @@ Une commande transforme une demande (« 64 processeurs ») en plan, réserve les
 2. Descendre récursivement ; refuser les cycles sauf via un programme virtuel.
 3. Regrouper les exécutions identiques en lots, calculer la RAM nécessaire.
 4. Résultat : plan réalisable, ou liste des manques par objet. Le joueur voit le plan avant de confirmer.
+
+- On ne prend pas l'objet demandé dans le stock : demander 64 coffres en fabrique 64.
+- Le stock compté est celui des supports alimentés, comme pour une sortie (5.2). Ce que le plan produit en trop (sous-produits, exécutions arrondies) sert d'abord aux étapes suivantes.
+- Un programme qui demande un objet déjà en cours de fabrication plus haut est écarté. Les manques affichés sont alors ceux d'avant la boucle.
+- **RAM d'un plan** : chaque objet qui entre dans la commande, pris au stock ou fabriqué, compte 1 Mo. Le plan qui fait 2 coffres avec 2 bûches et 10 planches occupe 22 Mo (12 objets pris, 8 planches et 2 coffres fabriqués).
 
 - Le calcul tourne sur un worker avec un temps max ; dépassement = échec affiché, jamais de gel du serveur.
 
@@ -213,6 +220,9 @@ Une commande transforme une demande (« 64 processeurs ») en plan, réserve les
 - La **fréquence** fixe le nombre de lots qu'un cœur envoie par seconde.
 - La **RAM** fixe la taille max d'une commande (objets en cours, intermédiaires compris). Plusieurs commandes se partagent la RAM d'un serveur.
 - Plusieurs serveurs de calcul d'un réseau forment un seul ensemble : l'ordonnanceur répartit les lots entre tous les cœurs disponibles.
+- Une commande vit dans un serveur de calcul : le premier du réseau qui a assez de RAM libre. Ses ingrédients y sont réservés au lancement.
+- **Lot** : un lot vers un fabricateur compte autant d'exécutions que le fabricateur en fait en une seconde (1, 4 ou 16), moins s'il en reste moins ou si les ingrédients ne sont pas encore là. Un cœur mène un lot à la fois. Après un envoi, il attend aussi 1 ÷ fréquence seconde avant le suivant.
+- Un fabricateur au travail prend sa bande passante entre lui et la baie de la commande, comme une machine (1.4).
 
 **7.5 Fabricateur et automate**
 
@@ -225,6 +235,10 @@ Une commande transforme une demande (« 64 processeurs ») en plan, réserve les
 - Annuler une commande rend au réseau tout ce qu'elle réservait ; les lots en cours sont rangés à leur retour.
 - Une commande sans progrès pendant 30 secondes passe en « bloqué » avec sa cause (machine pleine, énergie, chaleur, ingrédient disparu, malchance).
 - Les commandes sont sauvegardées : un redémarrage du serveur reprend où elles en étaient.
+- **Causes affichées** : pas de fabricateur, pas de processeur, sans énergie, stockage plein (ce qui doit rentrer attend dans la RAM, essai chaque seconde), en attente.
+- Un serveur de calcul qui tient des commandes ne sort pas de sa baie, et une barrette dont la RAM sert reste en place : il faut d'abord annuler. Un processeur peut partir ; la commande attend.
+- Un fabricateur cassé rend son lot à la commande : les ingrédients pas utilisés et ce qui est déjà fait. La commande le renvoie à un autre fabricateur.
+- Une baie cassée annule ses commandes. Ce qu'elles gardaient retourne au réseau, et ce qui n'y trouve pas de place tombe au sol avec les serveurs.
 
 ## 8. Cycle de vie d'une commande
 
@@ -375,6 +389,9 @@ Le nombre d'emplacements des appareils (2 supports pour le lecteur de bureau, 4 
 
 - Barrettes de RAM : 512 Mo, 2 Go, 8 Go, 32 Go, soit 512 à 32 768 objets en cours dans une commande.
 - Fabricateur : 1, 4 puis 16 crafts par seconde selon le niveau.
+- Une commande sans progrès passe en « bloqué » au bout de 30 secondes.
+- Tout se règle (`balance.toml`) : `fabricator.tier_N.*` et `fabricator.power.*`, `processor.<basic|standard|advanced|pro|server|endgame>.cores` et `.lots_per_second`, `ram.<mb_512|gb_2|gb_8|gb_32>.capacity`, `order.stall_seconds`. Les places d'un serveur de calcul (2 processeurs, 4 barrettes) et les 9 clés d'un fabricateur ne se règlent pas.
+- Pas encore codé : la chaleur des processeurs (jalon 3) et la consommation des serveurs de calcul, qui comptent pour l'instant dans celle de leur baie.
 
 **Entrées et sorties**
 

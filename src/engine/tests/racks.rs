@@ -36,7 +36,7 @@ fn a_storage_server_brings_its_media_to_the_network() {
     assert!(engine.insert_server(rack, 1, ServerKind::Storage, Vec::new()).is_err(), "emplacement pris");
     assert!(engine.insert_server(rack, 4, ServerKind::Storage, Vec::new()).is_err(), "la baie a 4 emplacements");
 
-    let (kind, media) = engine.take_server(rack, 1).unwrap();
+    let nexus_engine::RemovedServer { kind, media, .. } = engine.take_server(rack, 1).unwrap();
     assert_eq!(kind, ServerKind::Storage);
     assert_eq!(media.len(), 4);
     assert_eq!(media[0].as_ref().unwrap().amount(STONE), 100);
@@ -66,10 +66,10 @@ fn breaking_a_rack_returns_its_servers_with_their_media() {
     let kept: Vec<u128> = removed
         .servers
         .iter()
-        .map(|(_, media)| media.iter().flatten().map(Medium::used).sum())
+        .map(|server| server.media.iter().flatten().map(Medium::used).sum())
         .collect();
     assert_eq!(kept, [5, 7]);
-    assert!(removed.servers[1].1[1].is_some(), "chaque support garde sa place");
+    assert!(removed.servers[1].media[1].is_some(), "chaque support garde sa place");
 }
 
 #[test]

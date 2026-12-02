@@ -202,6 +202,7 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                         let switch = engine.balance().switch(tier);
                         format!("Switch {} ports ({} Mo/s interne)", switch.ports, switch.bandwidth)
                     }
+                    nexus_engine::DeviceKind::Fabricator(tier) => format!("Fabricateur {}", tier.number()),
                 };
                 if let Some(port) = device.port() {
                     let cells: Vec<String> = port

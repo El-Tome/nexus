@@ -13,24 +13,27 @@ pub enum MediumFamily {
     Ssd,
 }
 
-/// Un serveur de baie (spec 6). Au jalon 1, seuls les serveurs de stockage existent : ils rendent
-/// leurs supports disponibles au réseau.
+/// Un serveur de baie (spec 6). Les serveurs de stockage rendent leurs supports disponibles au
+/// réseau ; le serveur de calcul tient les commandes de l'autocraft.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ServerKind {
     /// Serveur de stockage : 4 supports.
     Storage,
     /// Serveur de stockage avancé : 8 supports.
     AdvancedStorage,
+    /// Serveur de calcul : 2 processeurs et 4 barrettes de RAM, pas de support (spec 7.4).
+    Compute,
 }
 
 impl ServerKind {
-    pub const ALL: [ServerKind; 2] = [ServerKind::Storage, ServerKind::AdvancedStorage];
+    pub const ALL: [ServerKind; 3] = [ServerKind::Storage, ServerKind::AdvancedStorage, ServerKind::Compute];
 
     /// Ses emplacements de support.
     pub const fn media(self) -> usize {
         match self {
             ServerKind::Storage => 4,
             ServerKind::AdvancedStorage => 8,
+            ServerKind::Compute => 0,
         }
     }
 }
