@@ -447,7 +447,7 @@ Le nombre d'emplacements des appareils (2 supports pour le lecteur de bureau, 4 
 - Fabricateur : 1, 4 puis 16 crafts par seconde selon le niveau.
 - Une commande sans progrès passe en « bloqué » au bout de 30 secondes.
 - Tout se règle (`balance.toml`) : `fabricator.tier_N.*` et `fabricator.power.*`, `processor.<basic|standard|advanced|pro|server|endgame>.cores` et `.lots_per_second`, `ram.<mb_512|gb_2|gb_8|gb_32>.capacity`, `order.stall_seconds`. Les places d'un serveur de calcul (2 processeurs, 4 barrettes) et les 9 clés d'un fabricateur ne se règlent pas.
-- Pas encore codé : la consommation des serveurs de calcul, qui compte pour l'instant dans celle de leur baie.
+- Les serveurs ajoutent leur consommation à celle de leur baie : au repos, stockage 2, calcul 4, réseau 8 FE par tick ; en activité, 1 de plus par support lu ou écrit et par cœur au travail, payé chaque seconde. Réglages : `server.<storage|compute|network>.power`, `server.active_medium.power`, `server.active_core.power`.
 
 **Entrées et sorties**
 

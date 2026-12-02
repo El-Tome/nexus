@@ -73,3 +73,39 @@ fn a_charger_draws_on_the_network_reserve() {
     run(&mut engine, &mut Chests::default(), 5);
     assert_eq!(engine.draw_energy(charger, 10), 0, "réseau sans énergie : le chargeur est en pause");
 }
+
+#[test]
+fn servers_draw_power_idle_and_active() {
+    use nexus_engine::{Medium, MediumFamily, Side};
+    let mut engine = engine();
+    let ups = engine.place_device(at(0), DeviceKind::Ups(Tier::Two)).unwrap();
+    let rack = engine.place_device(at(1), DeviceKind::Rack).unwrap();
+    engine.tick(&mut Chests::default());
+    engine.receive_energy(ups, 500_000);
+    let drain = |engine: &mut Engine, ticks: u32| {
+        let before = engine.network_energy(ups);
+        run(engine, &mut Chests::default(), ticks);
+        before - engine.network_energy(ups)
+    };
+    // Une baie seule : 2 FE par tick.
+    run(&mut engine, &mut Chests::default(), 20);
+    assert_eq!(drain(&mut engine, 20), 20 * 2);
+    // Stockage 2, réseau 8, calcul 4 : la baie passe à 16 FE par tick.
+    let disk = Medium::new(MediumFamily::HardDrive, Tier::One);
+    engine.insert_server(rack, 0, ServerKind::Storage, vec![Some(disk)]).unwrap();
+    engine.insert_server(rack, 1, ServerKind::Network, Vec::new()).unwrap();
+    engine.insert_compute_server(rack, 2, vec![None; 6]).unwrap();
+    assert_eq!(drain(&mut engine, 20), 20 * 16);
+    engine.take_server(rack, 1).unwrap();
+    assert_eq!(drain(&mut engine, 20), 20 * 8);
+    // Un port qui remplit le disque : le support actif coûte 1 FE par tick de plus, payé
+    // chaque seconde (le port, 4 FE quand il travaille).
+    let port = engine.place_port(at(2), DeviceKind::ImportPort(Tier::One), Side::Up).unwrap();
+    engine.set_port_target(port, Some(CHEST));
+    let mut chests = Chests::with(CHEST, STONE, 100_000);
+    run(&mut engine, &mut chests, 40);
+    let before = engine.network_energy(ups);
+    run(&mut engine, &mut chests, 40);
+    let used = before - engine.network_energy(ups);
+    assert_eq!(used, 40 * (8 + 4) + 40, "baie 8, port 4, support actif 1");
+}

@@ -144,11 +144,21 @@ impl Engine {
         }
         let enabled = self.balance.heat_enabled > 0;
         let cores = if enabled { self.core_heat() } else { Default::default() };
+        let busy_cores = self.active_core_counts();
         let racks: Vec<DeviceId> = self.heat.keys().copied().collect();
         let mut changed = Vec::new();
+        let mut bills = Vec::new();
         for rack in racks {
             let Some(device) = self.devices.get_mut(&rack) else { continue };
             let active = std::mem::take(&mut device.active_media);
+            // La consommation en activité (spec 13) : par support lu ou écrit, par cœur au
+            // travail, payée pour la seconde écoulée.
+            let media = (0..64).filter(|bit| active & (1 << bit) != 0 && device.slots.get(*bit).is_some_and(Option::is_some)).count() as u64;
+            let per_tick = media * self.balance.active_medium_power + busy_cores.get(&rack).copied().unwrap_or(0) * self.balance.active_core_power;
+            if per_tick > 0 {
+                bills.push((rack, per_tick * TICKS_PER_SECOND));
+            }
+            let device = self.devices.get(&rack).expect("vu à l'instant");
             let mut state = self.heat[&rack];
             if !enabled {
                 state = RackHeat::default();
@@ -170,6 +180,11 @@ impl Engine {
             self.heat.insert(rack, state);
         }
         self.heat_slowed = self.heat.values().any(|state| state.speed < 100);
+        for (rack, bill) in bills {
+            if let Some(network) = self.topology.network_index(rack) {
+                self.draw_from(network, bill);
+            }
+        }
         for (rack, paused) in changed {
             self.set_overheated(rack, paused);
         }

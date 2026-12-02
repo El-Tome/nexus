@@ -150,6 +150,13 @@ pub struct Balance {
     pub access_point_power: Power,
     /// L'antenne satellite : sans liaison, puis liée (FE par tick).
     pub satellite_power: Power,
+    /// Ce que chaque serveur ajoute à sa baie au repos, en FE par tick : stockage (simple ou
+    /// avancé), calcul, réseau (spec 13).
+    pub server_power: [u64; 3],
+    /// En activité, en plus : par support lu ou écrit, par cœur au travail (FE par tick, payés
+    /// chaque seconde).
+    pub active_medium_power: u64,
+    pub active_core_power: u64,
     /// La chaleur (spec 3) : 0 la coupe, 1 l'active.
     pub heat_enabled: u32,
     /// Multiplie la chaleur produite (option « chaleur renforcée »).
@@ -355,6 +362,9 @@ impl Default for Balance {
             access_point_range: [32, 64, 128],
             access_point_power: Power { idle: 4, active: 4 },
             satellite_power: Power { idle: 0, active: 128 },
+            server_power: [2, 4, 8],
+            active_medium_power: 1,
+            active_core_power: 1,
             heat_enabled: 1,
             heat_multiplier: 1,
             heat_media: [0, 0, 10, 5],

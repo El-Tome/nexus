@@ -271,6 +271,21 @@ impl Device {
     pub(crate) fn idle_power(&self, balance: &Balance) -> u64 {
         match self.kind {
             DeviceKind::Exchanger => self.coolers.iter().flatten().map(|cooler| balance.cooler_power[cooler.index()]).sum(),
+            // Une baie : elle-même, plus ses serveurs (spec 13).
+            DeviceKind::Rack | DeviceKind::LargeRack => {
+                let servers: u64 = self
+                    .servers
+                    .iter()
+                    .flatten()
+                    .map(|server| match server {
+                        ServerKind::Storage | ServerKind::AdvancedStorage => balance.server_power[0],
+                        ServerKind::Compute => balance.server_power[1],
+                        ServerKind::Network => balance.server_power[2],
+                        ServerKind::Ups(_) => 0,
+                    })
+                    .sum();
+                balance.power(self.kind).idle + servers
+            }
             DeviceKind::Satellite if self.linked => balance.satellite_power.active,
             DeviceKind::Satellite => balance.satellite_power.idle,
             kind => balance.power(kind).idle,
@@ -899,7 +914,9 @@ impl Engine {
             return Err((kind, media));
         }
         let device = self.devices.get_mut(&id).expect("vérifié");
+        let before = device.idle_power(balance);
         device.servers[index] = Some(kind);
+        let after = device.idle_power(balance);
         for (offset, medium) in media.into_iter().enumerate() {
             let Some(medium) = medium else { continue };
             let slot = index * SERVER_SLOT_MEDIA + offset;
@@ -909,8 +926,20 @@ impl Engine {
             }
             device.slots[slot] = Some(medium);
         }
+        self.adjust_idle(id, before, after);
         self.media_changed();
         Ok(())
+    }
+
+    /// La consommation au repos d'un appareil a changé (un serveur posé, un module) : la classe
+    /// de pause de son réseau suit.
+    fn adjust_idle(&mut self, id: DeviceId, before: u64, after: u64) {
+        let Some(kind) = self.devices.get(&id).map(|device| device.kind) else { return };
+        let Some((network, _)) = self.topology.place_of(id) else { return };
+        let order = kind.pause_order();
+        if let Some(class) = self.power[network].classes.iter_mut().find(|(class, _)| *class == order) {
+            class.1 = class.1 - before + after;
+        }
     }
 
     /// Sort le serveur de l'emplacement `index` d'une baie, avec ses supports ou ses pièces à
@@ -919,8 +948,11 @@ impl Engine {
         if self.server_has_orders(id, index) {
             return None;
         }
+        let balance = &self.balance;
         let device = self.devices.get_mut(&id)?;
+        let before = device.idle_power(balance);
         let kind = device.servers.get_mut(index)?.take()?;
+        let after = device.idle_power(balance);
         let start = index * SERVER_SLOT_MEDIA;
         let media: Vec<Option<Medium>> = device.slots[start..start + kind.media()].iter_mut().map(Option::take).collect();
         let parts: Vec<Option<Part>> = if kind == ServerKind::Compute {
@@ -944,6 +976,7 @@ impl Engine {
             let reserve = &mut self.power[network].reserve;
             *reserve = reserve.saturating_sub(lost);
         }
+        self.adjust_idle(id, before, after);
         self.media_changed();
         Some(RemovedServer { kind, media, parts })
     }
@@ -1060,6 +1093,11 @@ impl Engine {
             return 0;
         }
         let Some((network, _)) = self.topology.place_of(id) else { return 0 };
+        self.draw_from(network, amount)
+    }
+
+    /// Prend jusqu'à `amount` FE sur la réserve d'un réseau ; renvoie ce qui est pris.
+    pub(crate) fn draw_from(&mut self, network: usize, amount: u64) -> u64 {
         let power = &mut self.power[network];
         let mut bill = amount.min(power.reserve);
         let drawn = bill;

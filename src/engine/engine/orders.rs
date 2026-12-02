@@ -1302,10 +1302,7 @@ impl Engine {
     /// depuis moins d'une seconde). Un lot qui attend sa baie ou sa machine ne chauffe pas : une
     /// baie en pause refroidit, même si ses lots gardent leur cœur.
     pub(super) fn core_heat(&self) -> HashMap<DeviceId, u64> {
-        let now = self.ticks;
-        let recent = self.craft.cores_next.iter().filter(|&(_, &next)| next + TICKS_PER_SECOND > now).map(|(&core, _)| core);
-        let working = self.craft.lots.values().filter(|lot| lot.working).filter_map(|lot| lot.core);
-        let active: HashSet<CoreRef> = working.chain(recent).collect();
+        let active = self.active_cores();
         let mut per_processor: BTreeMap<(DeviceId, usize, usize), u64> = BTreeMap::new();
         for core in active {
             *per_processor.entry((core.rack, core.server, core.place)).or_insert(0) += 1;
@@ -1321,6 +1318,24 @@ impl Engine {
             *heat.entry(rack).or_insert(0) += (tier.heat * busy.min(cores)).div_ceil(cores);
         }
         heat
+    }
+
+    /// Les cœurs qui ont travaillé à la dernière seconde : un lot qui avance, ou envoyé depuis
+    /// moins d'une seconde.
+    fn active_cores(&self) -> HashSet<CoreRef> {
+        let now = self.ticks;
+        let recent = self.craft.cores_next.iter().filter(|&(_, &next)| next + TICKS_PER_SECOND > now).map(|(&core, _)| core);
+        let working = self.craft.lots.values().filter(|lot| lot.working).filter_map(|lot| lot.core);
+        working.chain(recent).collect()
+    }
+
+    /// Les cœurs actifs de chaque baie.
+    pub(super) fn active_core_counts(&self) -> HashMap<DeviceId, u64> {
+        let mut counts = HashMap::new();
+        for core in self.active_cores() {
+            *counts.entry(core.rack).or_insert(0) += 1;
+        }
+        counts
     }
 
     fn processor_of(&self, core: CoreRef) -> crate::craft::Processor {

@@ -255,4 +255,5 @@ Contenu : antenne satellite, `nexus-api` 1.0, guide pour les modpacks, publicati
    - planificateur : déclencheurs d'énergie et de chaleur, actions sur les ports voisins (tests dans `tests/scheduler.rs`, dont une baie qui se régule seule) ;
    - l'antenne satellite se branche sur la fibre ;
    - chargeur de smartphone, et recharge payée sur la réserve, sur le PC aussi (`Engine::draw_energy`) ;
-   - chaleur de chaque baie dans l'onglet État du PC.
+   - chaleur de chaque baie dans l'onglet État du PC ;
+   - consommation des serveurs (spec 13) : au repos par serveur, en activité par support et par cœur, payée chaque seconde avec la chaleur.
