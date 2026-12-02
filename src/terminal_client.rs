@@ -6,7 +6,30 @@ use std::sync::Mutex;
 
 use mod_api::{ClientHost, Compound, Host, ItemStack, Tag};
 
-use crate::net::TerminalUpdate;
+use crate::net::{ProgramUpdate, TerminalUpdate};
+
+/// L'onglet ouvert du terminal (spec 10).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tab {
+    #[default]
+    Stock,
+    /// Écrire une recette d'établi sur une clé USB.
+    Programs,
+}
+
+impl Tab {
+    pub const ALL: [Tab; 2] = [Tab::Stock, Tab::Programs];
+}
+
+/// La grille de l'onglet programmes, telle que le serveur l'a envoyée.
+#[derive(Clone, Debug, Default)]
+pub struct Draft {
+    pub grid: Vec<Option<ItemStack>>,
+    /// Le résultat de la recette, avec sa quantité.
+    pub result: Option<ItemStack>,
+    /// Ce qui vient de se passer (voir `programs::Notice`).
+    pub notice: u8,
+}
 
 /// Ordre de la grille.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -60,6 +83,8 @@ struct State {
     pub sort: Sort,
     /// Ligne du haut de la grille.
     pub scroll: u32,
+    pub tab: Tab,
+    pub draft: Draft,
 }
 
 /// Ce qu'une case de la grille montre.
@@ -102,6 +127,35 @@ impl TerminalClient {
             }
         }
         state.dirty = true;
+    }
+
+    /// La grille de programme envoyée par le serveur.
+    pub fn apply_program(&self, host: &mut dyn ClientHost, update: ProgramUpdate) {
+        let host: &dyn ClientHost = host;
+        let decode = |bytes: &[u8]| match Tag::from_network_bytes(bytes, None) {
+            Ok((Tag::Compound(nbt), _)) => ItemStack::from_nbt(host, &nbt),
+            _ => None,
+        };
+        let draft = Draft {
+            grid: update.grid.iter().map(|cell| cell.as_deref().and_then(decode)).collect(),
+            result: update.result.as_deref().and_then(decode),
+            notice: update.notice,
+        };
+        self.state().draft = draft;
+    }
+
+    pub fn draft(&self) -> Draft {
+        self.state().draft.clone()
+    }
+
+    pub fn tab(&self) -> Tab {
+        self.state().tab
+    }
+
+    pub fn set_tab(&self, tab: Tab) {
+        let mut state = self.state();
+        state.tab = tab;
+        state.focused = false;
     }
 
     /// Les cases visibles, de la ligne `scroll`, pour une grille de `columns` × `rows`. Refait le

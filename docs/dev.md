@@ -68,7 +68,11 @@ Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s
 - **Autocraft** (jalon 2) :
   - **Serveur de calcul** (`nexus:compute_server`) : il va dans une baie. Sa ligne dans l'écran de la baie montre 2 places de processeur, puis 4 de barrette de RAM. Processeurs : `nexus:processor_basic` à `_endgame` ; barrettes : `nexus:ram_512mb` à `_32gb`.
   - **Fabricateurs** (`nexus:fabricator_1` à `_3`) : leur écran a 9 emplacements de clés USB (`nexus:usb_key`), de vrais emplacements de conteneur. Casser le fabricateur fait tomber les clés ; le moteur n'en garde qu'une copie des programmes, relue quand les clés changent.
-  - **Clés** : une clé posée seule dans l'établi redevient vierge, et son infobulle montre ce que fait son programme. En attendant l'onglet programmes du PC, on en écrit une avec `/give` ou `/item replace` et le composant `custom_data={nexus_program:{kind:0,priority:0,inputs:[{item:{id:"minecraft:oak_log",count:1},count:[L;0L,1L]}],outputs:[…]}}`.
+  - **Clés** : une clé posée seule dans l'établi redevient vierge, et son infobulle montre ce que fait son programme. On les écrit dans l'onglet programmes du PC.
+  - **PC, onglets** : deux boutons en haut à gauche, Stock (le coffre) et Programmes (la clé).
+    - Dans Programmes, un clic avec un objet le copie dans la grille d'établi fantôme, sans le prendre ; main vide, le clic vide la case.
+    - Le jeu donne la recette et ses restes (`recipe_for`). « Écrire » prend une clé vierge dans l'inventaire et y rend la clé écrite.
+    - La grille vit dans la session du joueur, côté serveur (`src/programs.rs`) ; le client la reçoit par le paquet `nexus:program_update`.
   - **Atelier de test** du monde NexusTest, sur la plateforme de verre vers −31 100 −22 : une baie (serveur de calcul et disque dur), un onduleur créatif, un fabricateur avec les clés bûche → planches et planches → coffre, et un PC.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur), ou un **onduleur créatif** (`nexus:creative_ups`, onglet créatif) branché sur le réseau la garde pleine en permanence.
 - **Commandes** :
@@ -145,7 +149,7 @@ Porte : zéro duplication ni perte d'objet en fuzzing. Ordre de travail, du plus
    - leurs recettes.
    
    Vérifié en jeu : 4 bûches donnent 2 coffres en un peu plus de 6 s (fabricateur niveau 1). Casser le fabricateur fait tomber ses 2 clés, sans doublon. Une commande en cours reprend exactement où elle en était après un redémarrage : le niveau se sauvegarde dès qu'une commande avance (`TickReport::orders_changed`).
-3. **PC, onglet programmes** : écrire une recette d'établi sur une clé USB vierge.
+3. **PC, onglet programmes** (fait) : écrire une recette d'établi sur une clé USB vierge. Les onglets prennent la place du titre ; l'écran écrit lui-même « Inventaire ». Vérifié en jeu : une bûche dans la grille donne « 4 planches », la clé écrite fait ses planches dans un fabricateur.
 4. **PC, onglet craft** : demander N objets, voir le plan ou les manques, confirmer ; suivre et annuler les commandes. Filtre « fabricable » dans le stock.
 5. **Automate et crafts à probabilité** : programmes de traitement pour les machines d'autres mods.
 6. **Planificateur** : règles « quand … alors … ».

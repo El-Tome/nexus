@@ -68,5 +68,15 @@
   "nexus.key.uses": "Avec :",
   "nexus.fabricator.working": "Au travail",
   "nexus.fabricator.waiting": "En attente",
-  "nexus.fabricator.unpowered": "Sans énergie"
+  "nexus.fabricator.unpowered": "Sans énergie",
+  "nexus.terminal.write": "Écrire",
+  "nexus.terminal.clear": "Vider",
+  "nexus.terminal.tab.stock": "Stock",
+  "nexus.terminal.tab.programs": "Programmes",
+  "nexus.program.written": "Clé écrite",
+  "nexus.program.no_blank_key": "Pas de clé vierge",
+  "nexus.program.no_recipe": "Pas de recette",
+  "nexus.program.inventory_full": "Inventaire plein",
+  "nexus.program.cell": "Clic avec un objet : le copier ici",
+  "nexus.program.write_help": "Écrit la recette sur une clé vierge de l'inventaire"
 }

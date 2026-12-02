@@ -13,6 +13,7 @@ mod log;
 mod net;
 mod persist;
 mod port;
+mod programs;
 mod rack;
 mod sessions;
 mod terminal;

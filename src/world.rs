@@ -18,6 +18,7 @@ use nexus_engine::{
 
 use crate::config::BalanceConfig;
 use crate::fabricator;
+use crate::programs;
 use crate::indicators::Indicators;
 use crate::log;
 use crate::net::{self, PortCell, PortUpdate};
@@ -493,6 +494,8 @@ impl World {
         if opened {
             let pos = Pos::new(click.pos[0], click.pos[1], click.pos[2]);
             self.with_level(host.dimension(), |level| level.sessions.open(click.player, pos));
+            // La grille de programme repart vide.
+            programs::send(host, click.player, &programs::empty_grid(), programs::Notice::None);
         }
         Some(if opened { InteractionResult::Success } else { InteractionResult::Fail })
     }
@@ -633,6 +636,26 @@ impl World {
             (data != current).then_some(data)
         })
         .flatten()
+    }
+
+    /// Un clic dans l'onglet programmes : la grille change (l'objet porté y est copié, sans être
+    /// pris), ou sa recette s'écrit sur une clé vierge. Le joueur reçoit la grille à jour.
+    fn program_action(&self, host: &mut dyn ServerHost, player: u128, action: Action, carried: Option<&ItemStack>) {
+        let dimension = host.dimension();
+        let grid = self
+            .with_level(dimension, |level| {
+                let draft = level.sessions.draft(player)?;
+                match action {
+                    Action::DraftCell(index) => draft[index as usize] = carried.map(programs::ghost),
+                    Action::ClearDraft => *draft = programs::empty_grid(),
+                    _ => {}
+                }
+                Some(draft.clone())
+            })
+            .flatten();
+        let Some(grid) = grid else { return };
+        let notice = if action == Action::Write { programs::write(host, player, &grid) } else { programs::Notice::None };
+        programs::send(host, player, &grid, notice);
     }
 
     /// Clic droit sur une baie : son écran s'ouvre.
@@ -844,6 +867,10 @@ impl World {
         action: Action,
         carried: &mut Option<ItemStack>,
     ) {
+        if matches!(action, Action::DraftCell(_) | Action::ClearDraft | Action::Write) {
+            self.program_action(host, player, action, carried.as_ref());
+            return;
+        }
         if let Some(stack) = carried.take() {
             *carried = self.deposit(host, pos, stack);
             return;
@@ -851,7 +878,7 @@ impl World {
         let dimension = host.dimension();
         let pos = Pos::new(pos[0], pos[1], pos[2]);
         let (key, half) = match action {
-            Action::Deposit => return,
+            Action::Deposit | Action::DraftCell(_) | Action::ClearDraft | Action::Write => return,
             Action::TakeStack(key) | Action::TakeToInventory(key) => (ResourceKey(key), false),
             Action::TakeHalf(key) => (ResourceKey(key), true),
         };

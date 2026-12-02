@@ -14,6 +14,8 @@ use nexus_engine::Pos;
 
 use crate::items;
 use crate::fabricator;
+use crate::programs;
+use crate::terminal_client;
 use crate::port::{self, PortAction, PortClient};
 use crate::rack::{self, RackAction};
 use crate::terminal::{self, Action, Hit, Layout, View};
@@ -287,18 +289,48 @@ impl BlockEntityPart for PcPart {
         let layout = Layout::of(host);
         let (cells, scroll, max_scroll) = self.client.cells(layout.columns, layout.rows);
         let (search, focused) = self.client.search();
-        let view = View { search: &search, focused, sort: self.client.sort(), cells: &cells, scroll, max_scroll };
+        let draft = self.client.draft();
+        let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
+        let notice = programs::Notice::text(draft.notice).map(|(key, fallback)| tr(key, fallback)).unwrap_or_default();
+        let labels = terminal::Labels {
+            inventory: tr("container.inventory", "Inventaire"),
+            write: tr("nexus.terminal.write", "Écrire"),
+            clear: tr("nexus.terminal.clear", "Vider"),
+            notice,
+        };
+        let icon = |id: &str| mod_api::Identifier::parse(id).ok().and_then(|id| host.item_key(&id)).and_then(|key| ItemStack::new(key, 1));
+        let tab_icons = [icon("minecraft:chest"), icon("nexus:usb_key")];
+        let view = View {
+            tab: self.client.tab(),
+            tab_icons: &tab_icons,
+            labels: &labels,
+            search: &search,
+            focused,
+            sort: self.client.sort(),
+            cells: &cells,
+            scroll,
+            max_scroll,
+            draft: &draft,
+        };
         terminal::draw(layout, event.draw, event.origin, &view);
     }
 
-    /// Un clic hors des emplacements : la recherche, le tri, la barre de défilement, ou une case
-    /// de la grille (qui devient un bouton du menu pour le serveur).
+    /// Un clic hors des emplacements : un onglet ; dans le stock, la recherche, le tri, la barre
+    /// de défilement ou une case de la grille ; dans les programmes, une case de la grille
+    /// d'établi ou un bouton. Ce qui touche au serveur devient un bouton du menu.
     fn screen_click(&self, host: &dyn ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
         let layout = Layout::of(host);
-        let hit = layout.hit(event.at);
+        let hit = layout.hit(event.at, self.client.tab());
         self.client.focus(hit == Hit::Search);
         match hit {
-            Hit::Search | Hit::Nothing => None,
+            Hit::Search | Hit::Nothing | Hit::Result => None,
+            Hit::Tab(tab) => {
+                self.client.set_tab(tab);
+                None
+            }
+            Hit::DraftCell(index) => Action::DraftCell(index).id(),
+            Hit::Write => Action::Write.id(),
+            Hit::ClearDraft => Action::ClearDraft.id(),
             Hit::Sort => {
                 self.client.next_sort();
                 None
@@ -323,11 +355,33 @@ impl BlockEntityPart for PcPart {
 
     fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
         let layout = Layout::of(host);
-        let Hit::Cell(index) = layout.hit(event.at) else { return };
-        let (cells, ..) = self.client.cells(layout.columns, layout.rows);
-        if let Some(cell) = cells.get(index as usize) {
-            event.lines.push(cell.name.clone());
-            event.lines.push(format!("× {}", full_count(cell.count)));
+        let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
+        match layout.hit(event.at, self.client.tab()) {
+            Hit::Cell(index) => {
+                let (cells, ..) = self.client.cells(layout.columns, layout.rows);
+                if let Some(cell) = cells.get(index as usize) {
+                    event.lines.push(cell.name.clone());
+                    event.lines.push(format!("× {}", full_count(cell.count)));
+                }
+            }
+            Hit::Tab(tab) => event.lines.push(match tab {
+                terminal_client::Tab::Stock => tr("nexus.terminal.tab.stock", "Stock"),
+                terminal_client::Tab::Programs => tr("nexus.terminal.tab.programs", "Programmes"),
+            }),
+            Hit::DraftCell(index) => {
+                if let Some(stack) = self.client.draft().grid.get(index as usize).cloned().flatten() {
+                    event.lines.push(host.hover_name(&stack));
+                } else {
+                    event.lines.push(tr("nexus.program.cell", "Clic avec un objet : le copier ici"));
+                }
+            }
+            Hit::Result => {
+                if let Some(stack) = self.client.draft().result {
+                    event.lines.push(format!("{} × {}", stack.count(), host.hover_name(&stack)));
+                }
+            }
+            Hit::Write => event.lines.push(tr("nexus.program.write_help", "Écrit la recette sur une clé vierge de l'inventaire")),
+            _ => {}
         }
     }
 

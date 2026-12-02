@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mod_api::{ServerHost, Tag};
+use mod_api::{ItemStack, ServerHost, Tag};
 use nexus_engine::{DeviceId, Engine, Pos, ResourceKey, StockCursor};
 
 use crate::items::ItemTable;
@@ -23,6 +23,8 @@ struct Session {
     /// l'identité.
     sent: HashMap<ResourceKey, u128>,
     known: HashSet<ResourceKey>,
+    /// La grille de l'onglet programmes.
+    draft: Vec<Option<ItemStack>>,
 }
 
 #[derive(Default)]
@@ -33,7 +35,19 @@ pub struct Sessions {
 impl Sessions {
     pub fn open(&mut self, player: u128, pos: Pos) {
         self.close(player);
-        self.list.push(Session { player, pos, cursor: None, sent: HashMap::new(), known: HashSet::new() });
+        self.list.push(Session {
+            player,
+            pos,
+            cursor: None,
+            sent: HashMap::new(),
+            known: HashSet::new(),
+            draft: crate::programs::empty_grid(),
+        });
+    }
+
+    /// La grille de programme de ce joueur, s'il a un terminal ouvert.
+    pub fn draft(&mut self, player: u128) -> Option<&mut Vec<Option<ItemStack>>> {
+        self.list.iter_mut().find(|session| session.player == player).map(|session| &mut session.draft)
     }
 
     pub fn close(&mut self, player: u128) {

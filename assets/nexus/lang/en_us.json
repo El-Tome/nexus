@@ -68,5 +68,15 @@
   "nexus.key.uses": "Uses:",
   "nexus.fabricator.working": "Working",
   "nexus.fabricator.waiting": "Waiting",
-  "nexus.fabricator.unpowered": "Unpowered"
+  "nexus.fabricator.unpowered": "Unpowered",
+  "nexus.terminal.write": "Write",
+  "nexus.terminal.clear": "Clear",
+  "nexus.terminal.tab.stock": "Stock",
+  "nexus.terminal.tab.programs": "Programs",
+  "nexus.program.written": "Key written",
+  "nexus.program.no_blank_key": "No blank key",
+  "nexus.program.no_recipe": "No recipe",
+  "nexus.program.inventory_full": "Inventory full",
+  "nexus.program.cell": "Click with an item: copy it here",
+  "nexus.program.write_help": "Writes the recipe on a blank key from your inventory"
 }

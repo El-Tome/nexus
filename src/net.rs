@@ -121,6 +121,51 @@ impl PayloadCodec for PortUpdate {
     }
 }
 
+/// La grille de l'onglet programmes du terminal, et ce qu'elle fabrique.
+#[derive(Debug, Default)]
+pub struct ProgramUpdate {
+    /// Les 9 cases de la grille, en NBT réseau.
+    pub grid: Vec<Option<Vec<u8>>>,
+    /// Le résultat de la recette, avec sa quantité.
+    pub result: Option<Vec<u8>>,
+    /// Ce qui vient de se passer (voir `programs::Notice`).
+    pub notice: u8,
+}
+
+impl PayloadCodec for ProgramUpdate {
+    fn encode(&self, out: &mut PayloadWriter) {
+        out.list(&self.grid, MAX_CELLS, |out, cell| {
+            out.bool(cell.is_some());
+            if let Some(nbt) = cell {
+                out.bytes(nbt, MAX_NBT);
+            }
+        });
+        out.bool(self.result.is_some());
+        if let Some(nbt) = &self.result {
+            out.bytes(nbt, MAX_NBT);
+        }
+        VarInt(i32::from(self.notice)).encode(out);
+    }
+
+    fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
+        let grid = input.list(MAX_CELLS, |input| if input.bool()? { Ok(Some(input.bytes(MAX_NBT)?.to_vec())) } else { Ok(None) })?;
+        let result = if input.bool()? { Some(input.bytes(MAX_NBT)?.to_vec()) } else { None };
+        let notice = u8::try_from(VarInt::decode(input)?.0).unwrap_or(0);
+        Ok(ProgramUpdate { grid, result, notice })
+    }
+
+    fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
+        payload_schema_leaf("nexus:program_update/1")
+    }
+}
+
+static PROGRAM: OnceLock<ToClient<ProgramUpdate>> = OnceLock::new();
+
+/// Le canal de la grille de programme vers le terminal, une fois enregistré.
+pub fn program() -> Option<&'static ToClient<ProgramUpdate>> {
+    PROGRAM.get()
+}
+
 static PORT: OnceLock<ToClient<PortUpdate>> = OnceLock::new();
 
 /// Le canal des filtres vers l'écran d'un port, une fois enregistré.
@@ -138,6 +183,14 @@ pub fn terminal() -> Option<&'static ToClient<TerminalUpdate>> {
 pub fn register(r: &mut dyn Registrar, client: Arc<TerminalClient>, port_client: Arc<PortClient>) {
     let mut payloads = r.payload_handlers();
     let mut view = payloads.registrar("1");
+    let draft_client = client.clone();
+    let token = view.play_to_client_typed::<ProgramUpdate>(PayloadId("nexus:program_update".into()), move |update, cx| {
+        if let Ok(host) = cx.client_host() {
+            draft_client.apply_program(host, update);
+        }
+        Ok(())
+    });
+    let _ = PROGRAM.set(token);
     let token = view.play_to_client_typed::<TerminalUpdate>(
         PayloadId("nexus:terminal_update".into()),
         move |update, cx| {
