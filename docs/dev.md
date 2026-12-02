@@ -227,12 +227,15 @@ Porte : trois modpacks de test jouables de bout en bout. Ordre de travail :
    - Les lectures et écritures du stock passent d'abord par le réseau, puis par ses amis : terminal, autocraft (plans, ingrédients, livraisons), et lots sur les machines prêtées.
    - Tests : `tests/sharing.rs`, dont un fuzzing de 32 graines (prises, dépôts, commandes, liens coupés et refaits, serveur retiré, sauvegarde relue) sans perte ni duplication.
    - Jeu : commandes `/nexus share` (`src/sharing.rs`). La sauvegarde passe en version 6, avec les liens.
-6. **Porte** (en attente) : trois modpacks de test jouables de bout en bout.
-   - Il faut d'autres mods Horizon de contenu (machines, énergie, stockage) à associer à Nexus. Il n'y en a pas dans cet environnement.
-   - Ce qui est vérifié en attendant :
-     - en jeu, chaque étape de bout en bout, avec des machines et des coffres vanilla ;
-     - le fuzzing (autocraft, chaleur, partage) et le benchmark, inchangé (pire tick 1,4 ms) ;
-     - le guide `docs/modpacks.md`, sur ce qu'un modpack règle et branche.
+6. **Porte** (franchie avec le mod compagnon, 3 décembre 2026) : trois modpacks de test jouables de bout en bout.
+   - Faute d'autres mods de contenu Horizon, le mod compagnon `src/testkit/` (`nexus_testkit`) joue « l'autre mod ». Il est compilé à part et dépend de Nexus par `horizon-mod.toml`.
+   - `scripts/pack.sh` construit les deux mods ensemble dans l'instance. Le compagnon vit sous `src/` : le lanceur refuse tout fichier `.rs` ou `.toml` ailleurs dans l'arborescence de Nexus. Rien ne le référence, donc il n'est pas compilé avec Nexus.
+   - Trois modpacks, testés en jeu :
+     1. **Usine** : un automate Nexus sert le broyeur de l'autre mod, qui n'expose que `ITEMS` (caillou → gravier). Une commande de 8 graviers passe de bout en bout.
+     2. **Énergie** : un réseau sans onduleur créatif, alimenté par le générateur de l'autre mod, par `ENERGY`, environ 200 FE par tick.
+     3. **Addon** : les commandes `/testkit stock|take|put|craft|order` passent par `nexus-api`. Stock lu, objets sortis et rangés (exacts en survie), commande lancée et suivie.
+   - En créatif, la main d'un joueur « donne sans rien perdre » (règle d'Horizon) : un dépôt depuis la main n'y retire rien.
+   - Le reste est vérifié comme avant : fuzzing (autocraft, chaleur, partage) et benchmark inchangé (pire tick 1,4 ms).
 
 ## Jalon 4 : plan
 

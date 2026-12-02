@@ -1,0 +1,9 @@
+[package]
+name = "mod-nexus-testkit"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Le SDK épinglé, comme pour Nexus. La dépendance à Nexus (`nexus`) est ajoutée par le lanceur
+# d'après horizon-mod.toml : ne pas la déclarer ici.
+horizon-mod-api = { path = ".horizon/sdk/api/crates/horizon-mod-api" }

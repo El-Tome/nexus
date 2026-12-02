@@ -29,6 +29,10 @@ mod world;
 
 use std::sync::Arc;
 
+/// `nexus-api` 1.0, publié par la racine du mod : un autre mod natif le déclare dans son
+/// `horizon-mod.toml` (`[dependencies] nexus = "^0.1"`) et appelle `nexus::NETWORK`.
+pub use nexus_api::{ApiError, NETWORK, NexusNetwork, OrderState, OrderView, VERSION};
+
 use mod_api::{
     AddServerReloadListenersEvent, ClientHost, ConfigLoadingEvent, ConfigReloadingEvent,
     ConfigUnloadingEvent, Flow, Host, HostSide, Hooks, LevelTickPostEvent, LevelUnloadEvent,

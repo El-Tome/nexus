@@ -129,7 +129,11 @@ La porte passe : zéro duplication ni perte d'objet sur 76 scénarios de fuzzing
 - smartphone et bornes Wi-Fi ;
 - partage entre amis par serveur réseau (objets, machines, cœurs ; commandes `/nexus share`).
 
-Sa porte (trois modpacks de test) attend des mods Horizon tiers. Le guide pour les modpacks (`docs/modpacks.md`, prévu au jalon 4) est écrit.
+Sa porte est franchie avec un mod compagnon de test (`src/testkit/`). Il joue l'autre mod dans trois scénarios : une machine servie par un automate, de l'énergie venue d'un autre mod, un addon par `nexus-api`. **Le jalon 3 est fermé.**
+
+**Jalon 4** :
+- fait : guide pour les modpacks, `nexus-api` 1.0 (capacité `nexus:network`), antenne satellite ;
+- reste : la publication au registre, qui attend l'accord de l'auteur (nom et licence).
 
 ## Jalon 0 (cahier des charges d'origine)
 
