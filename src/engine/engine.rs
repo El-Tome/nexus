@@ -305,6 +305,27 @@ impl Device {
         &self.servers
     }
 
+    /// L'énergie que l'appareil peut garder, en FE : le tampon de tout appareil ; la réserve d'un
+    /// onduleur ; pour une baie, son tampon plus ses modules onduleur (spec 2).
+    pub fn capacity(&self, balance: &Balance) -> u64 {
+        match self.kind {
+            DeviceKind::CreativeUps => CREATIVE_ENERGY,
+            DeviceKind::Ups(tier) => balance.ups_capacity[tier.index().min(1)],
+            _ => {
+                let modules: u64 = self
+                    .servers
+                    .iter()
+                    .flatten()
+                    .map(|server| match server {
+                        ServerKind::Ups(tier) => balance.ups_module_capacity[tier.index().min(1)],
+                        _ => 0,
+                    })
+                    .sum();
+                balance.energy_buffer + modules
+            }
+        }
+    }
+
     pub fn kind(&self) -> DeviceKind {
         self.kind
     }
@@ -546,9 +567,9 @@ impl Engine {
             return;
         }
         self.balance = balance;
-        let buffer = self.balance.energy_buffer;
-        for device in self.devices.values_mut().filter(|device| device.kind != DeviceKind::CreativeUps) {
-            device.energy = device.energy.min(buffer);
+        let balance = &self.balance;
+        for device in self.devices.values_mut() {
+            device.energy = device.energy.min(device.capacity(balance));
         }
         for transfer in self.transfers.values_mut() {
             if let Some(machine) = self.devices.get(&transfer.device).and_then(|device| self.balance.machine(device.kind)) {
@@ -824,6 +845,16 @@ impl Engine {
                 self.journal.push(key);
             }
         }
+        // Un module onduleur emporte ce qui dépasse la réserve de la baie sans lui.
+        let capacity = device.capacity(&self.balance);
+        let lost = device.energy.saturating_sub(capacity);
+        device.energy -= lost;
+        if lost > 0
+            && let Some((network, _)) = self.topology.place_of(id)
+        {
+            let reserve = &mut self.power[network].reserve;
+            *reserve = reserve.saturating_sub(lost);
+        }
         self.media_changed();
         Some(RemovedServer { kind, media, parts })
     }
@@ -841,10 +872,11 @@ impl Engine {
 
     /// L'énergie qu'un autre mod pousse dans un appareil. Renvoie ce qui a été accepté.
     pub fn receive_energy(&mut self, id: DeviceId, amount: u64) -> u64 {
-        let capacity = self.balance.energy_buffer;
+        let balance = &self.balance;
         let Some(device) = self.devices.get_mut(&id) else {
             return 0;
         };
+        let capacity = device.capacity(balance);
         let accepted = amount.min(capacity.saturating_sub(device.energy));
         device.energy += accepted;
         if let Some((network, rank)) = self.topology.place_of(id) {

@@ -117,6 +117,8 @@ fn server_code(kind: Option<ServerKind>) -> i32 {
         Some(ServerKind::Storage) => 1,
         Some(ServerKind::AdvancedStorage) => 2,
         Some(ServerKind::Compute) => 3,
+        Some(ServerKind::Ups(Tier::One)) => 4,
+        Some(ServerKind::Ups(_)) => 5,
     }
 }
 
@@ -125,6 +127,8 @@ fn server_of(code: i32) -> Option<ServerKind> {
         1 => Some(ServerKind::Storage),
         2 => Some(ServerKind::AdvancedStorage),
         3 => Some(ServerKind::Compute),
+        4 => Some(ServerKind::Ups(Tier::One)),
+        5 => Some(ServerKind::Ups(Tier::Two)),
         _ => None,
     }
 }

@@ -532,6 +532,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::Fabricator(tier) => 40 + i32::from(tier.number()),
         DeviceKind::Automate => 50,
         DeviceKind::Scheduler => 60,
+        DeviceKind::Ups(tier) => 70 + i32::from(tier.number()),
     }
 }
 
@@ -548,6 +549,7 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         41..=43 => Ok(DeviceKind::Fabricator(tier_of(code - 40)?)),
         50 => Ok(DeviceKind::Automate),
         60 => Ok(DeviceKind::Scheduler),
+        71..=72 => Ok(DeviceKind::Ups(tier_of(code - 70)?)),
         _ => Err(AttachmentError::Decode),
     }
 }
@@ -670,12 +672,15 @@ pub fn decode_contents(compound: &Compound) -> Result<Vec<(Compound, u128)>, Att
         .collect()
 }
 
-/// Code d'un serveur : 0 = serveur de stockage, 1 = avancé, 2 = calcul.
+/// Code d'un serveur : 0 = serveur de stockage, 1 = avancé, 2 = calcul, 3 et 4 = modules
+/// onduleur niveaux 1 et 2.
 pub fn server_code(kind: ServerKind) -> i32 {
     match kind {
         ServerKind::Storage => 0,
         ServerKind::AdvancedStorage => 1,
         ServerKind::Compute => 2,
+        ServerKind::Ups(Tier::One) => 3,
+        ServerKind::Ups(_) => 4,
     }
 }
 
@@ -684,6 +689,8 @@ pub fn server_of(code: i32) -> Option<ServerKind> {
         0 => Some(ServerKind::Storage),
         1 => Some(ServerKind::AdvancedStorage),
         2 => Some(ServerKind::Compute),
+        3 => Some(ServerKind::Ups(Tier::One)),
+        4 => Some(ServerKind::Ups(Tier::Two)),
         _ => None,
     }
 }

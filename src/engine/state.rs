@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::balance::{Balance, Tier};
 use crate::craft::{Part, Program};
-use crate::engine::{Device, Engine, Order, OrderId, OrderState, OrderStep, Rule, SavedMachineLot, CREATIVE_ENERGY};
+use crate::engine::{Device, Engine, Order, OrderId, OrderState, OrderStep, Rule, SavedMachineLot};
 use crate::medium::{Medium, MediumFamily, ServerKind};
 use crate::port::{PortFilter, Side};
 use crate::resource::ResourceKey;
@@ -228,9 +228,9 @@ impl Engine {
             }
             next_device = next_device.max(saved.id.0 + 1);
             occupied.insert(saved.pos, saved.id);
-            // Le tampon d'un onduleur créatif dépasse celui des autres appareils.
-            let capacity = if saved.kind == DeviceKind::CreativeUps { CREATIVE_ENERGY } else { balance.energy_buffer };
-            let energy = saved.energy.min(capacity);
+            // Chaque appareil garde au plus sa capacité (un onduleur, une baie et ses modules).
+            let shape = Device::restored(saved.kind, saved.pos, 0, Vec::new(), servers.clone(), 0, None);
+            let energy = saved.energy.min(shape.capacity(&balance));
             let mut device = Device::restored(saved.kind, saved.pos, saved.priority, slots, servers, energy, saved.network_id);
             if let Some(port) = saved.port {
                 if port.auto_order {

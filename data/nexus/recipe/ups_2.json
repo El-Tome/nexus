@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "D": "minecraft:diamond",
+    "R": "minecraft:redstone_block",
+    "U": "nexus:ups_1"
+  },
+  "pattern": [
+    " D ",
+    "RUR",
+    " D "
+  ],
+  "result": {
+    "id": "nexus:ups_2"
+  }
+}

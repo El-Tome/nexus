@@ -131,5 +131,12 @@
   "nexus.scheduler.action": "Alors : Sig émet un signal redstone, Cmd commande la quantité",
   "nexus.port.order_on": "Auto oui",
   "nexus.port.order_off": "Auto non",
-  "nexus.port.order_help": "Auto oui : ce qui manque dans le réseau est commandé, une pile au plus"
+  "nexus.port.order_help": "Auto oui : ce qui manque dans le réseau est commandé, une pile au plus",
+  "item.nexus.ssd_1": "SSD (4 To)",
+  "item.nexus.ssd_2": "SSD (16 To)",
+  "item.nexus.ssd_3": "SSD (64 To)",
+  "block.nexus.ups_1": "Onduleur (100 000 FE)",
+  "block.nexus.ups_2": "Onduleur (1 000 000 FE)",
+  "item.nexus.ups_module_1": "Module onduleur (50 000 FE)",
+  "item.nexus.ups_module_2": "Module onduleur (500 000 FE)"
 }

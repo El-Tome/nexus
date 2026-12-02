@@ -15,7 +15,8 @@
             "items": [
               "nexus:floppy_disk_2",
               "nexus:cd_2",
-              "nexus:hard_drive_2"
+              "nexus:hard_drive_2",
+              "nexus:ssd_2"
             ]
           }
         ]

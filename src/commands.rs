@@ -339,6 +339,7 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                     nexus_engine::DeviceKind::Fabricator(tier) => format!("Fabricateur {}", tier.number()),
                     nexus_engine::DeviceKind::Automate => "Automate".to_owned(),
                     nexus_engine::DeviceKind::Scheduler => "Planificateur".to_owned(),
+                    nexus_engine::DeviceKind::Ups(tier) => format!("Onduleur {}", tier.number()),
                 };
                 if let Some(port) = device.port() {
                     let cells: Vec<String> = port

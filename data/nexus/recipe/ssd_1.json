@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "misc",
+  "key": {
+    "D": "minecraft:diamond",
+    "G": "minecraft:gold_ingot",
+    "N": "minecraft:netherite_scrap",
+    "Q": "minecraft:quartz",
+    "R": "minecraft:redstone_block"
+  },
+  "pattern": [
+    "QNQ",
+    "DRD",
+    "QGQ"
+  ],
+  "result": {
+    "id": "nexus:ssd_1"
+  }
+}

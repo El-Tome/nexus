@@ -45,6 +45,7 @@ pub enum Element {
     Port(DeviceKind, Side),
     Fabricator(Tier),
     Scheduler,
+    Ups(Tier),
 }
 
 impl Element {
@@ -92,6 +93,8 @@ impl Element {
             // Posé contre une machine, il la regarde comme un port son inventaire.
             "nexus:automate" => Some(Element::Port(DeviceKind::Automate, Side::Down)),
             "nexus:scheduler" => Some(Element::Scheduler),
+            "nexus:ups_1" => Some(Element::Ups(Tier::One)),
+            "nexus:ups_2" => Some(Element::Ups(Tier::Two)),
             _ => Element::port_of(id),
         }
     }
@@ -252,6 +255,9 @@ impl Level {
                 self.ports_dirty = true;
                 self.fabricator_keys.remove(&pos);
             }
+            Change::Placed(Element::Ups(tier)) => {
+                let _ = self.engine.place_device(pos, DeviceKind::Ups(tier));
+            }
             Change::Placed(Element::Scheduler) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Scheduler);
                 self.scheduler_outputs.remove(&pos);
@@ -273,7 +279,8 @@ impl Level {
                 | Element::Port(..)
                 | Element::Switch(_)
                 | Element::Fabricator(_)
-                | Element::Scheduler,
+                | Element::Scheduler
+                | Element::Ups(_),
             ) => {
                 self.fabricator_keys.remove(&pos);
                 self.scheduler_outputs.remove(&pos);

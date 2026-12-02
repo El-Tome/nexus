@@ -139,6 +139,8 @@ const SECTIONS: &[(&str, &str)] = &[
     ),
     ("automate", "Automates : consommation en veille et au travail (FE par tick)."),
     ("scheduler", "Planificateur : consommation en FE par tick."),
+    ("ups", "Onduleurs en bloc : leur réserve en FE, par niveau."),
+    ("ups_module", "Modules onduleur de baie : la réserve qu'ils ajoutent à leur baie, en FE, par niveau."),
     ("processor", "Processeurs des serveurs de calcul : cœurs, et lots qu'un cœur envoie par seconde."),
     ("ram", "Barrettes de RAM : capacité en Mo (1 objet en cours de commande = 1 Mo)."),
     ("order", "Commandes : secondes sans progrès avant qu'une commande passe en « bloqué »."),
@@ -203,6 +205,8 @@ impl Balance {
             fabricator_power,
             automate_power,
             scheduler_power,
+            ups_capacity,
+            ups_module_capacity,
             processors,
             ram,
             order_stall_seconds,
@@ -244,6 +248,12 @@ impl Balance {
         fields.extend(power("fabricator", fabricator_power));
         fields.extend(power("automate", automate_power));
         fields.extend(power("scheduler", scheduler_power));
+        for (tier, capacity) in Tier::ALL.into_iter().zip(ups_capacity) {
+            fields.push(field(format!("ups.{}.capacity", tier_key(tier)), Number::U64(capacity), 1));
+        }
+        for (tier, capacity) in Tier::ALL.into_iter().zip(ups_module_capacity) {
+            fields.push(field(format!("ups_module.{}.capacity", tier_key(tier)), Number::U64(capacity), 1));
+        }
         for (processor, tier) in Processor::ALL.into_iter().zip(processors) {
             let prefix = format!("processor.{}", processor_key(processor));
             fields.push(field(format!("{prefix}.cores"), Number::U32(&mut tier.cores), 1));

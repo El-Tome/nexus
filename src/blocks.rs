@@ -176,6 +176,14 @@ pub fn register(
     );
     let usb_key = r.item_key("nexus:usb_key");
     r.item_part(usb_key, KeyTooltip);
+    // L'onduleur reçoit l'énergie des autres mods par un tampon plus large que les autres
+    // appareils, et la verse dans sa réserve à chaque tick.
+    let ups_type = r.block_entity_type("ups").blocks(&["ups_1", "ups_2"]).build();
+    r.block_entity_part(&ups_type, SwitchPart { world: world.clone() }).expect("type de block entity des onduleurs");
+    for name in ["nexus:ups_1", "nexus:ups_2"] {
+        let block = r.block_key(name);
+        r.block_energy(&block, ModEnergyBuffer { capacity: 10_000, max_insert: 10_000, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6] });
+    }
     let switch_type = r.block_entity_type("switch").blocks(&SWITCHES).build();
     r.block_entity_part(&switch_type, SwitchPart { world: world.clone() }).expect("type de block entity des switchs");
     for name in SWITCHES {

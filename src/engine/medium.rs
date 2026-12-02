@@ -23,17 +23,25 @@ pub enum ServerKind {
     AdvancedStorage,
     /// Serveur de calcul : 2 processeurs et 4 barrettes de RAM, pas de support (spec 7.4).
     Compute,
+    /// Module onduleur, niveau 1 ou 2 : il agrandit la réserve d'énergie de sa baie (spec 2).
+    Ups(Tier),
 }
 
 impl ServerKind {
-    pub const ALL: [ServerKind; 3] = [ServerKind::Storage, ServerKind::AdvancedStorage, ServerKind::Compute];
+    pub const ALL: [ServerKind; 5] = [
+        ServerKind::Storage,
+        ServerKind::AdvancedStorage,
+        ServerKind::Compute,
+        ServerKind::Ups(Tier::One),
+        ServerKind::Ups(Tier::Two),
+    ];
 
     /// Ses emplacements de support.
     pub const fn media(self) -> usize {
         match self {
             ServerKind::Storage => 4,
             ServerKind::AdvancedStorage => 8,
-            ServerKind::Compute => 0,
+            ServerKind::Compute | ServerKind::Ups(_) => 0,
         }
     }
 }

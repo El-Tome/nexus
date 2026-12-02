@@ -139,6 +139,10 @@ pub struct Balance {
     pub fabricator_power: Power,
     pub automate_power: Power,
     pub scheduler_power: Power,
+    /// Onduleurs en bloc, niveaux 1 et 2, en FE.
+    pub ups_capacity: [u64; 2],
+    /// Modules onduleur de baie, niveaux 1 et 2, en FE.
+    pub ups_module_capacity: [u64; 2],
     /// Processeurs, dans l'ordre de [`Processor::ALL`].
     pub processors: [ProcessorTier; 6],
     /// Barrettes de RAM, en Mo (1 objet = 1 Mo), dans l'ordre de [`RamStick::ALL`].
@@ -186,6 +190,7 @@ impl Balance {
             DeviceKind::Fabricator(_) => self.fabricator_power,
             DeviceKind::Automate => self.automate_power,
             DeviceKind::Scheduler => self.scheduler_power,
+            DeviceKind::Ups(_) => Power { idle: 0, active: 0 },
         }
     }
 
@@ -199,7 +204,7 @@ impl Balance {
             DeviceKind::ImportPort(tier) | DeviceKind::ExportPort(tier) => Some(self.port_machines[tier.index()]),
             DeviceKind::Fabricator(tier) => Some(self.fabricator_machines[tier.index()]),
             // L'automate ne déplace pas d'objets sur le réseau : il sert une machine voisine.
-            DeviceKind::Automate | DeviceKind::Scheduler => None,
+            DeviceKind::Automate | DeviceKind::Scheduler | DeviceKind::Ups(_) => None,
         }
     }
 
@@ -216,7 +221,8 @@ impl Balance {
             | DeviceKind::Switch(_)
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
-            | DeviceKind::Scheduler => false,
+            | DeviceKind::Scheduler
+            | DeviceKind::Ups(_) => false,
         }
     }
 
@@ -233,7 +239,8 @@ impl Balance {
             | DeviceKind::Switch(_)
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
-            | DeviceKind::Scheduler => 0,
+            | DeviceKind::Scheduler
+            | DeviceKind::Ups(_) => 0,
         }
     }
 
@@ -249,7 +256,8 @@ impl Balance {
             | DeviceKind::Switch(_)
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
-            | DeviceKind::Scheduler => 0,
+            | DeviceKind::Scheduler
+            | DeviceKind::Ups(_) => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -301,6 +309,8 @@ impl Default for Balance {
             fabricator_power: Power { idle: 0, active: 16 },
             automate_power: Power { idle: 0, active: 2 },
             scheduler_power: Power { idle: 1, active: 1 },
+            ups_capacity: [100_000, 1_000_000],
+            ups_module_capacity: [50_000, 500_000],
             processors: [
                 ProcessorTier { cores: 2, lots_per_second: 1 },
                 ProcessorTier { cores: 4, lots_per_second: 2 },

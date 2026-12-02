@@ -136,6 +136,8 @@ fn server_id(kind: ServerKind) -> &'static str {
         ServerKind::Storage => "nexus:storage_server",
         ServerKind::AdvancedStorage => "nexus:advanced_storage_server",
         ServerKind::Compute => "nexus:compute_server",
+        ServerKind::Ups(Tier::One) => "nexus:ups_module_1",
+        ServerKind::Ups(_) => "nexus:ups_module_2",
     }
 }
 

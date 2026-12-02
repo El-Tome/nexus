@@ -72,6 +72,8 @@ pub enum DeviceKind {
     Automate,
     /// Planificateur (spec 9.2) : des règles « quand … alors … ».
     Scheduler,
+    /// Onduleur, niveau 1 ou 2 (spec 2) : une grande réserve d'énergie, posée sur le réseau.
+    Ups(Tier),
 }
 
 impl DeviceKind {
@@ -91,7 +93,8 @@ impl DeviceKind {
             | DeviceKind::ExportPort(_)
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
-            | DeviceKind::Scheduler => false,
+            | DeviceKind::Scheduler
+            | DeviceKind::Ups(_) => false,
         }
     }
 
@@ -107,7 +110,8 @@ impl DeviceKind {
             | DeviceKind::Switch(_)
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
-            | DeviceKind::Scheduler => None,
+            | DeviceKind::Scheduler
+            | DeviceKind::Ups(_) => None,
         }
     }
 
@@ -121,7 +125,8 @@ impl DeviceKind {
             | DeviceKind::LargeRack
             | DeviceKind::CreativeUps
             | DeviceKind::Switch(_)
-            | DeviceKind::Scheduler => 3,
+            | DeviceKind::Scheduler
+            | DeviceKind::Ups(_) => 3,
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
             DeviceKind::Fabricator(_) | DeviceKind::Automate => 1,
         }
