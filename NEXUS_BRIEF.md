@@ -122,6 +122,15 @@ On peut jouer en survie. La porte passe : avec 4 000 types, l'écran du PC reste
 
 La porte passe : zéro duplication ni perte d'objet sur 76 scénarios de fuzzing. Les 500 commandes du benchmark tiennent sous 0,5 ms par tick.
 
+**Le contenu du jalon 3 est fait** (3 décembre 2026) :
+- SSD ;
+- onduleurs, en bloc et en module de baie ;
+- chaleur des baies et échangeur à modules ;
+- smartphone et bornes Wi-Fi ;
+- partage entre amis par serveur réseau (objets, machines, cœurs ; commandes `/nexus share`).
+
+Sa porte (trois modpacks de test) attend des mods Horizon tiers. Le guide pour les modpacks (`docs/modpacks.md`, prévu au jalon 4) est écrit.
+
 ## Jalon 0 (cahier des charges d'origine)
 
 Créer le projet (`cargo horizon-mod new nexus --template native`, Rust ≥ 1.95) et coder la plus petite tranche jouable :

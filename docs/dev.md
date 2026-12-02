@@ -227,4 +227,9 @@ Porte : trois modpacks de test jouables de bout en bout. Ordre de travail :
    - Les lectures et écritures du stock passent d'abord par le réseau, puis par ses amis : terminal, autocraft (plans, ingrédients, livraisons), et lots sur les machines prêtées.
    - Tests : `tests/sharing.rs`, dont un fuzzing de 32 graines (prises, dépôts, commandes, liens coupés et refaits, serveur retiré, sauvegarde relue) sans perte ni duplication.
    - Jeu : commandes `/nexus share` (`src/sharing.rs`). La sauvegarde passe en version 6, avec les liens.
-6. **Porte**.
+6. **Porte** (en attente) : trois modpacks de test jouables de bout en bout.
+   - Il faut d'autres mods Horizon de contenu (machines, énergie, stockage) à associer à Nexus. Il n'y en a pas dans cet environnement.
+   - Ce qui est vérifié en attendant :
+     - en jeu, chaque étape de bout en bout, avec des machines et des coffres vanilla ;
+     - le fuzzing (autocraft, chaleur, partage) et le benchmark, inchangé (pire tick 1,4 ms) ;
+     - le guide `docs/modpacks.md`, sur ce qu'un modpack règle et branche.
