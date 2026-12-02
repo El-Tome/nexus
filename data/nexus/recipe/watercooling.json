@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "C": "minecraft:copper_ingot",
+    "D": "minecraft:diamond",
+    "G": "minecraft:glass",
+    "R": "nexus:radiator",
+    "W": "minecraft:water_bucket"
+  },
+  "pattern": [
+    "GWG",
+    "CRC",
+    "GDG"
+  ],
+  "result": {
+    "id": "nexus:watercooling"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "I": "minecraft:iron_ingot",
+    "R": "minecraft:redstone",
+    "S": "minecraft:stick"
+  },
+  "pattern": [
+    "ISI",
+    "SRS",
+    "ISI"
+  ],
+  "result": {
+    "id": "nexus:fan"
+  }
+}

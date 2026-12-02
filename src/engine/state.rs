@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::balance::{Balance, Tier};
 use crate::craft::{Part, Program};
-use crate::engine::{Device, Engine, Order, OrderId, OrderState, OrderStep, Rule, SavedMachineLot};
+use crate::engine::{Cooler, Device, Engine, Order, OrderId, OrderState, OrderStep, Rule, SavedMachineLot};
 use crate::medium::{Medium, MediumFamily, ServerKind};
 use crate::port::{PortFilter, Side};
 use crate::resource::ResourceKey;
@@ -78,6 +78,8 @@ pub struct SavedDevice {
     pub automate: Option<(Side, bool)>,
     /// Les règles d'un planificateur.
     pub rules: Vec<Rule>,
+    /// Les modules d'un échangeur.
+    pub coolers: Vec<Option<Cooler>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,6 +149,7 @@ impl Engine {
                     programs: device.programs().to_vec(),
                     automate: device.automate().map(|config| (config.face, config.wait_empty)),
                     rules: self.scheduler(id).map(|scheduler| scheduler.rules().to_vec()).unwrap_or_default(),
+                    coolers: device.coolers().to_vec(),
                 })
                 .collect(),
             next_device,
@@ -242,6 +245,7 @@ impl Engine {
                 Some((face, wait_empty)) => device.with_automate(face, wait_empty),
                 None => device,
             };
+            let device = device.with_coolers(saved.coolers);
             let (device, extra_parts, extra_programs) = device.with_craft(saved.parts, saved.programs);
             if !extra_parts.is_empty() || !extra_programs.is_empty() {
                 return Err(StateError::TooManyParts(saved.id, extra_parts, extra_programs));

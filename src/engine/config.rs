@@ -10,6 +10,7 @@ use std::collections::HashSet;
 
 use crate::balance::{Balance, Machine, Power, Tier};
 use crate::craft::{Processor, RamStick};
+use crate::engine::Cooler;
 use crate::medium::MediumFamily;
 
 /// Une valeur lue dans un fichier.
@@ -106,6 +107,16 @@ fn processor_key(processor: Processor) -> &'static str {
     }
 }
 
+fn cooler_key(cooler: Cooler) -> &'static str {
+    match cooler {
+        Cooler::Fan => "fan",
+        Cooler::Radiator => "radiator",
+        Cooler::CpuCooler => "cpu_cooler",
+        Cooler::Pump => "pump",
+        Cooler::Watercooling => "watercooling",
+    }
+}
+
 fn ram_key(stick: RamStick) -> &'static str {
     match stick {
         RamStick::Mb512 => "mb_512",
@@ -141,7 +152,9 @@ const SECTIONS: &[(&str, &str)] = &[
     ("scheduler", "Planificateur : consommation en FE par tick."),
     ("ups", "Onduleurs en bloc : leur réserve en FE, par niveau."),
     ("ups_module", "Modules onduleur de baie : la réserve qu'ils ajoutent à leur baie, en FE, par niveau."),
-    ("processor", "Processeurs des serveurs de calcul : cœurs, et lots qu'un cœur envoie par seconde."),
+    ("heat", "Chaleur des baies (spec 3), en dixièmes de °C : enabled (0 ou 1), multiplier, chaleur d'un support actif par famille, dissipation à l'air libre."),
+    ("exchanger", "Modules d'échangeur : ce qu'ils dissipent (dixièmes de °C) et consomment (FE par tick)."),
+    ("processor", "Processeurs des serveurs de calcul : cœurs, lots qu’un cœur envoie par seconde, chaleur à pleine charge (dixièmes de °C)."),
     ("ram", "Barrettes de RAM : capacité en Mo (1 objet en cours de commande = 1 Mo)."),
     ("order", "Commandes : secondes sans progrès avant qu'une commande passe en « bloqué »."),
     ("energy", "Tampon d'énergie de chaque appareil, en FE : les tampons d'un réseau forment sa réserve."),
@@ -207,6 +220,12 @@ impl Balance {
             scheduler_power,
             ups_capacity,
             ups_module_capacity,
+            heat_enabled,
+            heat_multiplier,
+            heat_media,
+            heat_air,
+            cooler_cooling,
+            cooler_power,
             processors,
             ram,
             order_stall_seconds,
@@ -258,6 +277,17 @@ impl Balance {
             let prefix = format!("processor.{}", processor_key(processor));
             fields.push(field(format!("{prefix}.cores"), Number::U32(&mut tier.cores), 1));
             fields.push(field(format!("{prefix}.lots_per_second"), Number::U32(&mut tier.lots_per_second), 1));
+            fields.push(field(format!("{prefix}.heat"), Number::U64(&mut tier.heat), 0));
+        }
+        fields.push(field("heat.enabled".into(), Number::U32(heat_enabled), 0));
+        fields.push(field("heat.multiplier".into(), Number::U32(heat_multiplier), 0));
+        for (family, heat) in MediumFamily::ALL.into_iter().zip(heat_media) {
+            fields.push(field(format!("heat.media.{}", family_key(family)), Number::U64(heat), 0));
+        }
+        fields.push(field("heat.air".into(), Number::U64(heat_air), 0));
+        for ((cooler, cooling), power) in Cooler::ALL.into_iter().zip(cooler_cooling).zip(cooler_power) {
+            fields.push(field(format!("exchanger.{}.cooling", cooler_key(cooler)), Number::U64(cooling), 0));
+            fields.push(field(format!("exchanger.{}.power", cooler_key(cooler)), Number::U64(power), 0));
         }
         for (stick, capacity) in RamStick::ALL.into_iter().zip(ram) {
             fields.push(field(format!("ram.{}.capacity", ram_key(stick)), Number::U128(capacity), 1));

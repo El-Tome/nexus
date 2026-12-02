@@ -402,6 +402,9 @@ impl SavedLevel {
                 programs: device.programs.into_iter().map(|record| record.and_then(|record| record.restore(host, items))).collect(),
                 automate: device.automate,
                 rules: device.rules.into_iter().map(|rule| rule.restore(host, items)).collect(),
+                // Les modules d'un échangeur sont dans le conteneur du bloc : il les recopie au
+                // premier tick.
+                coolers: Vec::new(),
             })
             .collect();
         let orders = self
@@ -533,6 +536,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::Automate => 50,
         DeviceKind::Scheduler => 60,
         DeviceKind::Ups(tier) => 70 + i32::from(tier.number()),
+        DeviceKind::Exchanger => 80,
     }
 }
 
@@ -550,6 +554,7 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         50 => Ok(DeviceKind::Automate),
         60 => Ok(DeviceKind::Scheduler),
         71..=72 => Ok(DeviceKind::Ups(tier_of(code - 70)?)),
+        80 => Ok(DeviceKind::Exchanger),
         _ => Err(AttachmentError::Decode),
     }
 }

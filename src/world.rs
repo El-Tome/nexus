@@ -17,6 +17,7 @@ use nexus_engine::{
 };
 
 use crate::config::BalanceConfig;
+use crate::exchanger;
 use crate::fabricator;
 use crate::programs;
 use crate::scheduler;
@@ -46,6 +47,7 @@ pub enum Element {
     Fabricator(Tier),
     Scheduler,
     Ups(Tier),
+    Exchanger,
 }
 
 impl Element {
@@ -95,6 +97,7 @@ impl Element {
             "nexus:scheduler" => Some(Element::Scheduler),
             "nexus:ups_1" => Some(Element::Ups(Tier::One)),
             "nexus:ups_2" => Some(Element::Ups(Tier::Two)),
+            "nexus:exchanger" => Some(Element::Exchanger),
             _ => Element::port_of(id),
         }
     }
@@ -258,6 +261,9 @@ impl Level {
             Change::Placed(Element::Ups(tier)) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Ups(tier));
             }
+            Change::Placed(Element::Exchanger) => {
+                let _ = self.engine.place_device(pos, DeviceKind::Exchanger);
+            }
             Change::Placed(Element::Scheduler) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Scheduler);
                 self.scheduler_outputs.remove(&pos);
@@ -280,7 +286,8 @@ impl Level {
                 | Element::Switch(_)
                 | Element::Fabricator(_)
                 | Element::Scheduler
-                | Element::Ups(_),
+                | Element::Ups(_)
+                | Element::Exchanger,
             ) => {
                 self.fabricator_keys.remove(&pos);
                 self.scheduler_outputs.remove(&pos);
@@ -671,6 +678,23 @@ impl World {
             level.fabricator_keys.insert(pos, keys.to_vec());
             level.mark_dirty();
         });
+    }
+
+    /// Les modules d'un échangeur ont pu changer : le moteur recopie ceux de son conteneur. Puis
+    /// les données de son écran : la baie qu'il refroidit et sa chaleur.
+    pub fn sync_exchanger(&self, host: &dyn Host, dimension: &str, pos: [i32; 3], modules: &[Option<ItemStack>], current: &[i32]) -> Option<Vec<i32>> {
+        self.with_level(dimension, |level| {
+            let id = level.engine.device_at(Pos::new(pos[0], pos[1], pos[2]))?;
+            for index in 0..nexus_engine::EXCHANGER_MODULES {
+                let cooler = modules.get(index).and_then(Option::as_ref).and_then(|stack| items::cooler_kind(host, stack));
+                if level.engine.device(id)?.coolers().get(index).copied().flatten() != cooler {
+                    level.engine.set_cooler(id, index, cooler);
+                }
+            }
+            let data = exchanger::data(&level.engine, id);
+            (data != current).then_some(data)
+        })
+        .flatten()
     }
 
     /// Le bouton de l'écran d'un automate : attendre, ou non, que sa machine soit vide.

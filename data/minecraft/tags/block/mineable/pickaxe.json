@@ -26,6 +26,7 @@
     "nexus:automate",
     "nexus:scheduler",
     "nexus:ups_1",
-    "nexus:ups_2"
+    "nexus:ups_2",
+    "nexus:exchanger"
   ]
 }

@@ -7,6 +7,7 @@ mod blocks;
 mod commands;
 mod config;
 mod crafting;
+mod exchanger;
 mod fabricator;
 mod indicators;
 mod items;

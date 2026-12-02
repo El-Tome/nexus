@@ -1,7 +1,7 @@
 //! Identité durable des objets, et supports (disquettes, CD…) en tant qu'objets du jeu.
 
 use mod_api::{Compound, Host, Identifier, ItemResource, ItemStack, Tag};
-use nexus_engine::{Interner, MediumFamily, Part, Processor, RamStick, ResourceKey, ServerKind, Tier};
+use nexus_engine::{Cooler, Interner, MediumFamily, Part, Processor, RamStick, ResourceKey, ServerKind, Tier};
 
 use crate::persist::{self, DropRecord, MediumRecord, ProgramRecord};
 
@@ -228,6 +228,22 @@ pub fn part_kind(host: &dyn Host, stack: &ItemStack) -> Option<Part> {
 
 pub fn part_stack(host: &dyn Host, part: Part) -> Option<ItemStack> {
     stack_of(host, part_id(part))
+}
+
+/// L'objet d'un module d'échangeur.
+pub fn cooler_id(cooler: Cooler) -> &'static str {
+    match cooler {
+        Cooler::Fan => "nexus:fan",
+        Cooler::Radiator => "nexus:radiator",
+        Cooler::CpuCooler => "nexus:cpu_cooler",
+        Cooler::Pump => "nexus:pump",
+        Cooler::Watercooling => "nexus:watercooling",
+    }
+}
+
+/// Le module d'échangeur que porte cette pile.
+pub fn cooler_kind(host: &dyn Host, stack: &ItemStack) -> Option<Cooler> {
+    Cooler::ALL.into_iter().find(|&cooler| is_item(host, stack, cooler_id(cooler)))
 }
 
 /// Une pile d'objets d'une identité durable : au plus une pile pleine.

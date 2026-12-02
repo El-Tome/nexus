@@ -82,6 +82,8 @@ pub enum Stall {
     NoProcessor,
     /// Sa baie est en pause faute d'énergie, ou hors réseau.
     Unpowered,
+    /// Sa baie est en pause : elle a atteint 90 °C (spec 3.2).
+    Overheated,
     /// Le stockage du réseau est plein : ce qu'elle livre attend dans sa RAM.
     NoRoom,
     /// Ses lots attendent leurs ingrédients, ou des machines occupées.
@@ -917,6 +919,9 @@ impl Engine {
     fn stall_cause(&self, id: OrderId, network: Option<usize>) -> Stall {
         let order = &self.craft.orders[&id];
         let Some(network) = network else { return Stall::Unpowered };
+        if self.devices.get(&order.rack).is_some_and(|rack| rack.overheated) {
+            return Stall::Overheated;
+        }
         if !self.devices.get(&order.rack).is_some_and(|rack| rack.powered) {
             return Stall::Unpowered;
         }
@@ -1188,7 +1193,9 @@ impl Engine {
         let lot_id = TransferId(self.next_transfer);
         self.next_transfer += 1;
         let per_second = self.balance.processor(self.processor_of(core)).lots_per_second.max(1);
-        self.craft.cores_next.insert(core, now + TICKS_PER_SECOND.div_ceil(u64::from(per_second)));
+        // Une baie chaude espace les lots de ses cœurs (spec 3.2).
+        let pause = TICKS_PER_SECOND.div_ceil(u64::from(per_second)) * 100 / self.heat_speed(core.rack).max(1);
+        self.craft.cores_next.insert(core, now + pause);
         self.craft.busy_cores.insert(core);
         self.devices.get_mut(&machine).expect("libre").lot = Some(lot_id);
         let lot = Lot {
@@ -1286,6 +1293,32 @@ impl Engine {
             *order.held.entry(key).or_insert(0) += amount;
         }
         order.progress = now;
+    }
+
+    /// La chaleur des processeurs de chaque baie à la dernière seconde, en dixièmes de °C :
+    /// chacun chauffe au prorata de ses cœurs qui ont travaillé (un lot qui avance, ou envoyé
+    /// depuis moins d'une seconde). Un lot qui attend sa baie ou sa machine ne chauffe pas : une
+    /// baie en pause refroidit, même si ses lots gardent leur cœur.
+    pub(super) fn core_heat(&self) -> HashMap<DeviceId, u64> {
+        let now = self.ticks;
+        let recent = self.craft.cores_next.iter().filter(|&(_, &next)| next + TICKS_PER_SECOND > now).map(|(&core, _)| core);
+        let working = self.craft.lots.values().filter(|lot| lot.working).filter_map(|lot| lot.core);
+        let active: HashSet<CoreRef> = working.chain(recent).collect();
+        let mut per_processor: BTreeMap<(DeviceId, usize, usize), u64> = BTreeMap::new();
+        for core in active {
+            *per_processor.entry((core.rack, core.server, core.place)).or_insert(0) += 1;
+        }
+        let mut heat = HashMap::new();
+        for ((rack, server, place), busy) in per_processor {
+            let Some(Part::Processor(processor)) = self.devices.get(&rack).and_then(|device| device.parts[server * COMPUTE_PARTS + place])
+            else {
+                continue;
+            };
+            let tier = self.balance.processor(processor);
+            let cores = u64::from(tier.cores.max(1));
+            *heat.entry(rack).or_insert(0) += (tier.heat * busy.min(cores)).div_ceil(cores);
+        }
+        heat
     }
 
     fn processor_of(&self, core: CoreRef) -> crate::craft::Processor {

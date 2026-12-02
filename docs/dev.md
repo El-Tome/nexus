@@ -213,7 +213,9 @@ Porte : trois modpacks de test jouables de bout en bout. Ordre de travail :
 
 1. **SSD** (fait) : trois niveaux (4, 16, 64 To), recette après le disque dur, kits d'amélioration comme les autres supports.
 2. **Onduleur** (fait) : bloc (100 000 puis 1 000 000 FE) et module de baie (50 000 puis 500 000 FE), qui agrandissent la réserve du réseau (spec 2). L'énergie entre par l'onduleur en bloc comme par une baie. Un module retiré emporte ce qui dépasse la capacité de la baie sans lui. Clés de config : `ups.<niveau>.capacity`, `ups_module.<niveau>.capacity`.
-3. **Chaleur et échangeur** (spec 3) : chaleur par baie, ralentissement puis pause des serveurs, échangeur à quatre modules.
+3. **Chaleur et échangeur** (fait ; spec 3 et 3.4) : chaleur par baie, recalculée chaque seconde (`src/engine/engine/heat.rs`). Une baie en pause compte comme sans énergie, un cas que le moteur gère déjà sans rien perdre. L'échangeur a quatre modules, recopiés depuis le conteneur du bloc. Son écran affiche la chaleur de la baie, et `/nexus info` sur une baie aussi.
+
+   Tests : `tests/heat.rs`, et le fuzzing tire une chaleur renforcée au hasard (pauses de surchauffe dans la plupart des graines). Le benchmark autocraft coupe la chaleur : il mesure le moteur, pas l'équilibrage.
 4. **Smartphone et bornes Wi-Fi** (spec 10) : le terminal à distance, à portée d'une borne du réseau.
 5. **Partage entre amis** (spec 11.2) : serveur réseau, objets, machines et cœurs partagés.
 6. **Porte**.

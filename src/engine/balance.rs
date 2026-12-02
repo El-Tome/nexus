@@ -98,6 +98,8 @@ pub struct ProcessorTier {
     pub cores: u32,
     /// Lots qu'un cœur envoie par seconde, au plus.
     pub lots_per_second: u32,
+    /// Chaleur du processeur quand tous ses cœurs travaillent, en dixièmes de °C (spec 13).
+    pub heat: u64,
 }
 
 /// Consommation d'un appareil, en FE par tick.
@@ -143,6 +145,19 @@ pub struct Balance {
     pub ups_capacity: [u64; 2],
     /// Modules onduleur de baie, niveaux 1 et 2, en FE.
     pub ups_module_capacity: [u64; 2],
+    /// La chaleur (spec 3) : 0 la coupe, 1 l'active.
+    pub heat_enabled: u32,
+    /// Multiplie la chaleur produite (option « chaleur renforcée »).
+    pub heat_multiplier: u32,
+    /// Chaleur d'un support actif dans une baie, par famille, en dixièmes de °C.
+    pub heat_media: [u64; 4],
+    /// Ce qu'une baie dissipe à l'air libre, en dixièmes de °C.
+    pub heat_air: u64,
+    /// Ce que dissipe chaque module d'échangeur (ventilateur, radiateur, ventirad, pompe,
+    /// watercooling), en dixièmes de °C.
+    pub cooler_cooling: [u64; 5],
+    /// Ce que consomme chaque module d'échangeur, en FE par tick.
+    pub cooler_power: [u64; 5],
     /// Processeurs, dans l'ordre de [`Processor::ALL`].
     pub processors: [ProcessorTier; 6],
     /// Barrettes de RAM, en Mo (1 objet = 1 Mo), dans l'ordre de [`RamStick::ALL`].
@@ -190,7 +205,8 @@ impl Balance {
             DeviceKind::Fabricator(_) => self.fabricator_power,
             DeviceKind::Automate => self.automate_power,
             DeviceKind::Scheduler => self.scheduler_power,
-            DeviceKind::Ups(_) => Power { idle: 0, active: 0 },
+            // L'échangeur consomme selon ses modules : voir `Device::idle_power`.
+            DeviceKind::Ups(_) | DeviceKind::Exchanger => Power { idle: 0, active: 0 },
         }
     }
 
@@ -204,7 +220,7 @@ impl Balance {
             DeviceKind::ImportPort(tier) | DeviceKind::ExportPort(tier) => Some(self.port_machines[tier.index()]),
             DeviceKind::Fabricator(tier) => Some(self.fabricator_machines[tier.index()]),
             // L'automate ne déplace pas d'objets sur le réseau : il sert une machine voisine.
-            DeviceKind::Automate | DeviceKind::Scheduler | DeviceKind::Ups(_) => None,
+            DeviceKind::Automate | DeviceKind::Scheduler | DeviceKind::Ups(_) | DeviceKind::Exchanger => None,
         }
     }
 
@@ -222,7 +238,8 @@ impl Balance {
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
             | DeviceKind::Scheduler
-            | DeviceKind::Ups(_) => false,
+            | DeviceKind::Ups(_)
+            | DeviceKind::Exchanger => false,
         }
     }
 
@@ -240,7 +257,8 @@ impl Balance {
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
             | DeviceKind::Scheduler
-            | DeviceKind::Ups(_) => 0,
+            | DeviceKind::Ups(_)
+            | DeviceKind::Exchanger => 0,
         }
     }
 
@@ -257,7 +275,8 @@ impl Balance {
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
             | DeviceKind::Scheduler
-            | DeviceKind::Ups(_) => 0,
+            | DeviceKind::Ups(_)
+            | DeviceKind::Exchanger => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -311,13 +330,19 @@ impl Default for Balance {
             scheduler_power: Power { idle: 1, active: 1 },
             ups_capacity: [100_000, 1_000_000],
             ups_module_capacity: [50_000, 500_000],
+            heat_enabled: 1,
+            heat_multiplier: 1,
+            heat_media: [0, 0, 10, 5],
+            heat_air: 200,
+            cooler_cooling: [200, 400, 600, 0, 1_500],
+            cooler_power: [1, 1, 1, 1, 4],
             processors: [
-                ProcessorTier { cores: 2, lots_per_second: 1 },
-                ProcessorTier { cores: 4, lots_per_second: 2 },
-                ProcessorTier { cores: 8, lots_per_second: 2 },
-                ProcessorTier { cores: 16, lots_per_second: 4 },
-                ProcessorTier { cores: 64, lots_per_second: 4 },
-                ProcessorTier { cores: 256, lots_per_second: 8 },
+                ProcessorTier { cores: 2, lots_per_second: 1, heat: 20 },
+                ProcessorTier { cores: 4, lots_per_second: 2, heat: 40 },
+                ProcessorTier { cores: 8, lots_per_second: 2, heat: 80 },
+                ProcessorTier { cores: 16, lots_per_second: 4, heat: 160 },
+                ProcessorTier { cores: 64, lots_per_second: 4, heat: 480 },
+                ProcessorTier { cores: 256, lots_per_second: 8, heat: 1_600 },
             ],
             ram: [512, 2_048, 8_192, 32_768],
             order_stall_seconds: 30,

@@ -13,9 +13,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod heat;
 mod orders;
 mod scheduler;
 
+pub use heat::{Cooler, EXCHANGER_MODULES, PAUSE_AT, RESUME_BELOW, ROOM_TEMPERATURE, RackHeat, SLOW_FROM, cooling};
 pub use scheduler::{Rule, RuleAction, SCHEDULER_RULES, Scheduler, Trigger};
 
 pub use orders::{
@@ -191,6 +193,13 @@ pub struct Device {
     automate: Option<Box<AutomateConfig>>,
     /// Les règles d'un planificateur.
     scheduler: Option<Box<Scheduler>>,
+    /// Les modules d'un échangeur.
+    coolers: Vec<Option<Cooler>>,
+    /// Les emplacements qu'un transfert a lus ou écrits depuis la dernière seconde (un bit par
+    /// emplacement) : la chaleur d'une baie en dépend.
+    active_media: u64,
+    /// Une baie en pause par la chaleur : elle compte comme sans énergie.
+    overheated: bool,
 }
 
 impl Device {
@@ -222,6 +231,37 @@ impl Device {
             lot: None,
             automate: (kind == DeviceKind::Automate).then(Box::default),
             scheduler: (kind == DeviceKind::Scheduler).then(Box::default),
+            coolers: vec![None; coolers_len(kind)],
+            active_media: 0,
+            overheated: false,
+        }
+    }
+
+    /// Les modules d'un échangeur, par place.
+    pub fn coolers(&self) -> &[Option<Cooler>] {
+        &self.coolers
+    }
+
+    /// Un échangeur rechargé avec ses modules ; ceux qui n'ont pas de place sont ignorés (ce
+    /// sont des copies : les vrais objets sont dans le conteneur du bloc).
+    pub(crate) fn with_coolers(mut self, coolers: Vec<Option<Cooler>>) -> Self {
+        for (place, cooler) in self.coolers.iter_mut().zip(coolers) {
+            *place = cooler;
+        }
+        self
+    }
+
+    /// Une baie en pause par la chaleur.
+    pub fn overheated(&self) -> bool {
+        self.overheated
+    }
+
+    /// La consommation de l'appareil au repos, en FE par tick : celle de son genre, ou celle des
+    /// modules d'un échangeur.
+    pub(crate) fn idle_power(&self, balance: &Balance) -> u64 {
+        match self.kind {
+            DeviceKind::Exchanger => self.coolers.iter().flatten().map(|cooler| balance.cooler_power[cooler.index()]).sum(),
+            kind => balance.power(kind).idle,
         }
     }
 
@@ -468,6 +508,10 @@ pub struct Engine {
     ports: BTreeSet<DeviceId>,
     /// L'autocraft : plans, commandes, lots.
     craft: orders::Crafting,
+    /// La chaleur de chaque baie.
+    heat: BTreeMap<DeviceId, RackHeat>,
+    /// Une baie au moins est ralentie par la chaleur.
+    heat_slowed: bool,
 }
 
 impl Engine {
@@ -501,6 +545,8 @@ impl Engine {
             creative: BTreeSet::new(),
             ports: BTreeSet::new(),
             craft: orders::Crafting::new(),
+            heat: BTreeMap::new(),
+            heat_slowed: false,
         }
     }
 
@@ -522,6 +568,7 @@ impl Engine {
         }
         let creative = devices.iter().filter(|(_, d)| d.kind == DeviceKind::CreativeUps).map(|(&id, _)| id).collect();
         let ports = devices.iter().filter(|(_, d)| d.port.is_some()).map(|(&id, _)| id).collect();
+        let heat = devices.iter().filter(|(_, d)| is_rack(d.kind)).map(|(&id, _)| (id, RackHeat::default())).collect();
         let mut craft = orders::Crafting::new();
         for (&id, device) in &devices {
             if matches!(device.kind, DeviceKind::Fabricator(_)) {
@@ -545,6 +592,7 @@ impl Engine {
             next_network,
             holders,
             craft,
+            heat,
             ..Engine::new(balance)
         }
     }
@@ -665,7 +713,13 @@ impl Engine {
             lot: None,
             automate: (kind == DeviceKind::Automate).then(Box::default),
             scheduler: (kind == DeviceKind::Scheduler).then(Box::default),
+            coolers: vec![None; coolers_len(kind)],
+            active_media: 0,
+            overheated: false,
         };
+        if is_rack(kind) {
+            self.heat.insert(id, RackHeat::default());
+        }
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
         if kind == DeviceKind::CreativeUps {
@@ -692,6 +746,7 @@ impl Engine {
         self.occupied.remove(&device.pos);
         self.creative.remove(&id);
         self.ports.remove(&id);
+        self.heat.remove(&id);
         self.topology_dirty = true;
         if let Some((network, _)) = self.topology.place_of(id) {
             let reserve = &mut self.power[network].reserve;
@@ -1324,6 +1379,7 @@ impl Engine {
         self.refresh_topology();
         self.fill_creative();
         self.update_power();
+        self.run_heat();
         self.run_ports(externals);
         self.plan_waiting(externals);
         let mut orders = TickReport::default();
@@ -1400,7 +1456,7 @@ impl Engine {
             *reserve += device.energy;
             let use_of = self.balance.power(device.kind);
             let class = classes.entry(device.kind.pause_order()).or_insert((0, 0));
-            class.0 += use_of.idle;
+            class.0 += device.idle_power(&self.balance);
             if device.users > 0 {
                 class.1 += use_of.active.saturating_sub(use_of.idle);
             }
@@ -1489,14 +1545,14 @@ impl Engine {
             }
             for (&id, device) in devices.iter_mut() {
                 if let Some(cutoff) = topology.place_of(id).and_then(|(index, _)| cutoffs[index]) {
-                    device.powered = powered(device.kind, cutoff);
+                    device.powered = powered(device.kind, cutoff) && !device.overheated;
                 }
             }
         } else {
             for (index, cutoff) in switched {
                 for member in &topology.networks()[index].devices {
                     if let Some(device) = devices.get_mut(member) {
-                        device.powered = powered(device.kind, cutoff);
+                        device.powered = powered(device.kind, cutoff) && !device.overheated;
                     }
                 }
             }
@@ -1821,9 +1877,14 @@ impl Engine {
     fn move_items(&mut self, externals: &mut dyn Externals) -> TickReport {
         let mut report = TickReport::default();
         let mut ready = Vec::new();
+        let (heat, slowed) = (&self.heat, self.heat_slowed);
         for (&id, transfer) in self.transfers.iter_mut() {
             let Some(bandwidth) = transfer.bandwidth.filter(|_| transfer.working()) else { continue };
-            let gain = bandwidth.granted * bandwidth.speed;
+            let mut gain = bandwidth.granted * bandwidth.speed;
+            // Un support d'une baie chaude va moins vite.
+            if slowed && let Some(state) = transfer.peer.and_then(|peer| heat.get(&peer.device)) {
+                gain = gain * state.speed / 100;
+            }
             let cost = TICKS_PER_SECOND * bandwidth.demand;
             transfer.credit = (transfer.credit + gain).min(gain + cost);
             let allowed = u128::from(transfer.credit / cost);
@@ -1860,11 +1921,11 @@ impl Engine {
         let balance = &self.balance;
         let transfer = self.transfers.get_mut(&id).expect("transfert listé");
         let slot = transfer.peer.expect("support vérifié");
-        let medium = self
-            .devices
-            .get_mut(&slot.device)
-            .and_then(|device| device.slots[slot.index].as_mut())
-            .expect("support vérifié");
+        let device = self.devices.get_mut(&slot.device).expect("support vérifié");
+        if slot.index < 64 {
+            device.active_media |= 1 << slot.index;
+        }
+        let medium = device.slots[slot.index].as_mut().expect("support vérifié");
         let key = transfer.key;
         let held = medium.amount(key) > 0;
         let wanted = allowed.min(transfer.remaining);
@@ -1920,6 +1981,14 @@ fn lot_speed(lot: &orders::Lot) -> u64 {
 /// l'équilibrage, qui ne se règlent pas).
 fn servers_len(kind: DeviceKind) -> usize {
     Balance::default().rack_servers(kind)
+}
+
+fn coolers_len(kind: DeviceKind) -> usize {
+    if kind == DeviceKind::Exchanger { EXCHANGER_MODULES } else { 0 }
+}
+
+fn is_rack(kind: DeviceKind) -> bool {
+    matches!(kind, DeviceKind::Rack | DeviceKind::LargeRack)
 }
 
 /// Le partage de la bande passante pour ces machines au travail : leurs routes dans l'arbre du

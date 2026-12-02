@@ -111,6 +111,20 @@ La chaleur est quasi absente en début de partie et devient une petite contraint
 - Le watercooling n'agit que si une pompe est aussi installée. Les modules consomment un peu d'énergie.
 - Pas de bâtiment, pas d'orientation, pas de salle : tout se joue dans l'échangeur.
 
+**3.4 Précisions (codé au jalon 3)**
+
+- Un support est actif s'il a été lu ou écrit par un transfert pendant la dernière seconde.
+- Un processeur chauffe au prorata de ses cœurs actifs : ceux dont le lot avance, ou qui en ont envoyé un dans la dernière seconde. Un lot qui attend sa baie ou sa machine ne chauffe pas.
+- La température suit sa cible d'un quart de l'écart par seconde.
+- Le ralentissement espace les lots des cœurs de la baie et réduit le débit de ses supports. En pause, la baie compte comme sans énergie : ses supports et ses cœurs attendent, et ses commandes affichent « baie en surchauffe ».
+- Un échangeur refroidit la première baie qu'il touche ; une baie peut avoir plusieurs échangeurs. Sans énergie, ses modules s'arrêtent.
+- Son écran affiche la température de la baie, ce qu'elle produit et dissipe, et son état.
+- Réglages (`balance.toml`, en dixièmes de °C) :
+  - `heat.enabled`, `heat.multiplier` ;
+  - `heat.media.<famille>`, `heat.air` ;
+  - `processor.<nom>.heat` ;
+  - `exchanger.<module>.cooling` et `.power`, où le module vaut `fan`, `radiator`, `cpu_cooler`, `pump` ou `watercooling`.
+
 ## 4. Types de ressources
 
 Tout ce que le réseau manipule passe par un registre de types : objets et fluides au départ, d'autres types ajoutés par des addons.
@@ -401,7 +415,7 @@ Le nombre d'emplacements des appareils (2 supports pour le lecteur de bureau, 4 
 - Fabricateur : 1, 4 puis 16 crafts par seconde selon le niveau.
 - Une commande sans progrès passe en « bloqué » au bout de 30 secondes.
 - Tout se règle (`balance.toml`) : `fabricator.tier_N.*` et `fabricator.power.*`, `processor.<basic|standard|advanced|pro|server|endgame>.cores` et `.lots_per_second`, `ram.<mb_512|gb_2|gb_8|gb_32>.capacity`, `order.stall_seconds`. Les places d'un serveur de calcul (2 processeurs, 4 barrettes) et les 9 clés d'un fabricateur ne se règlent pas.
-- Pas encore codé : la chaleur des processeurs (jalon 3) et la consommation des serveurs de calcul, qui comptent pour l'instant dans celle de leur baie.
+- Pas encore codé : la consommation des serveurs de calcul, qui compte pour l'instant dans celle de leur baie.
 
 **Entrées et sorties**
 

@@ -1,0 +1,15 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "F": "nexus:fan",
+    "R": "nexus:radiator"
+  },
+  "pattern": [
+    "F",
+    "R"
+  ],
+  "result": {
+    "id": "nexus:cpu_cooler"
+  }
+}

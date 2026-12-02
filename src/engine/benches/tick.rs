@@ -203,14 +203,17 @@ fn main() {
 /// Porte du jalon 2 côté performances : 500 commandes de 64 planches à la fois, sur 1 000
 /// fabricateurs niveau 3 collés en bloc et 2 048 cœurs (4 serveurs de calcul à 2 processeurs
 /// « fin de partie »). Les plans se calculent sur des workers ; on mesure le tick qui envoie
-/// les lots, puis les ticks en régime.
+/// les lots, puis les ticks en régime. Chaleur coupée : sans échangeur, ces processeurs
+/// mettraient la baie en pause, et on mesure le moteur, pas l'équilibrage.
 fn autocraft(ticks: usize) {
     use nexus_engine::{Part, Processor, Program, ProgramKind, RamStick};
     const FABRICATORS: i32 = 10;
     const ORDERS: usize = 500;
     let log = ResourceKey(1);
     let plank = ResourceKey(2);
-    let mut engine = Engine::new(Balance::default());
+    let mut balance = Balance::default();
+    balance.heat_enabled = 0;
+    let mut engine = Engine::new(balance);
     let rack = engine.place_device(Pos::new(-1, 0, 0), DeviceKind::LargeRack).unwrap();
     engine.place_device(Pos::new(-2, 0, 0), DeviceKind::CreativeUps).unwrap();
     let pc = engine.place_device(Pos::new(-1, 1, 0), DeviceKind::Pc).unwrap();

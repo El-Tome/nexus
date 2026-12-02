@@ -74,6 +74,8 @@ pub enum DeviceKind {
     Scheduler,
     /// Onduleur, niveau 1 ou 2 (spec 2) : une grande réserve d'énergie, posée sur le réseau.
     Ups(Tier),
+    /// Échangeur (spec 3.3) : collé à une baie, il la refroidit avec ses modules.
+    Exchanger,
 }
 
 impl DeviceKind {
@@ -94,7 +96,8 @@ impl DeviceKind {
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
             | DeviceKind::Scheduler
-            | DeviceKind::Ups(_) => false,
+            | DeviceKind::Ups(_)
+            | DeviceKind::Exchanger => false,
         }
     }
 
@@ -111,7 +114,8 @@ impl DeviceKind {
             | DeviceKind::Fabricator(_)
             | DeviceKind::Automate
             | DeviceKind::Scheduler
-            | DeviceKind::Ups(_) => None,
+            | DeviceKind::Ups(_)
+            | DeviceKind::Exchanger => None,
         }
     }
 
@@ -126,7 +130,8 @@ impl DeviceKind {
             | DeviceKind::CreativeUps
             | DeviceKind::Switch(_)
             | DeviceKind::Scheduler
-            | DeviceKind::Ups(_) => 3,
+            | DeviceKind::Ups(_)
+            | DeviceKind::Exchanger => 3,
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
             DeviceKind::Fabricator(_) | DeviceKind::Automate => 1,
         }

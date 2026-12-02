@@ -138,5 +138,21 @@
   "block.nexus.ups_1": "Onduleur (100 000 FE)",
   "block.nexus.ups_2": "Onduleur (1 000 000 FE)",
   "item.nexus.ups_module_1": "Module onduleur (50 000 FE)",
-  "item.nexus.ups_module_2": "Module onduleur (500 000 FE)"
+  "item.nexus.ups_module_2": "Module onduleur (500 000 FE)",
+  "block.nexus.exchanger": "Échangeur",
+  "nexus.decimal": ",",
+  "nexus.exchanger.modules": "Modules",
+  "nexus.exchanger.no_pump": "Le watercooling attend une pompe",
+  "nexus.exchanger.no_rack": "Collez-le à une baie",
+  "nexus.exchanger.unpowered": "Sans énergie : modules à l'arrêt",
+  "nexus.exchanger.rack": "Baie",
+  "nexus.exchanger.paused": "En pause jusqu'à",
+  "nexus.exchanger.slowed": "Ralentie",
+  "nexus.exchanger.normal": "Normale",
+  "nexus.order.overheated": "bloquée : baie en surchauffe",
+  "item.nexus.fan": "Ventilateur",
+  "item.nexus.radiator": "Radiateur",
+  "item.nexus.cpu_cooler": "Ventirad",
+  "item.nexus.pump": "Pompe",
+  "item.nexus.watercooling": "Watercooling"
 }

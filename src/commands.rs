@@ -168,6 +168,7 @@ fn stall_text(stall: Stall) -> &'static str {
         Stall::Waiting => "bloquée : en attente",
         Stall::NoAutomate => "bloquée : pas d'automate avec la clé",
         Stall::Unlucky => "bloquée : malchance",
+        Stall::Overheated => "bloquée : baie en surchauffe",
     }
 }
 
@@ -340,6 +341,7 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                     nexus_engine::DeviceKind::Automate => "Automate".to_owned(),
                     nexus_engine::DeviceKind::Scheduler => "Planificateur".to_owned(),
                     nexus_engine::DeviceKind::Ups(tier) => format!("Onduleur {}", tier.number()),
+                    nexus_engine::DeviceKind::Exchanger => "Échangeur".to_owned(),
                 };
                 if let Some(port) = device.port() {
                     let cells: Vec<String> = port
@@ -371,9 +373,22 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                     .collect();
                 let servers = if servers.is_empty() { String::new() } else { format!(", serveurs [{}]", servers.join(" | ")) };
                 let media: Vec<&String> = media.iter().filter(|text| *text != "vide").collect();
+                let state = match () {
+                    _ if device.overheated() => "en pause (surchauffe)",
+                    _ if device.powered() => "alimenté",
+                    _ => "en pause (énergie)",
+                };
+                let heat = engine.rack_heat(id).map_or(String::new(), |heat| {
+                    format!(
+                        ", {:.1} °C (+{:.1} / −{:.1}, vitesse {} %)",
+                        heat.temperature as f64 / 10.0,
+                        heat.produced as f64 / 10.0,
+                        heat.dissipated as f64 / 10.0,
+                        heat.speed
+                    )
+                });
                 lines.push(format!(
-                    "{label} : {}{servers}, supports [{}]",
-                    if device.powered() { "alimenté" } else { "en pause (énergie)" },
+                    "{label} : {state}{heat}{servers}, supports [{}]",
                     media.iter().map(|text| text.as_str()).collect::<Vec<_>>().join(" | ")
                 ));
             }

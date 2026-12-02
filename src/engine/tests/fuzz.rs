@@ -194,6 +194,8 @@ struct Fuzz {
     /// Le compte des crafts des moteurs d'avant chaque sauvegarde relue : celui d'un moteur ne
     /// vaut que pour sa session.
     crafted_before: Counts,
+    /// Ticks passés avec la baie en pause par la chaleur.
+    hot: u64,
 }
 
 const RACK: Pos = Pos { x: 0, y: 0, z: 0 };
@@ -217,7 +219,7 @@ impl Fuzz {
         world.chests.items.insert((IN_CHEST, ORE), 30);
         world.chests.items.insert((IN_CHEST, SEED), 40);
         world.chests.limit.insert(OUT_CHEST, 24);
-        let mut fuzz = Fuzz { rng: Rng(seed), engine, world, gone: Counts::new(), start: Counts::new(), seed, crafted_before: Counts::new() };
+        let mut fuzz = Fuzz { rng: Rng(seed), engine, world, gone: Counts::new(), start: Counts::new(), seed, crafted_before: Counts::new(), hot: 0 };
         fuzz.build_rack();
         fuzz.engine.place_device(UPS, DeviceKind::CreativeUps).unwrap();
         fuzz.engine.place_device(PC, DeviceKind::Pc).unwrap();
@@ -337,6 +339,8 @@ impl Fuzz {
         for _ in 0..ticks {
             self.engine.tick(&mut self.world);
             self.world.machine.step();
+            let rack = self.engine.device_at(RACK).and_then(|id| self.engine.device(id));
+            self.hot += u64::from(rack.is_some_and(|rack| rack.overheated()));
         }
     }
 
@@ -458,6 +462,8 @@ impl Fuzz {
                 let mut balance = Balance::default();
                 balance.fabricator_machines[1].speed = 1 + self.rng.below(8);
                 balance.media[MediumFamily::HardDrive.index()][0].capacity = 64 + u128::from(self.rng.below(512));
+                // Une chaleur renforcée met la baie en pause de temps en temps.
+                balance.heat_multiplier = 1 + self.rng.below(300) as u32;
                 self.engine.set_balance(balance);
                 "équilibrage"
             }
@@ -493,8 +499,8 @@ fn scenario(seed: u64, steps: u32, compute: Compute) {
             add(&mut made, key, crafted.produced as i128 - crafted.consumed as i128);
         }
         eprintln!(
-            "graine {seed} : crafts nets {made:?}, poussé {:?}, repris {:?}, machine {:?}",
-            fuzz.world.machine.pushed, fuzz.world.machine.pulled, fuzz.world.machine.transformed
+            "graine {seed} : crafts nets {made:?}, poussé {:?}, repris {:?}, machine {:?}, baie en surchauffe {} ticks",
+            fuzz.world.machine.pushed, fuzz.world.machine.pulled, fuzz.world.machine.transformed, fuzz.hot
         );
     }
     assert!(crafted, "graine {seed} : des crafts ont eu lieu");

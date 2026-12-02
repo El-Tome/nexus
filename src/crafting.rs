@@ -66,6 +66,7 @@ pub fn order_state(order: &Order) -> u8 {
         (_, Some(Stall::Waiting)) => 14,
         (_, Some(Stall::NoAutomate)) => 15,
         (_, Some(Stall::Unlucky)) => 16,
+        (_, Some(Stall::Overheated)) => 17,
         (OrderState::Running, None) => 0,
         (OrderState::Delivering, None) => 1,
         (OrderState::Cancelled, None) => 2,
@@ -87,6 +88,7 @@ pub fn order_text(code: u8) -> (&'static str, &'static str) {
         14 => ("nexus.order.waiting", "bloquée : en attente"),
         15 => ("nexus.order.no_automate", "bloquée : pas d'automate avec la clé"),
         16 => ("nexus.order.unlucky", "bloquée : malchance"),
+        17 => ("nexus.order.overheated", "bloquée : baie en surchauffe"),
         _ => ("nexus.order.running", "en cours"),
     }
 }

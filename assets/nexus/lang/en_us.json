@@ -138,5 +138,21 @@
   "block.nexus.ups_1": "UPS (100,000 FE)",
   "block.nexus.ups_2": "UPS (1,000,000 FE)",
   "item.nexus.ups_module_1": "UPS Module (50,000 FE)",
-  "item.nexus.ups_module_2": "UPS Module (500,000 FE)"
+  "item.nexus.ups_module_2": "UPS Module (500,000 FE)",
+  "block.nexus.exchanger": "Heat Exchanger",
+  "nexus.decimal": ".",
+  "nexus.exchanger.modules": "Modules",
+  "nexus.exchanger.no_pump": "Watercooling needs a pump",
+  "nexus.exchanger.no_rack": "Place it against a rack",
+  "nexus.exchanger.unpowered": "No power: modules stopped",
+  "nexus.exchanger.rack": "Rack",
+  "nexus.exchanger.paused": "Paused until",
+  "nexus.exchanger.slowed": "Slowed",
+  "nexus.exchanger.normal": "Normal",
+  "nexus.order.overheated": "stalled: rack overheated",
+  "item.nexus.fan": "Fan",
+  "item.nexus.radiator": "Radiator",
+  "item.nexus.cpu_cooler": "CPU Cooler",
+  "item.nexus.pump": "Pump",
+  "item.nexus.watercooling": "Watercooling"
 }

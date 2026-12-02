@@ -14,6 +14,7 @@ use mod_api::{
 use nexus_engine::Pos;
 
 use crate::items;
+use crate::exchanger;
 use crate::fabricator;
 use crate::crafting;
 use crate::programs;
@@ -56,6 +57,7 @@ pub fn acts_on_click(id: &str) -> bool {
         || id == "nexus:large_rack"
         || id == AUTOMATE
         || id == scheduler::BLOCK
+        || id == exchanger::BLOCK
         || id.strip_prefix("nexus:").is_some_and(|name| PORTS.contains(&name) || FABRICATORS.contains(&name))
 }
 
@@ -163,6 +165,20 @@ pub fn register(
             inputs: Vec::new(),
             outputs: Vec::new(),
             menu: Some(fabricator::AUTOMATE_MENU.to_owned()),
+        },
+    );
+    let exchanger_type = r.block_entity_type("exchanger").blocks(&["exchanger"]).build();
+    r.block_entity_part(&exchanger_type, ExchangerPart { world: world.clone() }).expect("type de block entity de l'échangeur");
+    r.menu_part(exchanger::MENU, CoolerSlot);
+    let exchanger_block = r.block_key(exchanger::BLOCK);
+    r.block_container(
+        &exchanger_block,
+        ModContainer {
+            slots: nexus_engine::EXCHANGER_MODULES,
+            faces: Default::default(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            menu: Some(exchanger::MENU.to_owned()),
         },
     );
     let scheduler_type = r.block_entity_type("scheduler").blocks(&["scheduler"]).build();
@@ -734,6 +750,64 @@ impl BlockEntityPart for FabricatorPart {
 
     fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
         fabricator::draw(host, event.draw, event.origin, event.data);
+    }
+}
+
+/// L'échangeur (spec 3.3) : quatre modules, recopiés dans le moteur à chaque tick, et la chaleur
+/// de sa baie à l'écran.
+pub struct ExchangerPart {
+    world: Arc<World>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for ExchangerPart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_fabricator(host, event.click)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_fabricator(host, event.click)
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for ExchangerPart {
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let dimension = host.dimension();
+        match self.world.sync_exchanger(&*host, dimension, event.pos, &event.entity.items, &event.entity.data) {
+            Some(data) => event.entity.data = data,
+            None => *event.reply = BlockEntityTickReply::Unchanged,
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(exchanger::screen())
+    }
+
+    fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        exchanger::draw(host, event.draw, event.origin, event.data);
+    }
+}
+
+/// Les emplacements d'un échangeur ne prennent que des modules, un par emplacement.
+pub struct CoolerSlot;
+
+#[mod_api::horizon_part]
+impl MenuPart for CoolerSlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.container != MenuContainer::Main {
+            return;
+        }
+        event.may_place = items::cooler_kind(host, event.stack).is_some();
+        event.max_stack = 1;
     }
 }
 
