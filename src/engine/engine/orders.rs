@@ -422,6 +422,14 @@ impl Engine {
         products
     }
 
+    /// Une commande de cet objet tourne-t-elle dans le réseau de cet appareil ?
+    pub(crate) fn order_running(&self, id: DeviceId, key: ResourceKey) -> bool {
+        let Some(network) = self.topology.network_index(id) else { return false };
+        self.craft.orders.values().any(|order| {
+            order.target.0 == key && order.state == OrderState::Running && self.topology.network_index(order.rack) == Some(network)
+        })
+    }
+
     /// Les commandes du réseau de cet appareil : celles dont la baie y est.
     pub fn network_orders(&mut self, id: DeviceId) -> Vec<OrderId> {
         self.refresh_for_reading();

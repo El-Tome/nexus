@@ -658,7 +658,7 @@ impl BlockEntityPart for PortPart {
     }
 
     fn screen_click(&self, _: &dyn ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
-        port::hit(event.block, event.at, event.right).map(PortAction::id)
+        port::hit(event.at, event.right).map(PortAction::id)
     }
 
     fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {

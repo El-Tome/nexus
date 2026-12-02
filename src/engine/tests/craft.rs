@@ -459,3 +459,24 @@ fn in_game_the_plan_is_computed_on_a_worker() {
     run_until_done(&mut base.engine, id, 100);
     assert_eq!(amount(&mut base.engine, base.pc, CHEST), 1);
 }
+
+#[test]
+fn an_export_port_orders_what_the_network_lacks() {
+    use nexus_engine::{ExternalId, FilterRule, MatchMode, PortFilter, Side};
+    let target = ExternalId(1);
+    let mut base = base(&[(LOG, 8)]);
+    let port = base.engine.place_port(at(4), DeviceKind::ExportPort(Tier::One), Side::Up).unwrap();
+    let filter = PortFilter::new(true, [Some(FilterRule { key: CHEST, mode: MatchMode::Exact })]);
+    base.engine.set_port(port, Side::Up, filter);
+    base.engine.set_port_target(port, Some(target));
+    assert!(base.engine.set_port_auto_order(port, true));
+    // L'inventaire visé tient 2 objets.
+    let mut chests = Chests::default();
+    chests.limit.insert(target, 2);
+    run(&mut base.engine, &mut chests, 30 * 20);
+    assert_eq!(chests.amount(target, CHEST), 2, "2 coffres commandés puis poussés");
+    assert_eq!(base.engine.orders().count(), 0);
+    // Plein : plus rien n'est commandé.
+    assert_eq!(base.engine.crafted().get(&CHEST).map(|c| c.produced), Some(2));
+    assert!(!base.engine.set_port_auto_order(base.pc, true), "pas un port de sortie");
+}

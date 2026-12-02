@@ -1051,6 +1051,27 @@ impl Engine {
         Ok(id)
     }
 
+    /// Un port de sortie qui commande, ou non, ce qui manque dans le réseau pour remplir son
+    /// inventaire (spec 9.1). Faux si `id` n'est pas un port de sortie.
+    pub fn set_port_auto_order(&mut self, id: DeviceId, auto_order: bool) -> bool {
+        let Some(device) = self.devices.get_mut(&id).filter(|device| matches!(device.kind, DeviceKind::ExportPort(_))) else { return false };
+        let Some(port) = device.port.as_mut() else { return false };
+        port.auto_order = auto_order;
+        port.due = 0;
+        let plan = if auto_order { None } else { port.plan.take() };
+        if let Some(plan) = plan {
+            self.forget_plan(plan);
+        }
+        true
+    }
+
+    /// Avec le mode sauvegardé d'un port de sortie.
+    pub(crate) fn restore_port_auto_order(&mut self, id: DeviceId, auto_order: bool) {
+        if let Some(port) = self.devices.get_mut(&id).and_then(|device| device.port.as_mut()) {
+            port.auto_order = auto_order;
+        }
+    }
+
     /// Change le côté ou le filtre d'un port. Son travail en cours s'arrête ; il en cherche un
     /// autre au tick suivant. Faux si `id` n'est pas un port.
     pub fn set_port(&mut self, id: DeviceId, face: Side, filter: PortFilter) -> bool {
@@ -1112,6 +1133,21 @@ impl Engine {
             if port.due > now || !powered {
                 continue;
             }
+            // La commande demandée à une recherche précédente part si son plan est prêt.
+            if let Some(plan) = port.plan {
+                match self.plan_status(plan) {
+                    Some(PlanStatus::Computing) => {}
+                    Some(PlanStatus::Done(crate::craft::PlanOutcome::Ready(_))) => {
+                        let _ = self.launch(plan);
+                        self.forget_plan(plan);
+                        self.port_mut(id).plan = None;
+                    }
+                    _ => {
+                        self.forget_plan(plan);
+                        self.port_mut(id).plan = None;
+                    }
+                }
+            }
             let started = match kind {
                 DeviceKind::ImportPort(_) => self.find_import(id, target, externals),
                 DeviceKind::ExportPort(_) => self.find_export(id, target, externals),
@@ -1148,16 +1184,29 @@ impl Engine {
     }
 
     /// Un port de sortie pousse, à tour de rôle, les objets de ses cases que le réseau a et
-    /// que l'inventaire peut recevoir.
+    /// que l'inventaire peut recevoir. S'il commande ce qui manque, un objet absent du réseau et
+    /// qui tient dans l'inventaire est commandé (une pile au plus), sauf si une commande de cet
+    /// objet tourne déjà.
     fn find_export(&mut self, id: DeviceId, target: ExternalId, externals: &mut dyn Externals) -> Option<TransferId> {
         let port = self.devices.get(&id)?.port.as_ref()?;
         let keys = port.filter().exact_keys();
         let first = port.next_export;
+        let auto_order = port.auto_order && port.plan.is_none();
+        let mut ordered = false;
         for offset in 0..keys.len() {
             let index = (first + offset) % keys.len();
             let key = keys[index];
             let stock = self.network_amount(id, key);
             if stock == 0 {
+                if auto_order && !ordered && !self.order_running(id, key) {
+                    let room = externals.space(target, key, 64);
+                    if room > 0
+                        && let Some(plan) = self.request_plan(id, key, room)
+                    {
+                        self.port_mut(id).plan = Some(plan);
+                        ordered = true;
+                    }
+                }
                 continue;
             }
             let room = externals.space(target, key, stock);

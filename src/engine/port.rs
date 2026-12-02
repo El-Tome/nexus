@@ -3,7 +3,7 @@
 //! Le moteur tient la cadence d'un port et choisit son travail ; la couche de jeu lit
 //! l'inventaire visé et juge les règles qui demandent le jeu (le mod d'un objet, ses tags).
 
-use crate::engine::{ExternalId, TransferId};
+use crate::engine::{ExternalId, PlanId, TransferId};
 use crate::resource::ResourceKey;
 pub use crate::topology::Side;
 
@@ -98,11 +98,15 @@ pub struct Port {
     pub(crate) delay: u64,
     /// La prochaine case d'un port de sortie à essayer.
     pub(crate) next_export: usize,
+    /// Un port de sortie qui commande ce qui manque dans le réseau (spec 9.1).
+    pub(crate) auto_order: bool,
+    /// La commande qu'il a demandée, dont le plan se calcule.
+    pub(crate) plan: Option<PlanId>,
 }
 
 impl Port {
     pub fn new(face: Side, filter: PortFilter) -> Self {
-        Port { face, filter, target: None, transfer: None, due: 0, delay: 1, next_export: 0 }
+        Port { face, filter, target: None, transfer: None, due: 0, delay: 1, next_export: 0, auto_order: false, plan: None }
     }
 
     /// Le côté vers l'inventaire visé.
@@ -117,6 +121,11 @@ impl Port {
     pub(crate) fn configure(&mut self, face: Side, filter: PortFilter) {
         self.face = face;
         self.filter = filter;
+    }
+
+    /// Commande-t-il ce qui manque ?
+    pub fn auto_order(&self) -> bool {
+        self.auto_order
     }
 
     /// Le transfert en cours, s'il y en a un.

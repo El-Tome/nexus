@@ -75,6 +75,8 @@ impl PayloadCodec for TerminalUpdate {
 #[derive(Debug, Default)]
 pub struct PortUpdate {
     pub whitelist: bool,
+    /// Un port de sortie qui commande ce qui manque.
+    pub auto_order: bool,
     /// Une entrée par case, vide ou non.
     pub cells: Vec<Option<PortCell>>,
 }
@@ -100,6 +102,7 @@ const MAX_CELLS: usize = 16;
 impl PayloadCodec for PortUpdate {
     fn encode(&self, out: &mut PayloadWriter) {
         out.bool(self.whitelist);
+        out.bool(self.auto_order);
         out.list(&self.cells, MAX_CELLS, |out, cell| {
             out.bool(cell.is_some());
             if let Some(cell) = cell {
@@ -112,6 +115,7 @@ impl PayloadCodec for PortUpdate {
 
     fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
         let whitelist = input.bool()?;
+        let auto_order = input.bool()?;
         let cells = input.list(MAX_CELLS, |input| {
             if !input.bool()? {
                 return Ok(None);
@@ -121,11 +125,11 @@ impl PayloadCodec for PortUpdate {
             let tag = input.string()?;
             Ok(Some(PortCell { nbt, mode, tag }))
         })?;
-        Ok(PortUpdate { whitelist, cells })
+        Ok(PortUpdate { whitelist, auto_order, cells })
     }
 
     fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
-        payload_schema_leaf("nexus:port_update/1")
+        payload_schema_leaf("nexus:port_update/2")
     }
 }
 

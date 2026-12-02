@@ -258,6 +258,8 @@ pub struct PortRecord {
     pub face: Side,
     pub whitelist: bool,
     pub cells: Vec<Option<(Compound, MatchMode)>>,
+    /// Un port de sortie qui commande ce qui manque.
+    pub auto_order: bool,
 }
 
 impl PortRecord {
@@ -271,7 +273,7 @@ impl PortRecord {
                 Some((items.identity(rule.key).cloned().expect("toute clé du moteur vient de la table"), rule.mode.clone()))
             })
             .collect();
-        PortRecord { face: port.face, whitelist: port.filter.whitelist, cells }
+        PortRecord { face: port.face, whitelist: port.filter.whitelist, cells, auto_order: port.auto_order }
     }
 
     fn restore(self, host: &dyn Host, items: &mut ItemTable) -> SavedPort {
@@ -280,7 +282,7 @@ impl PortRecord {
             .into_iter()
             .map(|cell| cell.map(|(identity, mode)| FilterRule { key: items.key_of_saved(host, identity), mode }))
             .collect();
-        SavedPort { face: self.face, filter: PortFilter::new(self.whitelist, cells) }
+        SavedPort { face: self.face, filter: PortFilter::new(self.whitelist, cells), auto_order: self.auto_order }
     }
 }
 
@@ -609,6 +611,7 @@ fn encode_port(port: &PortRecord) -> Compound {
     [
         ("face".into(), Tag::Int(port.face.index() as i32)),
         ("whitelist".into(), Tag::Byte(i8::from(port.whitelist))),
+        ("auto_order".into(), Tag::Byte(i8::from(port.auto_order))),
         ("cells".into(), Tag::List(cells)),
     ]
     .into()
@@ -617,6 +620,7 @@ fn encode_port(port: &PortRecord) -> Compound {
 fn decode_port(compound: &Compound) -> Result<PortRecord, AttachmentError> {
     let face = usize::try_from(int(compound, "face")?).ok().and_then(|i| Side::ALL.get(i).copied()).ok_or(AttachmentError::Decode)?;
     let whitelist = matches!(compound.get(&"whitelist".into()), Some(Tag::Byte(1)));
+    let auto_order = matches!(compound.get(&"auto_order".into()), Some(Tag::Byte(1)));
     let cells = list(compound, "cells")?
         .iter()
         .map(|cell| {
@@ -637,7 +641,7 @@ fn decode_port(compound: &Compound) -> Result<PortRecord, AttachmentError> {
             Ok(Some((identity, mode)))
         })
         .collect::<Result<_, _>>()?;
-    Ok(PortRecord { face, whitelist, cells })
+    Ok(PortRecord { face, whitelist, cells, auto_order })
 }
 
 pub fn encode_medium(record: &MediumRecord) -> Compound {

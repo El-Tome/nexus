@@ -128,5 +128,8 @@
   "nexus.scheduler.trigger": "Quand : - éteinte, < sous, > au-dessus, T toutes les N s, R redstone",
   "nexus.scheduler.item": "Clic avec un objet : l'objet de la règle",
   "nexus.scheduler.value": "Gauche +1, droit −1 ; Maj ×64, Ctrl ×1000",
-  "nexus.scheduler.action": "Alors : Sig émet un signal redstone, Cmd commande la quantité"
+  "nexus.scheduler.action": "Alors : Sig émet un signal redstone, Cmd commande la quantité",
+  "nexus.port.order_on": "Auto oui",
+  "nexus.port.order_off": "Auto non",
+  "nexus.port.order_help": "Auto oui : ce qui manque dans le réseau est commandé, une pile au plus"
 }

@@ -84,6 +84,8 @@ pub struct SavedDevice {
 pub struct SavedPort {
     pub face: Side,
     pub filter: PortFilter,
+    /// Un port de sortie qui commande ce qui manque.
+    pub auto_order: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -140,7 +142,7 @@ impl Engine {
                     network_id: device.network_id(),
                     slots: device.slots().iter().map(|slot| slot.as_ref().map(SavedMedium::of)).collect(),
                     servers: device.servers().to_vec(),
-                    port: device.port().map(|port| SavedPort { face: port.face(), filter: port.filter().clone() }),
+                    port: device.port().map(|port| SavedPort { face: port.face(), filter: port.filter().clone(), auto_order: port.auto_order() }),
                     parts: device.parts().to_vec(),
                     programs: device.programs().to_vec(),
                     automate: device.automate().map(|config| (config.face, config.wait_empty)),
@@ -194,6 +196,7 @@ impl Engine {
         let mut occupied = HashMap::new();
         let mut next_device = state.next_device;
         let mut rules: Vec<(DeviceId, Vec<Rule>)> = Vec::new();
+        let mut auto_orders: Vec<DeviceId> = Vec::new();
         for saved in state.devices {
             if !taken.insert(saved.pos) {
                 return Err(StateError::Overlap(saved.pos));
@@ -230,6 +233,9 @@ impl Engine {
             let energy = saved.energy.min(capacity);
             let mut device = Device::restored(saved.kind, saved.pos, saved.priority, slots, servers, energy, saved.network_id);
             if let Some(port) = saved.port {
+                if port.auto_order {
+                    auto_orders.push(saved.id);
+                }
                 device = device.with_port(port.face, port.filter);
             }
             let device = match saved.automate {
@@ -260,6 +266,9 @@ impl Engine {
         let mut engine = Engine::restored(balance, cables, devices, occupied, next_device.max(1), next_network);
         for (id, rules) in rules {
             engine.restore_rules(id, rules);
+        }
+        for id in auto_orders {
+            engine.restore_port_auto_order(id, true);
         }
         for order in state.orders {
             let held: BTreeMap<ResourceKey, u128> = order.held.into_iter().filter(|(_, amount)| *amount > 0).collect();

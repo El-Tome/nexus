@@ -394,7 +394,7 @@ impl Level {
                 Some(PortCell { nbt, mode, tag })
             })
             .collect();
-        Some(PortUpdate { whitelist: port.filter().whitelist, cells })
+        Some(PortUpdate { whitelist: port.filter().whitelist, auto_order: port.auto_order(), cells })
     }
 }
 
@@ -587,7 +587,13 @@ impl World {
                 let mut filter = port.filter().clone();
                 match action {
                     PortAction::Toggle if import => filter.whitelist = !filter.whitelist,
-                    PortAction::Toggle => return None,
+                    // Un port de sortie : commander, ou non, ce qui manque.
+                    PortAction::Toggle => {
+                        let auto_order = !port.auto_order();
+                        level.engine.set_port_auto_order(id, auto_order);
+                        level.mark_dirty();
+                        return level.port_update(id);
+                    }
                     PortAction::Cell { index, right } => {
                         let current = filter.cells().get(index).cloned().flatten();
                         match (carried, current) {

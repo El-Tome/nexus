@@ -88,13 +88,14 @@ fn in_button(at: [f32; 2]) -> bool {
 }
 
 /// Ce qui est sous ce point (relatif à l'écran).
-pub fn hit(block: &str, at: [f32; 2], right: bool) -> Option<PortAction> {
+pub fn hit(at: [f32; 2], right: bool) -> Option<PortAction> {
     let column = ((at[0] - GRID_X) / CELL).floor();
     let row = ((at[1] - GRID_Y) / CELL).floor();
     if (0.0..3.0).contains(&column) && (0.0..3.0).contains(&row) {
         return Some(PortAction::Cell { index: row as usize * 3 + column as usize, right });
     }
-    (is_import(block) && in_button(at)).then_some(PortAction::Toggle)
+    // Entrée : liste blanche ou noire ; sortie : commander ce qui manque.
+    in_button(at).then_some(PortAction::Toggle)
 }
 
 // --- Côté client -----------------------------------------------------------------------------------
@@ -117,6 +118,7 @@ pub struct ClientCell {
 #[derive(Default)]
 struct View {
     whitelist: bool,
+    auto_order: bool,
     cells: Vec<Option<ClientCell>>,
 }
 
@@ -133,7 +135,7 @@ impl PortClient {
 
     pub fn apply(&self, host: &dyn ClientHost, update: PortUpdate) {
         let cells = update.cells.into_iter().map(|cell| cell.and_then(|cell| decode_cell(host, cell))).collect();
-        *self.view() = View { whitelist: update.whitelist, cells };
+        *self.view() = View { whitelist: update.whitelist, auto_order: update.auto_order, cells };
     }
 }
 
@@ -198,15 +200,16 @@ pub fn draw(block: &str, host: &dyn ClientHost, draw: &mut dyn DrawContext, orig
         }
     }
     let mut y = BUTTON[1];
-    if is_import(block) {
+    {
         let [x, by, w, h] = BUTTON;
         let [x, by] = at([x, by]);
         draw.fill([x, by, w, h], 0xFF37_3737);
         draw.fill([x + 1.0, by + 1.0, w - 2.0, h - 2.0], 0xFFC6_C6C6);
-        let label = if view.whitelist {
-            tr(host, "nexus.port.whitelist", "Seulement")
-        } else {
-            tr(host, "nexus.port.blacklist", "Tout sauf")
+        let label = match (is_import(block), view.whitelist, view.auto_order) {
+            (true, true, _) => tr(host, "nexus.port.whitelist", "Seulement"),
+            (true, false, _) => tr(host, "nexus.port.blacklist", "Tout sauf"),
+            (false, _, true) => tr(host, "nexus.port.order_on", "Auto oui"),
+            (false, _, false) => tr(host, "nexus.port.order_off", "Auto non"),
         };
         let width = draw.text_width(&label);
         draw.text(&label, [x + (w - width) / 2.0, by + 3.0], LABEL, false);
@@ -223,7 +226,7 @@ pub fn draw(block: &str, host: &dyn ClientHost, draw: &mut dyn DrawContext, orig
 /// L'infobulle sous la souris.
 pub fn tooltip(block: &str, host: &dyn ClientHost, data: &[i32], at: [f32; 2], client: &PortClient) -> Vec<String> {
     let import = is_import(block);
-    match hit(block, at, false) {
+    match hit(at, false) {
         Some(PortAction::Cell { index, .. }) => {
             let view = client.view();
             match view.cells.get(index) {
@@ -243,6 +246,9 @@ pub fn tooltip(block: &str, host: &dyn ClientHost, data: &[i32], at: [f32; 2], c
                 _ => vec![tr(host, "nexus.port.empty", "Clic avec un objet : le copier ici")],
             }
         }
+        Some(PortAction::Toggle) if !import => {
+            vec![tr(host, "nexus.port.order_help", "Auto oui : ce qui manque dans le réseau est commandé, une pile au plus")]
+        }
         Some(PortAction::Toggle) => {
             let whitelist = client.view().whitelist;
             vec![if whitelist {
@@ -255,7 +261,7 @@ pub fn tooltip(block: &str, host: &dyn ClientHost, data: &[i32], at: [f32; 2], c
             // Sur l'état : l'attente entre deux recherches, quand le port ne trouve rien.
             let delay = data.get(1).copied().unwrap_or(1);
             let status = data.first().copied().unwrap_or(STATUS_WAITING);
-            let y = if import { BUTTON[1] + BUTTON[3] + 6.0 } else { BUTTON[1] };
+            let y = BUTTON[1] + BUTTON[3] + 6.0;
             if status == STATUS_WAITING && at[0] >= 8.0 && at[0] < GRID_X && at[1] >= y && at[1] < y + 9.0 {
                 let per_second = 20 / delay.clamp(1, 20);
                 vec![format!("{} {per_second}/s", tr(host, "nexus.port.looks", "Regarde l'inventaire"))]

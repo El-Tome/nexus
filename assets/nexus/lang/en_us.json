@@ -128,5 +128,8 @@
   "nexus.scheduler.trigger": "When: - off, < below, > above, T every N s, R redstone",
   "nexus.scheduler.item": "Click with an item: the rule's item",
   "nexus.scheduler.value": "Left +1, right −1; Shift ×64, Ctrl ×1000",
-  "nexus.scheduler.action": "Then: Sig emits a redstone signal, Cmd orders the amount"
+  "nexus.scheduler.action": "Then: Sig emits a redstone signal, Cmd orders the amount",
+  "nexus.port.order_on": "Auto on",
+  "nexus.port.order_off": "Auto off",
+  "nexus.port.order_help": "Auto on: what the network lacks is ordered, one stack at most"
 }
