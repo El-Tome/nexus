@@ -832,6 +832,7 @@ impl World {
                     }
                     Action::ToggleMode => draft.processing = !draft.processing,
                     Action::NextChance => draft.chance = programs::next_chance(draft.chance),
+                    Action::NextMaxTries => draft.max_tries = programs::next_max_tries(draft.max_tries),
                     _ => {}
                 }
                 Some(draft.clone())
@@ -1552,7 +1553,7 @@ impl World {
         action: Action,
         carried: &mut Option<ItemStack>,
     ) {
-        if matches!(action, Action::DraftCell(_) | Action::ClearDraft | Action::Write | Action::ToggleMode | Action::NextChance) {
+        if matches!(action, Action::DraftCell(_) | Action::ClearDraft | Action::Write | Action::ToggleMode | Action::NextChance | Action::NextMaxTries) {
             self.program_action(host, player, action, carried.as_ref());
             return;
         }
@@ -1576,6 +1577,7 @@ impl World {
             | Action::Write
             | Action::ToggleMode
             | Action::NextChance
+            | Action::NextMaxTries
             | Action::Select(_)
             | Action::Compute(_)
             | Action::Launch

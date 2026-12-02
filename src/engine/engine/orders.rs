@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use super::{Bandwidth, Engine, ExternalId, Externals, TickReport, TransferId};
 use crate::balance::{KO_PER_MO, Machine, TICKS_PER_SECOND};
-use crate::craft::{self, COMPUTE_PARTS, COMPUTE_PROCESSORS, MAX_TRIES_FACTOR, Part, PlanBudget, PlanOutcome, Program, ProgramKind};
+use crate::craft::{self, COMPUTE_PARTS, COMPUTE_PROCESSORS, Part, PlanBudget, PlanOutcome, Program, ProgramKind};
 use crate::port::PortFilter;
 use crate::medium::ServerKind;
 use crate::resource::ResourceKey;
@@ -128,7 +128,7 @@ impl OrderStep {
     }
 
     fn max_tries(&self) -> u128 {
-        self.planned.max(1) * MAX_TRIES_FACTOR + self.extra
+        self.planned.max(1) * u128::from(self.program.max_tries()) + self.extra
     }
 }
 

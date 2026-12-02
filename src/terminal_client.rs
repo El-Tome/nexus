@@ -86,6 +86,7 @@ pub struct Draft {
     pub notice: u8,
     pub processing: bool,
     pub chance: u8,
+    pub max_tries: u8,
 }
 
 /// Ordre de la grille.
@@ -272,6 +273,7 @@ impl TerminalClient {
             notice: update.notice,
             processing: update.processing,
             chance: update.chance,
+            max_tries: update.max_tries,
         };
         self.state().draft = draft;
     }

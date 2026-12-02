@@ -8,7 +8,7 @@ use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Host, 
 use nexus_engine::{
     CableKind, DeviceId, DeviceKind, EngineState, FilterRule, MatchMode, Medium, MediumFamily, NetworkId, OrderId,
     Part, PortFilter, Pos, Processor, Program, ProgramKind, RamStick, ResourceKey, SavedDevice, SavedMachineLot,
-    SavedMedium, SavedOrder, SavedPort, SavedStep, ServerKind, Side, Tier, CERTAIN, Rule, RuleAction, Trigger, ItemShare,
+    SavedMedium, SavedOrder, SavedPort, SavedStep, ServerKind, Side, Tier, CERTAIN, MAX_TRIES_FACTOR, Rule, RuleAction, Trigger, ItemShare,
     Link, LinkId, ShareEntry, ShareEvent, Shares,
 };
 
@@ -292,6 +292,8 @@ pub struct ProgramRecord {
     pub outputs: Vec<(Compound, u128)>,
     /// La chance d'un traitement, en millionièmes.
     pub chance: u32,
+    /// Son facteur d'essais max (3 par défaut).
+    pub max_tries: u32,
 }
 
 impl ProgramRecord {
@@ -302,13 +304,15 @@ impl ProgramRecord {
             inputs: identities(items, program.inputs()),
             outputs: identities(items, program.outputs()),
             chance: program.chance(),
+            max_tries: program.max_tries(),
         }
     }
 
     pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> Option<Program> {
         let inputs = keys(host, items, self.inputs);
         let outputs = keys(host, items, self.outputs);
-        Program::new(self.kind, inputs, outputs).map(|program| program.with_priority(self.priority).with_chance(self.chance))
+        Program::new(self.kind, inputs, outputs)
+            .map(|program| program.with_priority(self.priority).with_chance(self.chance).with_max_tries(self.max_tries))
     }
 }
 
@@ -970,6 +974,9 @@ pub fn encode_program(program: &ProgramRecord) -> Compound {
     if program.chance < CERTAIN {
         program_tag.insert("chance".into(), Tag::Int(program.chance as i32));
     }
+    if program.max_tries != MAX_TRIES_FACTOR as u32 {
+        program_tag.insert("max_tries".into(), Tag::Int(program.max_tries as i32));
+    }
     program_tag
 }
 
@@ -987,6 +994,10 @@ pub fn decode_program(compound: &Compound) -> Result<ProgramRecord, AttachmentEr
         chance: match compound.get(&"chance".into()) {
             Some(Tag::Int(chance)) => u32::try_from(*chance).unwrap_or(CERTAIN),
             _ => CERTAIN,
+        },
+        max_tries: match compound.get(&"max_tries".into()) {
+            Some(Tag::Int(factor)) => u32::try_from(*factor).unwrap_or(MAX_TRIES_FACTOR as u32),
+            _ => MAX_TRIES_FACTOR as u32,
         },
     })
 }

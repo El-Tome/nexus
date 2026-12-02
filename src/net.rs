@@ -147,6 +147,8 @@ pub struct ProgramUpdate {
     /// Un traitement pour un automate, et sa chance en pourcent.
     pub processing: bool,
     pub chance: u8,
+    /// Le facteur d'essais max d'un traitement.
+    pub max_tries: u8,
 }
 
 fn encode_cells(out: &mut PayloadWriter, cells: &[Option<Vec<u8>>]) {
@@ -169,6 +171,7 @@ impl PayloadCodec for ProgramUpdate {
         VarInt(i32::from(self.notice)).encode(out);
         out.bool(self.processing);
         VarInt(i32::from(self.chance)).encode(out);
+        VarInt(i32::from(self.max_tries)).encode(out);
     }
 
     fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
@@ -177,11 +180,12 @@ impl PayloadCodec for ProgramUpdate {
         let notice = u8::try_from(VarInt::decode(input)?.0).unwrap_or(0);
         let processing = input.bool()?;
         let chance = u8::try_from(VarInt::decode(input)?.0).unwrap_or(100);
-        Ok(ProgramUpdate { grid, outputs, notice, processing, chance })
+        let max_tries = u8::try_from(VarInt::decode(input)?.0).unwrap_or(3);
+        Ok(ProgramUpdate { grid, outputs, notice, processing, chance, max_tries })
     }
 
     fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
-        payload_schema_leaf("nexus:program_update/2")
+        payload_schema_leaf("nexus:program_update/3")
     }
 }
 

@@ -333,3 +333,30 @@ fn programs_go_to_the_right_machines() {
     // La chance ne vaut que pour un traitement.
     assert_eq!(craft(&[(INGOT, 1)], (BUCKET, 1)).with_chance(10).chance(), CERTAIN);
 }
+
+#[test]
+fn a_program_sets_its_own_max_tries() {
+    let start = [(SEED, 40)];
+    let mut base = base(&start, 50);
+    // La même clé, mais jusqu'à 10 × N ÷ p essais au lieu de 3.
+    let program = processing((SEED, 1), (SAPLING, 1)).with_chance(500_000).with_max_tries(10);
+    base.engine.take_program(base.automate, 1);
+    base.engine.insert_program(base.automate, 1, program).unwrap();
+    base.world.machine.recipes = vec![(SEED, SAPLING, 0)];
+    let id = order(&mut base, SAPLING, 2).unwrap();
+    for _ in 0..200 {
+        tick(&mut base, 20);
+        if base.engine.order(id).unwrap().stall() == Some(Stall::Unlucky) {
+            break;
+        }
+    }
+    let order = base.engine.order(id).expect("pas finie");
+    assert_eq!(order.stall(), Some(Stall::Unlucky), "essais : {}", order.steps()[0].tries);
+    assert_eq!(order.steps()[0].tries, 40, "10 × N ÷ p essais");
+    assert_eq!(amount(&mut base, SEED), 0);
+    // Une recette d'établi n'a pas d'essais max à régler.
+    assert_eq!(craft(&[(INGOT, 1)], (BUCKET, 1)).with_max_tries(10).max_tries(), 3);
+    base.engine.cancel_order(id);
+    tick(&mut base, 5);
+    check_ledger(&base, &start);
+}

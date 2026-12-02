@@ -982,6 +982,8 @@ impl ItemPart for KeyTooltip {
         if program.chance < nexus_engine::CERTAIN {
             let percent = f64::from(program.chance) / 10_000.0;
             event.lines.push((Text::literal(format!("{} : {percent} %", tr("nexus.key.chance", "Chance"))), u32::MAX));
+            let factor = program.max_tries;
+            event.lines.push((Text::literal(format!("{} : ×{factor}", tr("nexus.key.max_tries", "Essais max"))), u32::MAX));
         }
     }
 }

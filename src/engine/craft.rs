@@ -31,6 +31,8 @@ pub struct Program {
     /// Crafts à probabilité (spec 7.3) : la chance qu'un essai donne ses sorties, en millionièmes
     /// (1 000 000 = toujours, la valeur par défaut).
     chance: u32,
+    /// Essais max d'un craft à probabilité : ce facteur × N ÷ p (spec 7.3, 3 par défaut).
+    max_tries: u32,
 }
 
 /// Une chance certaine, en millionièmes.
@@ -51,7 +53,7 @@ impl Program {
         if outputs.is_empty() || inputs.is_empty() {
             return None;
         }
-        Some(Program { kind, inputs, outputs, priority: 0, chance: CERTAIN })
+        Some(Program { kind, inputs, outputs, priority: 0, chance: CERTAIN, max_tries: MAX_TRIES_FACTOR as u32 })
     }
 
     pub fn with_priority(mut self, priority: i32) -> Program {
@@ -70,6 +72,19 @@ impl Program {
 
     pub fn chance(&self) -> u32 {
         self.chance
+    }
+
+    /// Un traitement qui peut aller jusqu'à `factor` × N ÷ p essais (borné entre 1 et 100).
+    pub fn with_max_tries(mut self, factor: u32) -> Program {
+        if self.kind == ProgramKind::Processing {
+            self.max_tries = factor.clamp(1, 100);
+        }
+        self
+    }
+
+    /// Le facteur d'essais max (spec 7.3).
+    pub fn max_tries(&self) -> u32 {
+        self.max_tries
     }
 
     /// Un craft à probabilité.

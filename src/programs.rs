@@ -55,11 +55,13 @@ pub struct Draft {
     pub processing: bool,
     /// La chance d'un traitement, en pourcent.
     pub chance: u8,
+    /// Son facteur d'essais max (spec 7.3).
+    pub max_tries: u8,
 }
 
 impl Default for Draft {
     fn default() -> Self {
-        Draft { grid: vec![None; 9], outputs: vec![None; 3], processing: false, chance: 100 }
+        Draft { grid: vec![None; 9], outputs: vec![None; 3], processing: false, chance: 100, max_tries: 3 }
     }
 }
 
@@ -99,6 +101,15 @@ fn ghost(stack: &ItemStack, count: u32) -> ItemStack {
     ghost
 }
 
+/// Les facteurs d'essais max qu'on peut choisir, dans l'ordre du bouton (clic droit).
+pub const MAX_TRIES: [u8; 4] = [3, 5, 10, 20];
+
+/// Le facteur suivant, au clic droit du bouton de chance.
+pub fn next_max_tries(factor: u8) -> u8 {
+    let index = MAX_TRIES.iter().position(|&value| value == factor).unwrap_or(0);
+    MAX_TRIES[(index + 1) % MAX_TRIES.len()]
+}
+
 /// La chance suivante, au bouton.
 pub fn next_chance(chance: u8) -> u8 {
     let index = CHANCES.iter().position(|&value| value == chance).unwrap_or(0);
@@ -128,6 +139,7 @@ pub fn send(host: &mut dyn ServerHost, player: u128, draft: &Draft, notice: Noti
         notice: notice as u8,
         processing: draft.processing,
         chance: draft.chance,
+        max_tries: draft.max_tries,
     };
     let (Some(channel), Some(target)) = (net::program(), host.player(player)) else { return };
     if let Err(error) = channel.send(host, target, &update) {
@@ -159,7 +171,14 @@ fn program(host: &dyn ServerHost, draft: &Draft) -> Option<ProgramRecord> {
             return None;
         }
         let chance = u32::from(draft.chance.clamp(1, 100)) * (CERTAIN / 100);
-        return Some(ProgramRecord { kind: ProgramKind::Processing, priority: 0, inputs, outputs, chance });
+        return Some(ProgramRecord {
+            kind: ProgramKind::Processing,
+            priority: 0,
+            inputs,
+            outputs,
+            chance,
+            max_tries: u32::from(draft.max_tries.max(1)),
+        });
     }
     let found = recipe(host, &draft.grid)?;
     for stack in draft.grid.iter().flatten() {
@@ -169,7 +188,7 @@ fn program(host: &dyn ServerHost, draft: &Draft) -> Option<ProgramRecord> {
     for rest in found.remainders.iter().flatten() {
         add(&mut outputs, identity(rest)?, u128::from(rest.count()));
     }
-    Some(ProgramRecord { kind: ProgramKind::Craft, priority: 0, inputs, outputs, chance: CERTAIN })
+    Some(ProgramRecord { kind: ProgramKind::Craft, priority: 0, inputs, outputs, chance: CERTAIN, max_tries: 3 })
 }
 
 /// Écrit le programme du brouillon sur une clé vierge de l'inventaire du joueur : la clé écrite

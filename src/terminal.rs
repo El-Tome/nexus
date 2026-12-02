@@ -361,6 +361,8 @@ pub enum Action {
     ToggleMode,
     /// La chance suivante d'un traitement.
     NextChance,
+    /// Le facteur d'essais max suivant (clic droit sur la chance).
+    NextMaxTries,
     /// Continuer une commande bloquée par la malchance.
     ContinueOrder(u32),
 }
@@ -386,6 +388,7 @@ impl Action {
             Action::ToggleMode => (11, 0),
             Action::NextChance => (12, 0),
             Action::ContinueOrder(order) => (13, order),
+            Action::NextMaxTries => (14, 0),
         };
         (key <= KEY_MASK).then(|| ((kind << KEY_BITS) | key) as i32)
     }
@@ -409,6 +412,7 @@ impl Action {
             11 => Some(Action::ToggleMode),
             12 => Some(Action::NextChance),
             13 => Some(Action::ContinueOrder(key)),
+            14 => Some(Action::NextMaxTries),
             _ => None,
         }
     }
@@ -692,6 +696,7 @@ mod tests {
             Action::ToggleMode,
             Action::NextChance,
             Action::ContinueOrder(biggest),
+            Action::NextMaxTries,
         ];
         for action in actions {
             let id = action.id().expect("dans les bornes");

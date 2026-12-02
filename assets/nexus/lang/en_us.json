@@ -166,5 +166,7 @@
   "block.nexus.satellite_antenna": "Satellite Antenna",
   "block.nexus.phone_charger": "Smartphone Charger",
   "nexus.charger.empty": "Put a linked smartphone here",
-  "nexus.status.racks": "Racks"
+  "nexus.status.racks": "Racks",
+  "nexus.program.max_tries_help": "Right-click: max tries (×3, ×5, ×10, ×20 the planned tries)",
+  "nexus.key.max_tries": "Max tries"
 }

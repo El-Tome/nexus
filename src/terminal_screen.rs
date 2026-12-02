@@ -45,7 +45,7 @@ pub fn draw(client: &TerminalClient, host: &dyn ClientHost, draw: &mut dyn DrawC
         write: tr("nexus.terminal.write", "Écrire"),
         clear: tr("nexus.terminal.clear", "Vider"),
         mode: if draft.processing { tr("nexus.program.machine", "Machine") } else { tr("nexus.program.crafting", "Établi") },
-        chance: format!("{} %", draft.chance),
+        chance: if draft.chance < 100 { format!("{} % ×{}", draft.chance, draft.max_tries) } else { format!("{} %", draft.chance) },
         notice,
         compute: tr("nexus.craft.compute", "Calculer"),
         launch: tr("nexus.craft.launch", "Lancer"),
@@ -95,6 +95,7 @@ pub fn click(client: &TerminalClient, host: &dyn ClientHost, at: [f32; 2], right
         Hit::Result(index) if client.draft().processing => Action::DraftCell(9 + index + if right { 16 } else { 0 }).id(),
         Hit::Result(_) => None,
         Hit::Mode => Action::ToggleMode.id(),
+        Hit::Chance if client.draft().processing && right => Action::NextMaxTries.id(),
         Hit::Chance if client.draft().processing => Action::NextChance.id(),
         Hit::Chance => None,
         Hit::ContinueOrder(index) => {
@@ -200,7 +201,10 @@ pub fn tooltip(client: &TerminalClient, host: &dyn ClientHost, at: [f32; 2], lin
             }
         }
         Hit::Mode => lines.push(tr("nexus.program.mode_help", "Établi : une recette pour un fabricateur. Machine : un traitement pour un automate")),
-        Hit::Chance => lines.push(tr("nexus.program.chance_help", "La chance qu'un essai donne ses résultats")),
+        Hit::Chance => {
+            lines.push(tr("nexus.program.chance_help", "La chance qu'un essai donne ses résultats"));
+            lines.push(tr("nexus.program.max_tries_help", "Clic droit : essais max (×3, ×5, ×10, ×20 les essais prévus)"));
+        }
         Hit::ContinueOrder(_) => lines.push(tr("nexus.order.continue", "Continuer : autant d'essais que prévu au départ")),
         Hit::Write => lines.push(tr("nexus.program.write_help", "Écrit la recette sur une clé vierge de l'inventaire")),
         Hit::CancelOrder(_) => lines.push(tr("nexus.order.cancel", "Annuler : tout revient au stock")),

@@ -166,5 +166,7 @@
   "block.nexus.satellite_antenna": "Antenne satellite",
   "block.nexus.phone_charger": "Chargeur de smartphone",
   "nexus.charger.empty": "Posez un smartphone lié",
-  "nexus.status.racks": "Baies"
+  "nexus.status.racks": "Baies",
+  "nexus.program.max_tries_help": "Clic droit : essais max (×3, ×5, ×10, ×20 les essais prévus)",
+  "nexus.key.max_tries": "Essais max"
 }

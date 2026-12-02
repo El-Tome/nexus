@@ -229,7 +229,7 @@ Une commande transforme une demande (« 64 processeurs ») en plan, réserve les
 - En cas de malchance, il continue au-delà de N ÷ p jusqu'à un **nombre d'essais max** (par défaut 3 × N ÷ p, réglable par programme). Au-delà, la commande passe en « bloqué : malchance » avec un bouton pour continuer.
 - Les essais en plus prennent leurs ingrédients au stock du réseau au moment de partir. « Continuer » accorde autant d'essais que prévu au départ.
 - Ce qu'un craft à probabilité donne en trop ne sert pas aux étapes suivantes du plan : rien ne le garantit. Il rejoint le stock à la fin.
-- La chance se choisit en écrivant le programme : 100, 75, 50, 25, 10, 5 ou 1 %. (Le nombre d'essais max n'est pas encore réglable par programme.)
+- La chance se choisit en écrivant le programme : 100, 75, 50, 25, 10, 5 ou 1 %. Le nombre d'essais max aussi, d'un clic droit sur le même bouton : 3, 5, 10 ou 20 fois les essais prévus. La clé l'affiche dans son infobulle.
 
 **7.4 Serveur de calcul**
 
