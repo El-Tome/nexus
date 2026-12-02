@@ -106,6 +106,9 @@ pub struct Balance {
     pub pc_power: Power,
     pub rack_power: Power,
     pub large_rack_power: Power,
+    /// Ports d'entrée et de sortie, niveaux 1 à 3.
+    pub port_machines: [Machine; 3],
+    pub port_power: Power,
 }
 
 impl Balance {
@@ -124,6 +127,7 @@ impl Balance {
             DeviceKind::Rack => self.rack_power,
             DeviceKind::LargeRack => self.large_rack_power,
             DeviceKind::CreativeUps => Power { idle: 0, active: 0 },
+            DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => self.port_power,
         }
     }
 
@@ -134,6 +138,7 @@ impl Balance {
             DeviceKind::DesktopDrive => Some(self.desktop_drive_machine),
             DeviceKind::Pc => Some(self.pc_machine),
             DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::CreativeUps => None,
+            DeviceKind::ImportPort(tier) | DeviceKind::ExportPort(tier) => Some(self.port_machines[tier.index()]),
         }
     }
 
@@ -143,7 +148,7 @@ impl Balance {
         match kind {
             DeviceKind::DesktopDrive => matches!(family, MediumFamily::Floppy | MediumFamily::Cd),
             DeviceKind::Rack | DeviceKind::LargeRack => true,
-            DeviceKind::Pc | DeviceKind::CreativeUps => false,
+            DeviceKind::Pc | DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => false,
         }
     }
 
@@ -152,7 +157,11 @@ impl Balance {
         match kind {
             DeviceKind::Rack => 4,
             DeviceKind::LargeRack => 8,
-            DeviceKind::DesktopDrive | DeviceKind::Pc | DeviceKind::CreativeUps => 0,
+            DeviceKind::DesktopDrive
+            | DeviceKind::Pc
+            | DeviceKind::CreativeUps
+            | DeviceKind::ImportPort(_)
+            | DeviceKind::ExportPort(_) => 0,
         }
     }
 
@@ -161,7 +170,7 @@ impl Balance {
     pub fn slots(&self, kind: DeviceKind) -> usize {
         match kind {
             DeviceKind::DesktopDrive => self.desktop_drive_slots,
-            DeviceKind::Pc | DeviceKind::CreativeUps => 0,
+            DeviceKind::Pc | DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -191,6 +200,12 @@ impl Default for Balance {
             pc_power: Power { idle: 1, active: 2 },
             rack_power: Power { idle: 2, active: 2 },
             large_rack_power: Power { idle: 3, active: 3 },
+            port_machines: [
+                Machine { bandwidth: 4, speed: 32 },
+                Machine { bandwidth: 16, speed: 128 },
+                Machine { bandwidth: 64, speed: 512 },
+            ],
+            port_power: Power { idle: 0, active: 4 },
         }
     }
 }

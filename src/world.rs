@@ -8,15 +8,17 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mod_api::{
-    BlockClick, Capability, Host, HostTransaction, InteractionResult, ItemResource, ItemStack,
-    ResourceHandler, ServerHost, ENTITY_ITEMS,
+    BlockClick, Capability, Direction, Host, HostTransaction, Identifier, InteractionResult, ItemResource,
+    ItemStack, ResourceHandler, ServerHost, Tag, ENTITY_ITEMS, ITEMS,
 };
 use nexus_engine::{
-    Balance, CableKind, Compute, DeviceKind, Engine, ExternalId, Externals,
-    Pos, ResourceKey, Tier,
+    Balance, CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode,
+    PortFilter, Pos, ResourceKey, Side, Tier,
 };
 
 use crate::indicators::Indicators;
+use crate::net::{self, PortCell, PortUpdate};
+use crate::port::{self, PortAction};
 use crate::sessions::Sessions;
 use crate::terminal::Action;
 use crate::items::{self, ItemTable};
@@ -32,9 +34,29 @@ pub enum Element {
     Rack,
     LargeRack,
     CreativeUps,
+    /// Un port d'entrée ou de sortie, et le côté vers lequel il regarde.
+    Port(DeviceKind, Side),
 }
 
 impl Element {
+    /// Un port, tourné vers le bas tant que l'état du bloc n'a pas été lu.
+    fn port_of(id: &str) -> Option<Element> {
+        let (kind, tier): (fn(Tier) -> DeviceKind, &str) = match id.strip_prefix("nexus:import_port_") {
+            Some(tier) => (DeviceKind::ImportPort, tier),
+            None => (DeviceKind::ExportPort, id.strip_prefix("nexus:export_port_")?),
+        };
+        let tier = Tier::from_number(tier.parse().ok()?)?;
+        Some(Element::Port(kind(tier), Side::Down))
+    }
+
+    /// Le même élément, tourné vers `facing` (la propriété d'état `facing` d'un port).
+    pub fn facing(self, facing: Option<&str>) -> Element {
+        match (self, facing.and_then(side_of)) {
+            (Element::Port(kind, _), Some(side)) => Element::Port(kind, side),
+            (element, _) => element,
+        }
+    }
+
     pub fn of_block(id: &str) -> Option<Element> {
         match id {
             "nexus:copper_cable_1" => Some(Element::Cable(Tier::One)),
@@ -45,7 +67,7 @@ impl Element {
             "nexus:rack" => Some(Element::Rack),
             "nexus:large_rack" => Some(Element::LargeRack),
             "nexus:creative_ups" => Some(Element::CreativeUps),
-            _ => None,
+            _ => Element::port_of(id),
         }
     }
 }
@@ -54,6 +76,40 @@ impl Element {
 enum Change {
     Placed(Element),
     Removed(Element),
+}
+
+/// Le côté d'un bloc, d'après la valeur de sa propriété `facing`.
+pub fn side_of(name: &str) -> Option<Side> {
+    Side::ALL.into_iter().find(|side| side_name(*side) == name)
+}
+
+pub fn side_name(side: Side) -> &'static str {
+    match side {
+        Side::Down => "down",
+        Side::Up => "up",
+        Side::North => "north",
+        Side::South => "south",
+        Side::West => "west",
+        Side::East => "east",
+    }
+}
+
+fn direction(side: Side) -> Direction {
+    Direction::ALL[side.index()]
+}
+
+/// L'inventaire que regarde un port : le bloc devant lui, par sa face tournée vers le port.
+#[derive(Clone, Copy, Debug)]
+struct PortTarget {
+    pos: [i32; 3],
+    side: Direction,
+}
+
+/// Les inventaires visés par les ports ont leurs identifiants à part de ceux des joueurs.
+const PORT_TARGETS: u32 = 1 << 31;
+
+fn port_target_id(port: DeviceId) -> ExternalId {
+    ExternalId(PORT_TARGETS | (port.0 as u32 & !PORT_TARGETS))
 }
 
 /// Un niveau chargé.
@@ -72,6 +128,9 @@ pub struct Level {
     indicators: Indicators,
     /// Les terminaux ouverts sur les PC de ce niveau.
     sessions: Sessions,
+    /// Les inventaires visés par les ports, refaits quand un port est posé ou cassé.
+    port_targets: HashMap<ExternalId, PortTarget>,
+    ports_dirty: bool,
 }
 
 impl Level {
@@ -106,6 +165,8 @@ impl Level {
             read_only,
             indicators: Indicators::default(),
             sessions: Sessions::default(),
+            port_targets: HashMap::new(),
+            ports_dirty: true,
         }
     }
 
@@ -140,10 +201,17 @@ impl Level {
             Change::Placed(Element::CreativeUps) => {
                 let _ = self.engine.place_device(pos, DeviceKind::CreativeUps);
             }
+            Change::Placed(Element::Port(kind, face)) => {
+                let _ = self.engine.place_port(pos, kind, face);
+                self.ports_dirty = true;
+            }
             Change::Removed(Element::Cable(_)) => {
                 self.engine.remove_cable(pos);
             }
-            Change::Removed(Element::Drive | Element::Pc | Element::Rack | Element::LargeRack | Element::CreativeUps) => {
+            Change::Removed(
+                Element::Drive | Element::Pc | Element::Rack | Element::LargeRack | Element::CreativeUps | Element::Port(..),
+            ) => {
+                self.ports_dirty |= matches!(change, Change::Removed(Element::Port(..)));
                 if let Some(removed) = self.engine.device_at(pos).and_then(|id| self.engine.remove_device(id)) {
                     self.drops.extend(removed.media.into_iter().map(|medium| (pos, Drop::Medium(medium))));
                     self.drops.extend(removed.servers.into_iter().map(|(kind, media)| (pos, Drop::Server(kind, media))));
@@ -187,6 +255,49 @@ impl Level {
     pub fn mark_dirty(&mut self) {
         self.dirty = true;
     }
+
+    /// Chaque port regarde le bloc devant lui : le moteur le connaît par un identifiant
+    /// d'inventaire, que [`GameInventories`] relie à ce bloc.
+    fn sync_ports(&mut self) {
+        if !self.ports_dirty {
+            return;
+        }
+        self.ports_dirty = false;
+        self.port_targets.clear();
+        let ports: Vec<(DeviceId, Pos, Side)> = self
+            .engine
+            .devices()
+            .filter_map(|(id, device)| Some((id, device.pos(), device.port()?.face())))
+            .collect();
+        for (id, pos, face) in ports {
+            let target = face.of(pos);
+            let external = port_target_id(id);
+            self.port_targets.insert(external, PortTarget { pos: [target.x, target.y, target.z], side: direction(face.opposite()) });
+            self.engine.set_port_target(id, Some(external));
+        }
+    }
+
+    /// Les cases d'un port, pour son écran.
+    fn port_update(&self, id: DeviceId) -> Option<PortUpdate> {
+        let port = self.engine.device(id)?.port()?;
+        let cells = port
+            .filter()
+            .cells()
+            .iter()
+            .map(|cell| {
+                let rule = cell.as_ref()?;
+                let identity = self.items.identity(rule.key)?.clone();
+                let nbt = Tag::Compound(identity).to_network_bytes().ok()?;
+                let (mode, tag) = match &rule.mode {
+                    MatchMode::Exact => (PortCell::EXACT, String::new()),
+                    MatchMode::Mod => (PortCell::MOD, String::new()),
+                    MatchMode::Tag(tag) => (PortCell::TAG, tag.clone()),
+                };
+                Some(PortCell { nbt, mode, tag })
+            })
+            .collect();
+        Some(PortUpdate { whitelist: port.filter().whitelist, cells })
+    }
 }
 
 /// `&mut dyn ServerHost` vu comme `&dyn Host`.
@@ -229,9 +340,11 @@ impl World {
         for (pos, change) in changes {
             level.apply(pos, change);
         }
+        level.sync_ports();
         level.drop_media(host);
         let report = {
-            let mut inventories = PlayerInventories { host, players: &level.players, items: &level.items };
+            let mut inventories =
+                GameInventories { host, players: &level.players, ports: &level.port_targets, items: &mut level.items };
             level.engine.tick(&mut inventories)
         };
         if !report.moved.is_empty() || !report.finished.is_empty() {
@@ -315,6 +428,94 @@ impl World {
             self.with_level(host.dimension(), |level| level.sessions.open(click.player, pos));
         }
         Some(if opened { InteractionResult::Success } else { InteractionResult::Fail })
+    }
+
+    /// Clic droit sur un port : son écran s'ouvre, et le joueur reçoit ses cases de filtre.
+    pub fn open_port(&self, host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
+        let opened = open_menu(host, click)?;
+        if opened {
+            self.send_port(host, click.player, Pos::new(click.pos[0], click.pos[1], click.pos[2]));
+        }
+        Some(if opened { InteractionResult::Success } else { InteractionResult::Fail })
+    }
+
+    /// Envoie au joueur les cases du port en `pos` : vides si le moteur ne le connaît pas encore
+    /// (posé à l'instant), pour ne jamais montrer celles d'un autre port.
+    fn send_port(&self, host: &mut dyn ServerHost, player: u128, pos: Pos) {
+        let update = self
+            .with_level(host.dimension(), |level| level.engine.device_at(pos).and_then(|id| level.port_update(id)))
+            .flatten()
+            .unwrap_or_default();
+        let (Some(channel), Some(player)) = (net::port(), host.player(player)) else { return };
+        if let Err(error) = channel.send(host, player, &update) {
+            eprintln!("[nexus] envoi des filtres d'un port refusé : {error:?}");
+        }
+    }
+
+    /// Un clic dans l'écran d'un port : un objet en main est copié dans la case (il reste en
+    /// main) ; main vide, un clic gauche vide la case et un clic droit change sa façon de
+    /// comparer ; le bouton passe d'une liste à l'autre. Le joueur reçoit les cases à jour.
+    pub fn port_action(
+        &self,
+        host: &mut dyn ServerHost,
+        player: u128,
+        pos: [i32; 3],
+        action: PortAction,
+        carried: &Option<ItemStack>,
+    ) {
+        let dimension = host.dimension();
+        let pos = Pos::new(pos[0], pos[1], pos[2]);
+        let carried = carried.as_ref().and_then(|stack| self.item_key(host, dimension, &ItemResource::of(stack)));
+        let changed = self
+            .with_level(dimension, |level| {
+                let id = level.engine.device_at(pos)?;
+                let device = level.engine.device(id)?;
+                let import = matches!(device.kind(), DeviceKind::ImportPort(_));
+                let port = device.port()?;
+                let face = port.face();
+                let mut filter = port.filter().clone();
+                match action {
+                    PortAction::Toggle if import => filter.whitelist = !filter.whitelist,
+                    PortAction::Toggle => return None,
+                    PortAction::Cell { index, right } => {
+                        let current = filter.cells().get(index).cloned().flatten();
+                        match (carried, current) {
+                            (Some(key), _) => filter.set(index, Some(FilterRule { key, mode: MatchMode::Exact })),
+                            (None, Some(rule)) if right && import => {
+                                let mode = next_mode(host_ref(host), &level.items, &rule);
+                                filter.set(index, Some(FilterRule { mode, ..rule }));
+                            }
+                            (None, Some(_)) if !right => filter.set(index, None),
+                            _ => return None,
+                        }
+                    }
+                }
+                level.engine.set_port(id, face, filter);
+                level.mark_dirty();
+                level.port_update(id)
+            })
+            .flatten();
+        if changed.is_some() {
+            self.send_port(host, player, pos);
+        }
+    }
+
+    /// L'état d'un port pour son écran (données du menu), s'il a changé.
+    pub fn port_data(&self, dimension: &str, pos: [i32; 3], current: &[i32]) -> Option<Vec<i32>> {
+        self.with_level(dimension, |level| {
+            let id = level.engine.device_at(Pos::new(pos[0], pos[1], pos[2]))?;
+            let device = level.engine.device(id)?;
+            let port = device.port()?;
+            let working = port.transfer().and_then(|t| level.engine.transfer(t)).is_some_and(|t| t.blocked.is_none());
+            let status = match (device.powered(), working) {
+                (false, _) => port::STATUS_UNPOWERED,
+                (true, true) => port::STATUS_WORKING,
+                (true, false) => port::STATUS_WAITING,
+            };
+            let data = vec![status, i32::try_from(port.idle_delay()).unwrap_or(i32::MAX)];
+            (data != current).then_some(data)
+        })
+        .flatten()
     }
 
     /// Clic droit sur une baie : son écran s'ouvre.
@@ -595,23 +796,45 @@ impl World {
     }
 }
 
-/// Les inventaires des joueurs, vus par le moteur : seulement le sac et la barre (0 à 35), jamais
-/// l'armure ni la seconde main.
-struct PlayerInventories<'a> {
+/// Les inventaires que voit le moteur : ceux des joueurs (seulement le sac et la barre, 0 à 35,
+/// jamais l'armure ni la seconde main) et ceux que regardent les ports (toutes leurs cases, par
+/// la face tournée vers le port).
+struct GameInventories<'a> {
     host: &'a mut dyn ServerHost,
     players: &'a HashMap<ExternalId, u128>,
-    items: &'a ItemTable,
+    ports: &'a HashMap<ExternalId, PortTarget>,
+    items: &'a mut ItemTable,
 }
 
 const BAG: std::ops::Range<usize> = 0..36;
 
-impl PlayerInventories<'_> {
-    fn open(&mut self, inventory: ExternalId, key: ResourceKey) -> Option<(Capability<dyn ResourceHandler<ItemResource>>, ItemResource)> {
-        let uuid = *self.players.get(&inventory)?;
+type ItemHandler = Capability<dyn ResourceHandler<ItemResource>>;
+
+impl GameInventories<'_> {
+    /// L'inventaire et ses cases.
+    fn handler(&mut self, inventory: ExternalId) -> Option<(ItemHandler, std::ops::Range<usize>)> {
+        if let Some(&uuid) = self.players.get(&inventory) {
+            let player = self.host.player(uuid)?;
+            let handler = player.entity().capability(self.host, &ENTITY_ITEMS, ())?;
+            return Some((handler, BAG));
+        }
+        let target = *self.ports.get(&inventory)?;
+        let level = self.host.level(self.host.dimension())?;
+        let handler = level.capability(self.host, &ITEMS, target.pos, Some(target.side))?;
+        let size = handler.size(self.host);
+        Some((handler, 0..size))
+    }
+
+    fn open(&mut self, inventory: ExternalId, key: ResourceKey) -> Option<(ItemHandler, std::ops::Range<usize>, ItemResource)> {
         let resource = self.items.resource(key)?.clone();
-        let player = self.host.player(uuid)?;
-        let handler = player.entity().capability(self.host, &ENTITY_ITEMS, ())?;
-        Some((handler, resource))
+        let (handler, slots) = self.handler(inventory)?;
+        Some((handler, slots, resource))
+    }
+
+    /// La clé d'un objet trouvé dans un inventaire.
+    fn key_of(&mut self, resource: &ItemResource) -> Option<ResourceKey> {
+        let identity = items::identity(host_ref(self.host), resource)?;
+        Some(self.items.key(identity, Some(resource.clone())))
     }
 }
 
@@ -619,11 +842,28 @@ fn clamp(amount: u128) -> u32 {
     u32::try_from(amount).unwrap_or(u32::MAX)
 }
 
-impl Externals for PlayerInventories<'_> {
+/// `key` répond-il à cette règle de filtre ? Le mod se lit dans l'identifiant de l'objet, le tag
+/// dans les tags du jeu.
+fn rule_matches(host: &dyn Host, items: &ItemTable, rule: &FilterRule, key: ResourceKey) -> bool {
+    match &rule.mode {
+        MatchMode::Exact => rule.key == key,
+        MatchMode::Mod => {
+            let namespace = |key| items.name(key).split_once(':').map(|(ns, _)| ns.to_owned());
+            namespace(rule.key).is_some_and(|ns| namespace(key) == Some(ns))
+        }
+        MatchMode::Tag(name) => {
+            let Some(resource) = items.resource(key) else { return false };
+            let Some(tag) = Identifier::parse(name).ok().and_then(|id| host.tags().key(&id)) else { return false };
+            host.tags().is_in_tag(resource.item(), tag) == Some(true)
+        }
+    }
+}
+
+impl Externals for GameInventories<'_> {
     fn available(&mut self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128 {
-        let Some((handler, resource)) = self.open(inventory, key) else { return 0 };
+        let Some((handler, slots, resource)) = self.open(inventory, key) else { return 0 };
         let mut total = 0u128;
-        for index in BAG {
+        for index in slots {
             if handler.resource(self.host, index).as_ref() == Some(&resource) {
                 total += u128::from(handler.amount(self.host, index));
             }
@@ -632,12 +872,12 @@ impl Externals for PlayerInventories<'_> {
     }
 
     fn space(&mut self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128 {
-        let Some((handler, resource)) = self.open(inventory, key) else { return 0 };
+        let Some((handler, slots, resource)) = self.open(inventory, key) else { return 0 };
         let want = clamp(max);
         // Essai à blanc : la transaction est annulée.
         let trial: Result<(), u32> = self.host.transaction(|host, tx| {
             let mut fitted = 0u32;
-            for index in BAG {
+            for index in slots {
                 if fitted < want {
                     fitted += handler.insert(host, tx, index, &resource, want - fitted);
                 }
@@ -648,11 +888,11 @@ impl Externals for PlayerInventories<'_> {
     }
 
     fn take(&mut self, inventory: ExternalId, key: ResourceKey, amount: u128) -> u128 {
-        let Some((handler, resource)) = self.open(inventory, key) else { return 0 };
+        let Some((handler, slots, resource)) = self.open(inventory, key) else { return 0 };
         let want = clamp(amount);
         let taken: Result<u32, ()> = self.host.transaction(|host, tx| {
             let mut taken = 0u32;
-            for index in BAG {
+            for index in slots {
                 if taken < want {
                     taken += handler.extract(host, tx, index, &resource, want - taken);
                 }
@@ -663,11 +903,11 @@ impl Externals for PlayerInventories<'_> {
     }
 
     fn put(&mut self, inventory: ExternalId, key: ResourceKey, amount: u128) -> u128 {
-        let Some((handler, resource)) = self.open(inventory, key) else { return 0 };
+        let Some((handler, slots, resource)) = self.open(inventory, key) else { return 0 };
         let want = clamp(amount);
         let put: Result<u32, ()> = self.host.transaction(|host, tx| {
             let mut put = 0u32;
-            for index in BAG {
+            for index in slots {
                 if put < want {
                     put += handler.insert(host, tx, index, &resource, want - put);
                 }
@@ -675,6 +915,64 @@ impl Externals for PlayerInventories<'_> {
             Ok(put)
         });
         put.map_or(0, u128::from)
+    }
+
+    /// Les objets qu'on peut sortir de l'inventaire (un essai à blanc par case : une case de
+    /// combustible ou de résultat qui refuse ne bloque pas le port), regroupés par type.
+    fn offered(&mut self, inventory: ExternalId, filter: &PortFilter) -> Vec<(ResourceKey, u128)> {
+        let Some((handler, slots)) = self.handler(inventory) else { return Vec::new() };
+        let mut found: Vec<(ResourceKey, u128)> = Vec::new();
+        let mut known: Vec<(ItemResource, ResourceKey)> = Vec::new();
+        for index in slots {
+            let Some(resource) = handler.resource(self.host, index) else { continue };
+            let amount = handler.amount(self.host, index);
+            if amount == 0 {
+                continue;
+            }
+            let extractable: Result<(), u32> =
+                self.host.transaction(|host, tx| Err(handler.extract(host, tx, index, &resource, amount)));
+            let amount = extractable.err().unwrap_or(0);
+            if amount == 0 {
+                continue;
+            }
+            let key = match known.iter().find(|(seen, _)| *seen == resource) {
+                Some(&(_, key)) => key,
+                None => {
+                    let Some(key) = self.key_of(&resource) else { continue };
+                    known.push((resource, key));
+                    key
+                }
+            };
+            match found.iter_mut().find(|(seen, _)| *seen == key) {
+                Some(entry) => entry.1 += u128::from(amount),
+                None => found.push((key, u128::from(amount))),
+            }
+        }
+        let host: &dyn Host = &*self.host;
+        let items: &ItemTable = self.items;
+        found.retain(|&(key, _)| filter.allows(key, |rule, key| rule_matches(host, items, rule, key)));
+        found
+    }
+}
+
+/// La façon de comparer qui suit celle de `rule` : l'objet exact, tout son mod, puis chacun de
+/// ses tags par ordre alphabétique, et de nouveau l'objet exact.
+fn next_mode(host: &dyn Host, items: &ItemTable, rule: &FilterRule) -> MatchMode {
+    let mut tags: Vec<String> = items
+        .resource(rule.key)
+        .and_then(|resource| host.tags().item_tags(resource.item()))
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|tag| host.tags().name(tag).map(|name| name.to_string()))
+        .collect();
+    tags.sort();
+    match &rule.mode {
+        MatchMode::Exact => MatchMode::Mod,
+        MatchMode::Mod => tags.first().cloned().map_or(MatchMode::Exact, MatchMode::Tag),
+        MatchMode::Tag(current) => {
+            let next = tags.iter().position(|tag| tag == current).and_then(|index| tags.get(index + 1));
+            next.cloned().map_or(MatchMode::Exact, MatchMode::Tag)
+        }
     }
 }
 

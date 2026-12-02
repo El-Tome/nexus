@@ -1,7 +1,7 @@
 //! Aucun objet n'apparaît ni ne disparaît, quoi qu'on fasse au réseau (porte du jalon 0).
 //!
 //! Des milliers d'opérations tirées au hasard (câbles posés et coupés en plein transfert,
-//! supports retirés, appareils cassés, énergie qui manque) ; après chaque tick, la somme des
+//! supports retirés, appareils cassés, énergie qui manque, ports posés et cassés) ; après chaque tick, la somme des
 //! coffres, des supports en place et des supports retirés reste égale au départ. La réserve
 //! d'énergie de chaque réseau reste aussi la somme des tampons de ses appareils.
 //!
@@ -12,7 +12,8 @@ mod common;
 
 use common::*;
 use nexus_engine::{
-    CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Medium, MediumFamily, ResourceKey, Tier,
+    CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, FilterRule, MatchMode, Medium, MediumFamily,
+    PortFilter, Pos, ResourceKey, Side, Tier,
 };
 
 /// Générateur pseudo-aléatoire minimal (xorshift64) : reproductible, sans dépendance.
@@ -71,6 +72,8 @@ fn scenario(seed: u64, steps: u32, compute: Compute) {
     for entry in &mut drives {
         entry.1 = Some(engine.place_device(at(entry.0), DeviceKind::DesktopDrive).unwrap());
     }
+    // Deux places de port, au-dessus des câbles.
+    let mut ports: Vec<(Pos, Option<DeviceId>)> = vec![(Pos::new(4, 1, 0), None), (Pos::new(12, 1, 0), None)];
 
     for _ in 0..steps {
         let placed: Vec<DeviceId> = drives.iter().filter_map(|d| d.1).collect();
@@ -121,6 +124,28 @@ fn scenario(seed: u64, steps: u32, compute: Compute) {
                     }
                     None => {
                         drives[slot].1 = engine.place_device(at(drives[slot].0), DeviceKind::DesktopDrive).ok();
+                    }
+                }
+            }
+            11 => {
+                let slot = rng.below(ports.len() as u64) as usize;
+                match ports[slot].1.take() {
+                    Some(port) => {
+                        engine.remove_device(port).unwrap();
+                    }
+                    None => {
+                        let tier = rng.pick(&Tier::ALL);
+                        let kind = if rng.below(2) == 0 { DeviceKind::ImportPort(tier) } else { DeviceKind::ExportPort(tier) };
+                        let port = engine.place_port(ports[slot].0, kind, Side::Up).unwrap();
+                        engine.set_port_target(port, Some(rng.pick(&CHESTS)));
+                        let rule = Some(FilterRule { key: rng.pick(&KEYS), mode: MatchMode::Exact });
+                        let filter = match rng.below(3) {
+                            0 => PortFilter::default(),
+                            1 => PortFilter::new(true, [rule]),
+                            _ => PortFilter::new(false, [rule]),
+                        };
+                        engine.set_port(port, Side::Up, filter);
+                        ports[slot].1 = Some(port);
                     }
                 }
             }

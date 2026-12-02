@@ -9,6 +9,7 @@ mod indicators;
 mod items;
 mod net;
 mod persist;
+mod port;
 mod rack;
 mod sessions;
 mod terminal;
@@ -24,6 +25,7 @@ use mod_api::{
     ScreenMouseScrolledPreEvent, ScreenView, ServerHost,
 };
 
+use crate::port::PortClient;
 use crate::terminal_client::TerminalClient;
 use crate::world::World;
 
@@ -34,6 +36,8 @@ struct Nexus {
     /// L'écran du terminal côté client. Une seule instance du mod sert le client et le serveur
     /// intégré : les deux états restent séparés.
     terminal: Arc<TerminalClient>,
+    /// Les cases de filtre du port dont l'écran est ouvert, côté client.
+    port: Arc<PortClient>,
 }
 
 fn is_terminal(screen: &ScreenView<'_>) -> bool {
@@ -43,8 +47,8 @@ fn is_terminal(screen: &ScreenView<'_>) -> bool {
 #[mod_api::horizon_mod]
 impl Hooks for Nexus {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-        blocks::register(r, &self.world, &self.terminal);
-        net::register(r, self.terminal.clone());
+        blocks::register(r, &self.world, &self.terminal, &self.port);
+        net::register(r, self.terminal.clone(), self.port.clone());
     }
 
     /// Le moteur avance une fois par tick serveur et par niveau, après les block entities.

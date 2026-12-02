@@ -17,6 +17,7 @@ use crate::balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND};
 use crate::flow::{self, FlowRequest};
 use crate::index::Holders;
 use crate::medium::{Medium, ServerKind, SERVER_SLOT_MEDIA};
+use crate::port::{Port, PortFilter, Side};
 use crate::resource::ResourceKey;
 use crate::topology::{CableKind, DeviceId, DeviceKind, DeviceView, NetworkId, Pos, Topology};
 use crate::worker::{Compute, Job, WorkerTimes};
@@ -62,6 +63,14 @@ pub trait Externals {
     fn space(&mut self, inventory: ExternalId, key: ResourceKey, max: u128) -> u128;
     fn take(&mut self, inventory: ExternalId, key: ResourceKey, amount: u128) -> u128;
     fn put(&mut self, inventory: ExternalId, key: ResourceKey, amount: u128) -> u128;
+
+    /// Ce qu'un port d'entrée peut prendre dans cet inventaire : les objets que `filter` laisse
+    /// passer (voir [`PortFilter::allows`]), dans l'ordre des cases, chacun une fois avec sa
+    /// quantité totale. Par défaut rien : un inventaire qu'aucun port ne regarde.
+    fn offered(&mut self, inventory: ExternalId, filter: &PortFilter) -> Vec<(ResourceKey, u128)> {
+        let _ = (inventory, filter);
+        Vec::new()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -158,6 +167,8 @@ pub struct Device {
     /// Crédits d'avance pour les opérations immédiates d'un terminal, à leur dernier calcul.
     burst: u64,
     burst_tick: u64,
+    /// Le côté, le filtre et la cadence d'un port ; `None` pour les autres appareils.
+    port: Option<Box<Port>>,
 }
 
 impl Device {
@@ -183,7 +194,21 @@ impl Device {
             users: 0,
             burst: FULL_BURST,
             burst_tick: 0,
+            port: kind.is_port().then(|| Box::new(Port::new(Side::Down, PortFilter::default()))),
         }
+    }
+
+    /// Avec la configuration sauvegardée d'un port (ignorée pour un autre appareil).
+    pub(crate) fn with_port(mut self, face: Side, filter: PortFilter) -> Self {
+        if let Some(port) = self.port.as_mut() {
+            port.configure(face, filter);
+        }
+        self
+    }
+
+    /// Le port qu'est cet appareil, s'il en est un.
+    pub fn port(&self) -> Option<&Port> {
+        self.port.as_deref()
     }
 
     /// Le support `index` peut-il exister ? Toujours pour un lecteur ; dans une baie, seulement
@@ -323,6 +348,8 @@ pub struct Engine {
     plans_left: usize,
     /// Les onduleurs créatifs : leur tampon est remis à plein à chaque tick.
     creative: BTreeSet<DeviceId>,
+    /// Les ports, qui cherchent du travail à chaque tick.
+    ports: BTreeSet<DeviceId>,
 }
 
 impl Engine {
@@ -354,6 +381,7 @@ impl Engine {
             stock_epoch: 0,
             plans_left: 0,
             creative: BTreeSet::new(),
+            ports: BTreeSet::new(),
         }
     }
 
@@ -374,11 +402,13 @@ impl Engine {
             }
         }
         let creative = devices.iter().filter(|(_, d)| d.kind == DeviceKind::CreativeUps).map(|(&id, _)| id).collect();
+        let ports = devices.iter().filter(|(_, d)| d.port.is_some()).map(|(&id, _)| id).collect();
         Engine {
             cables,
             devices,
             occupied,
             creative,
+            ports,
             topology_dirty: true,
             next_device,
             next_network,
@@ -467,11 +497,15 @@ impl Engine {
             users: 0,
             burst: FULL_BURST,
             burst_tick: 0,
+            port: kind.is_port().then(|| Box::new(Port::new(Side::Down, PortFilter::default()))),
         };
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
         if kind == DeviceKind::CreativeUps {
             self.creative.insert(id);
+        }
+        if kind.is_port() {
+            self.ports.insert(id);
         }
         self.topology_dirty = true;
         Ok(id)
@@ -483,6 +517,7 @@ impl Engine {
         let device = self.devices.remove(&id)?;
         self.occupied.remove(&device.pos);
         self.creative.remove(&id);
+        self.ports.remove(&id);
         self.topology_dirty = true;
         if let Some((network, _)) = self.topology.place_of(id) {
             let reserve = &mut self.power[network].reserve;
@@ -833,6 +868,135 @@ impl Engine {
         stored
     }
 
+    // --- Ports --------------------------------------------------------------------------------------
+
+    /// Pose un port tourné vers `face` (le côté de l'inventaire qu'il regarde). Pour un autre
+    /// appareil, `face` est ignoré.
+    pub fn place_port(&mut self, pos: Pos, kind: DeviceKind, face: Side) -> Result<DeviceId, PlaceError> {
+        let id = self.place_device(pos, kind)?;
+        self.set_port(id, face, PortFilter::default());
+        Ok(id)
+    }
+
+    /// Change le côté ou le filtre d'un port. Son travail en cours s'arrête ; il en cherche un
+    /// autre au tick suivant. Faux si `id` n'est pas un port.
+    pub fn set_port(&mut self, id: DeviceId, face: Side, filter: PortFilter) -> bool {
+        let Some(port) = self.devices.get_mut(&id).and_then(|device| device.port.as_mut()) else { return false };
+        port.configure(face, filter);
+        port.due = 0;
+        port.delay = 1;
+        port.next_export = 0;
+        if let Some(transfer) = port.transfer.take() {
+            self.cancel(transfer);
+        }
+        true
+    }
+
+    /// L'inventaire que regarde un port, tel que la couche de jeu le nomme ; `None` quand il
+    /// n'y en a pas (rien devant le port, ou pas un inventaire).
+    pub fn set_port_target(&mut self, id: DeviceId, target: Option<ExternalId>) {
+        let Some(port) = self.devices.get_mut(&id).and_then(|device| device.port.as_mut()) else { return };
+        if port.target == target {
+            return;
+        }
+        port.target = target;
+        port.due = 0;
+        port.delay = 1;
+        if let Some(transfer) = port.transfer.take() {
+            self.cancel(transfer);
+        }
+    }
+
+    /// Les ports cherchent du travail (spec 9.1). Un port sans transfert regarde son inventaire à
+    /// sa cadence, qui ralentit jusqu'à une fois par seconde tant qu'il ne trouve rien. Un
+    /// transfert bloqué (inventaire vide ou plein, réseau plein ou vide) s'arrête, et le port
+    /// attend : il ne garde jamais une part de bande passante pour rien.
+    fn run_ports(&mut self, externals: &mut dyn Externals) {
+        let now = self.ticks;
+        let ids: Vec<DeviceId> = self.ports.iter().copied().collect();
+        for id in ids {
+            let Some(device) = self.devices.get(&id) else { continue };
+            let (kind, powered) = (device.kind, device.powered);
+            let Some(port) = device.port.as_deref() else { continue };
+            let Some(target) = port.target else { continue };
+            if let Some(transfer) = port.transfer {
+                match self.transfers.get(&transfer).map(|t| t.blocked) {
+                    // Fini : il cherche la suite tout de suite.
+                    None => self.port_mut(id).transfer = None,
+                    Some(Some(Blocked::NoRoom | Blocked::NothingToMove)) => {
+                        self.cancel(transfer);
+                        let port = self.port_mut(id);
+                        port.transfer = None;
+                        port.due = now + port.delay;
+                        port.delay = (port.delay * 2).min(TICKS_PER_SECOND);
+                        continue;
+                    }
+                    // Au travail, ou en attente d'énergie ou de sa part : il continue.
+                    Some(_) => continue,
+                }
+            }
+            let port = self.port_mut(id);
+            if port.due > now || !powered {
+                continue;
+            }
+            let started = match kind {
+                DeviceKind::ImportPort(_) => self.find_import(id, target, externals),
+                DeviceKind::ExportPort(_) => self.find_export(id, target, externals),
+                _ => None,
+            };
+            let port = self.port_mut(id);
+            match started {
+                Some(transfer) => {
+                    port.transfer = Some(transfer);
+                    port.delay = 1;
+                }
+                None => {
+                    port.due = now + port.delay;
+                    port.delay = (port.delay * 2).min(TICKS_PER_SECOND);
+                }
+            }
+        }
+    }
+
+    fn port_mut(&mut self, id: DeviceId) -> &mut Port {
+        self.devices.get_mut(&id).and_then(|device| device.port.as_deref_mut()).expect("port listé")
+    }
+
+    /// Un port d'entrée prend le premier objet offert que le réseau peut ranger, en entier.
+    fn find_import(&mut self, id: DeviceId, target: ExternalId, externals: &mut dyn Externals) -> Option<TransferId> {
+        let network = self.topology.network_index(id)?;
+        let filter = self.devices.get(&id)?.port.as_ref()?.filter().clone();
+        for (key, amount) in externals.offered(target, &filter) {
+            if amount > 0 && self.import_target(network, key).is_some() {
+                return self.start(Direction::Import, id, target, key, amount);
+            }
+        }
+        None
+    }
+
+    /// Un port de sortie pousse, à tour de rôle, les objets de ses cases que le réseau a et
+    /// que l'inventaire peut recevoir.
+    fn find_export(&mut self, id: DeviceId, target: ExternalId, externals: &mut dyn Externals) -> Option<TransferId> {
+        let port = self.devices.get(&id)?.port.as_ref()?;
+        let keys = port.filter().exact_keys();
+        let first = port.next_export;
+        for offset in 0..keys.len() {
+            let index = (first + offset) % keys.len();
+            let key = keys[index];
+            let stock = self.network_amount(id, key);
+            if stock == 0 {
+                continue;
+            }
+            let room = externals.space(target, key, stock);
+            if room == 0 {
+                continue;
+            }
+            self.port_mut(id).next_export = index + 1;
+            return self.start(Direction::Export, id, target, key, room);
+        }
+        None
+    }
+
     // --- Transferts ------------------------------------------------------------------------------
 
     /// Demande de faire entrer `amount` objets `key` de l'inventaire `external` dans le réseau,
@@ -902,6 +1066,7 @@ impl Engine {
         self.refresh_topology();
         self.fill_creative();
         self.update_power();
+        self.run_ports(externals);
         self.plan_waiting(externals);
         self.refresh_flow();
         self.move_items(externals)

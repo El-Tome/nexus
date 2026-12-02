@@ -1,10 +1,10 @@
-//! Les blocs de Nexus : câbles cuivre, lecteur de bureau, PC de bureau et baies.
+//! Les blocs de Nexus : câbles cuivre, lecteur de bureau, PC de bureau, baies et ports.
 
 use std::sync::Arc;
 
 use mod_api::{
-    BlockEntityPart, BlockEntityTickEvent, BlockEntityTickReply, BlockEntityTicksEvent, BlockPart,
-    ClientHost, Host, InteractionResult, LevelSide, ModContainer, ModEnergyBuffer,
+    BlockEntityPart, BlockEntityTickEvent, BlockEntityTickReply, BlockEntityTicksEvent, BlockPart, BlockState,
+    ClientHost, Host, InteractionResult, LevelHost, LevelSide, ModContainer, ModEnergyBuffer, StateForPlacementEvent,
     MenuButtonEvent, MenuContainer, MenuPart, MenuSlotRulesEvent, OnBlockStateChangeEvent, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent,
     ScreenEvent, ScreenTooltipEvent, ServerHost,
     SettingSpec, Tag, UseItemOnEvent, UseWithoutItemEvent,
@@ -12,10 +12,11 @@ use mod_api::{
 use nexus_engine::Pos;
 
 use crate::items;
+use crate::port::{self, PortAction, PortClient};
 use crate::rack::{self, RackAction};
 use crate::terminal::{self, Action, Hit, Layout, View};
 use crate::terminal_client::{full_count, TerminalClient};
-use crate::world::{Element, World};
+use crate::world::{side_name, Element, World};
 
 pub const DRIVE: &str = "nexus:desktop_drive";
 pub const PC: &str = "nexus:desktop_pc";
@@ -23,7 +24,17 @@ pub const CABLES: [&str; 3] = ["nexus:copper_cable_1", "nexus:copper_cable_2", "
 /// Débogage : un onduleur à la réserve sans fond.
 pub const CREATIVE_UPS: &str = "nexus:creative_ups";
 
-pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<TerminalClient>) {
+/// Les ports d'entrée puis de sortie, niveaux 1 à 3.
+pub const PORTS: [&str; 6] = [
+    "import_port_1",
+    "import_port_2",
+    "import_port_3",
+    "export_port_1",
+    "export_port_2",
+    "export_port_3",
+];
+
+pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<TerminalClient>, port_client: &Arc<PortClient>) {
     let drive_type = r.block_entity_type("desktop_drive").blocks(&["desktop_drive"]).build();
     r.block_entity_part(&drive_type, DrivePart { world: world.clone() })
         .expect("type de block entity du lecteur");
@@ -73,6 +84,23 @@ pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<Terminal
             },
         );
     }
+    let port_type = r.block_entity_type("port").blocks(&PORTS).build();
+    r.block_entity_part(&port_type, PortPart { world: world.clone(), client: port_client.clone() })
+        .expect("type de block entity des ports");
+    r.menu_part(port::MENU, PortSlot);
+    for name in PORTS {
+        let block = r.block_key(&format!("nexus:{name}"));
+        r.block_container(
+            &block,
+            ModContainer {
+                slots: 1,
+                faces: Default::default(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                menu: Some(port::MENU.to_owned()),
+            },
+        );
+    }
     for id in CABLES.into_iter().chain([CREATIVE_UPS]) {
         let key = r.block_key(id);
         r.block_part(key, PassivePart { world: world.clone() });
@@ -111,7 +139,7 @@ fn feed_from_buffer(world: &World, host: &mut dyn ServerHost, event: &mut BlockE
 fn notice(world: &World, level: LevelSide<'_>, event: &OnBlockStateChangeEvent) {
     let LevelSide::Server(level) = level else { return };
     let old = level.state_block(event.old).and_then(Element::of_block);
-    let new = level.state_block(event.new).and_then(Element::of_block);
+    let new = level.state_block(event.new).and_then(Element::of_block).map(|new| new.facing(level.state_property(event.new, "facing")));
     let pos = Pos::new(event.pos.x, event.pos.y, event.pos.z);
     world.block_changed(event.dimension.key().id(), pos, old, new);
 }
@@ -348,5 +376,81 @@ impl MenuPart for RackSlot {
         let fits = items::server_kind(host, event.stack).is_some() || items::medium_kind(host, event.stack).is_some();
         event.may_place = fits;
         event.max_stack = 1;
+    }
+}
+
+/// Les ports : posés contre un inventaire, ils le regardent ; clic droit pour leur écran.
+pub struct PortPart {
+    world: Arc<World>,
+    client: Arc<PortClient>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for PortPart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+
+    /// Le port regarde le bloc contre lequel on l'a posé.
+    fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
+        let facing = nexus_engine::Side::ALL[event.context.face.opposite() as usize];
+        level.state_with_property(event.state, "facing", side_name(facing)).map(Some)
+    }
+
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_port(host, event.click)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_port(host, event.click)
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for PortPart {
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    /// L'état du port, publié pour son écran.
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        match self.world.port_data(host.dimension(), event.pos, &event.entity.data) {
+            Some(data) => event.entity.data = data,
+            None => *event.reply = BlockEntityTickReply::Unchanged,
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(port::screen())
+    }
+
+    fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        port::draw(event.block, host, event.draw, event.origin, event.data, &self.client);
+    }
+
+    fn screen_click(&self, _: &dyn ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
+        port::hit(event.block, event.at, event.right).map(PortAction::id)
+    }
+
+    fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
+        let lines = port::tooltip(event.block, host, event.data, event.at, &self.client);
+        event.lines.extend(lines);
+    }
+
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+        let Some(action) = PortAction::from_id(event.context.id) else { return };
+        self.world.port_action(host, event.context.player, event.context.pos, action, event.carried);
+    }
+}
+
+/// L'emplacement caché d'un port ne prend rien, pas même par maj + clic.
+pub struct PortSlot;
+
+#[mod_api::horizon_part]
+impl MenuPart for PortSlot {
+    fn menu_slot_rules(&self, _: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.container == MenuContainer::Main {
+            event.may_place = false;
+        }
     }
 }

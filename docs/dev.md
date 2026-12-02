@@ -50,11 +50,14 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
 "$CTL" --socket /tmp/nexus-ctl.sock messages
 ```
 
+Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s'il n'y a rien dessous et un écran ouvert se ferme dès qu'il est trop loin (prévoir un plancher). `click-at X Y [right]` prend des pixels d'interface : à l'échelle 4, un écran de 176 × 166 a son coin en (232, 97) sur une fenêtre de 2560 × 1440. `place` clique la face d'un voisin solide : contre un coffre, il ouvre le coffre au lieu de poser.
+
 ## En jeu (jalon 0)
 
 - **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. Un câble hors de portée a un cœur rouge (propriété d'état `out_of_range`, tenue à jour par `src/indicators.rs`). **Objets** : `nexus:floppy_disk_1` à `_3`. Pas encore de recettes : on les prend dans l'onglet créatif « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet.
 - **PC de bureau** (`nexus:desktop_pc`) : clic droit pour ouvrir le terminal. Grille du stock du réseau (9 × 6 par défaut, réglable dans Options > Mods > Nexus), recherche (`@mod` pour filtrer par mod), tri, case de dépôt à droite de la barre d'outils. Le serveur envoie le stock à l'ouverture puis ses écarts 5 fois par seconde (`src/sessions.rs`, paquet `nexus:terminal_update`) ; le client filtre et trie (`src/terminal_client.rs`).
 - **Baies** (`nexus:rack`, 4 serveurs ; `nexus:large_rack`, 8) et **serveurs de stockage** (`nexus:storage_server`, 4 supports ; `nexus:advanced_storage_server`, 8) : clic droit pour ouvrir l'écran de la baie (`src/rack.rs`). L'état passe au client par les données du menu `nexus:rack` (72 valeurs).
+- **Ports** (`nexus:import_port_1` à `_3`, `nexus:export_port_1` à `_3`) : posés contre un inventaire, ils le regardent (propriété d'état `facing`). Clic droit pour l'écran (`src/port.rs`, menu `nexus:port`) : neuf cases de filtre, et pour l'entrée le bouton « Tout sauf » / « Seulement » et le clic droit objet → mod → tags. Les cases passent au client par le paquet `nexus:port_update`, l'état du port par les données du menu.
 - **Supports** : disquettes, CD (`nexus:cd_1` à `_3`) et disques durs (`nexus:hard_drive_1` à `_3`). Le lecteur prend disquettes et CD ; les baies prennent tout.
 - **Disquettes** : clic droit sur un lecteur avec une disquette en main pour l'insérer, clic droit main vide pour éjecter la dernière. Une disquette éjectée, ou tombée d'un lecteur cassé, garde son contenu.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur), ou un **onduleur créatif** (`nexus:creative_ups`, onglet créatif) branché sur le réseau la garde pleine en permanence.
@@ -74,17 +77,17 @@ Les objets de `/nexus fill` sont renommés « Test 00000 », « Test 00001 »…
 cargo +1.99.1 bench -p nexus-engine --bench tick
 ```
 
-Le réseau du benchmark (`src/engine/benches/tick.rs`) : 10 000 lecteurs de bureau sur 100 rangées de cuivre 3, reliées par une seule colonne, et 1 M types sur des SSD. Toutes les machines passent par la colonne : c'est le pire cas pour le partage. Le budget est de 2 ms par tick sur le thread de tick, jugé sur le pire tick.
+Le réseau du benchmark (`src/engine/benches/tick.rs`) : 10 000 lecteurs de bureau sur 100 rangées de cuivre 3, reliées par une seule colonne, et 1 M types sur des SSD rangés dans 123 grandes baies le long de la colonne (depuis le jalon 1, le lecteur de bureau ne prend plus que disquettes et CD). Toutes les machines passent par la colonne : c'est le pire cas pour le partage. Le budget est de 2 ms par tick sur le thread de tick, jugé sur le pire tick.
 
-Mesures du 2 décembre 2026 (Apple M4 Pro, profil release) :
+Mesures du 2 décembre 2026 (Apple M4 Pro, profil release), avec les ports dans le moteur :
 
 | Situation | Tick (médiane) | Tick (pire) | Worker |
 | --- | --- | --- | --- |
-| Au repos | 0,1 µs | 0,1 µs | topologie 11 ms |
-| 1 000 machines au travail | 93 µs | 130 µs | partage 3 ms |
-| 10 000 machines au travail | 0,37 ms | 0,46 ms | partage 23 à 26 ms |
-| 10 000 machines qui démarrent au même tick | — | 1,3 ms | |
-| Câble cassé ou reposé, 10 000 machines au travail | — | 1,1 ms | topologie 12 ms, partage 26 ms |
+| Au repos | 0,1 µs | 0,3 µs | topologie 13 ms |
+| 1 000 machines au travail | 94 µs | 108 µs | partage 1,4 ms |
+| 10 000 machines au travail | 0,39 ms | 0,61 ms | partage 13 à 15 ms |
+| 10 000 machines qui démarrent au même tick | — | 1,5 ms | |
+| Câble cassé ou reposé, 10 000 machines au travail | — | 1,3 ms | topologie 14 ms, partage 14 ms |
 
 `/nexus stock` sur 1 M types prend 40 ms : c'est une commande, pas un calcul de tick.
 
@@ -101,7 +104,7 @@ Porte : l'écran du PC reste fluide avec des milliers d'objets. Ordre de travail
 1. **PC de bureau, onglet stock** (fait ; porte mesurée le 2 décembre 2026 : avec 4 000 types, l'écran reste à 120 images/s, 99e centile 8,5 ms, comme sans écran, en défilant comme en tapant une recherche) : menu déclaré en data (`data/nexus/horizon/menu/`), ouvert au clic droit ; le jeu gère l'inventaire du joueur, Nexus dessine la grille, la recherche et le tri. Le serveur envoie au joueur une table des types puis des écarts (type, quantité) par paquets typés ; le client trie et cherche sur son propre thread. Retrait au clic, dépôt de la pile portée ou en maj-clic. Mesure de la porte : temps d'image avec 10 000 types.
 2. **CD et disques durs** (fait) : objets supports ; le lecteur de bureau prend disquettes et CD.
 3. **Baie et serveur de stockage** (fait, en un bloc de haut) : écran dessiné, clics par boutons du menu, case d'insertion ; casser une baie rend ses serveurs pleins.
-4. **Ports d'entrée et de sortie** : trois niveaux, filtres (cases dessinées : Horizon n'a pas d'emplacements fantômes), cadence qui ralentit sans travail.
+4. **Ports d'entrée et de sortie** (fait) : trois niveaux, filtres (cases dessinées : Horizon n'a pas d'emplacements fantômes ; objet, mod ou tag pour l'entrée), cadence qui ralentit sans travail. Le moteur tient la cadence et choisit le travail (`src/engine/port.rs`) ; la couche de jeu lit l'inventaire visé et juge le mod et les tags (`offered` dans `src/world.rs`).
 5. **Switch, faisceau et fibre** (spec 1.2 et 1.3).
 6. **Config** : `config/nexus/balance.toml` et surcharge par data pack.
 7. **Recettes** de tous les objets, pour jouer en survie.

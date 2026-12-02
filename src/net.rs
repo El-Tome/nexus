@@ -1,8 +1,9 @@
 //! Les paquets entre le serveur et le client.
 //!
 //! Le terminal reçoit le stock du réseau : une table des types (l'identité de chaque objet, en
-//! NBT réseau, envoyée une fois par session) et des quantités. Les actions du joueur passent par
-//! les boutons du menu (`menu_button`), pas par un paquet à nous.
+//! NBT réseau, envoyée une fois par session) et des quantités. L'écran d'un port reçoit ses cases
+//! de filtre. Les actions du joueur passent par les boutons du menu (`menu_button`), pas par un
+//! paquet à nous.
 
 use std::sync::{Arc, OnceLock};
 
@@ -11,6 +12,7 @@ use mod_api::{
     Registrar, ToClient, VarInt, VarLong,
 };
 
+use crate::port::PortClient;
 use crate::terminal_client::TerminalClient;
 
 /// Types ou quantités au plus par paquet : un gros stock part en plusieurs paquets.
@@ -61,6 +63,71 @@ impl PayloadCodec for TerminalUpdate {
     }
 }
 
+/// Les cases de filtre d'un port, pour son écran.
+#[derive(Debug, Default)]
+pub struct PortUpdate {
+    pub whitelist: bool,
+    /// Une entrée par case, vide ou non.
+    pub cells: Vec<Option<PortCell>>,
+}
+
+/// Une case de filtre : l'objet (en NBT réseau) et sa façon de comparer.
+#[derive(Debug)]
+pub struct PortCell {
+    pub nbt: Vec<u8>,
+    pub mode: u8,
+    /// Le tag, pour le mode [`PortCell::TAG`].
+    pub tag: String,
+}
+
+impl PortCell {
+    pub const EXACT: u8 = 0;
+    pub const MOD: u8 = 1;
+    pub const TAG: u8 = 2;
+}
+
+/// Plus de cases qu'un port n'en a jamais : un paquet plus long est refusé.
+const MAX_CELLS: usize = 16;
+
+impl PayloadCodec for PortUpdate {
+    fn encode(&self, out: &mut PayloadWriter) {
+        out.bool(self.whitelist);
+        out.list(&self.cells, MAX_CELLS, |out, cell| {
+            out.bool(cell.is_some());
+            if let Some(cell) = cell {
+                out.bytes(&cell.nbt, MAX_NBT);
+                VarInt(i32::from(cell.mode)).encode(out);
+                out.string(&cell.tag);
+            }
+        });
+    }
+
+    fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
+        let whitelist = input.bool()?;
+        let cells = input.list(MAX_CELLS, |input| {
+            if !input.bool()? {
+                return Ok(None);
+            }
+            let nbt = input.bytes(MAX_NBT)?.to_vec();
+            let mode = u8::try_from(VarInt::decode(input)?.0).unwrap_or(PortCell::EXACT);
+            let tag = input.string()?;
+            Ok(Some(PortCell { nbt, mode, tag }))
+        })?;
+        Ok(PortUpdate { whitelist, cells })
+    }
+
+    fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
+        payload_schema_leaf("nexus:port_update/1")
+    }
+}
+
+static PORT: OnceLock<ToClient<PortUpdate>> = OnceLock::new();
+
+/// Le canal des filtres vers l'écran d'un port, une fois enregistré.
+pub fn port() -> Option<&'static ToClient<PortUpdate>> {
+    PORT.get()
+}
+
 static TERMINAL: OnceLock<ToClient<TerminalUpdate>> = OnceLock::new();
 
 /// Le canal du stock vers le terminal, une fois enregistré.
@@ -68,7 +135,7 @@ pub fn terminal() -> Option<&'static ToClient<TerminalUpdate>> {
     TERMINAL.get()
 }
 
-pub fn register(r: &mut dyn Registrar, client: Arc<TerminalClient>) {
+pub fn register(r: &mut dyn Registrar, client: Arc<TerminalClient>, port_client: Arc<PortClient>) {
     let mut payloads = r.payload_handlers();
     let mut view = payloads.registrar("1");
     let token = view.play_to_client_typed::<TerminalUpdate>(
@@ -83,4 +150,12 @@ pub fn register(r: &mut dyn Registrar, client: Arc<TerminalClient>) {
         },
     );
     let _ = TERMINAL.set(token);
+    let token = view.play_to_client_typed::<PortUpdate>(PayloadId("nexus:port_update".into()), move |update, cx| {
+        match cx.client_host() {
+            Ok(host) => port_client.apply(host, update),
+            Err(error) => eprintln!("[nexus] filtres de port reçus hors du client : {error:?}"),
+        }
+        Ok(())
+    });
+    let _ = PORT.set(token);
 }

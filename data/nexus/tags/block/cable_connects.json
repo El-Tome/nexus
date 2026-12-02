@@ -7,6 +7,12 @@
     "nexus:desktop_pc",
     "nexus:rack",
     "nexus:large_rack",
-    "nexus:creative_ups"
+    "nexus:creative_ups",
+    "nexus:import_port_1",
+    "nexus:import_port_2",
+    "nexus:import_port_3",
+    "nexus:export_port_1",
+    "nexus:export_port_2",
+    "nexus:export_port_3"
   ]
 }

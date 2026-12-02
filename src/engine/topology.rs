@@ -56,14 +56,23 @@ pub enum DeviceKind {
     /// Onduleur créatif : une réserve sans fond, pour les tests. Ne consomme rien, ne déplace
     /// rien, n'allonge pas la portée du cuivre.
     CreativeUps,
+    /// Port d'entrée : aspire l'inventaire qu'il regarde vers le réseau (spec 9.1).
+    ImportPort(Tier),
+    /// Port de sortie : pousse des objets choisis vers l'inventaire qu'il regarde.
+    ExportPort(Tier),
 }
 
 impl DeviceKind {
+    /// Un port : d'entrée ou de sortie.
+    pub const fn is_port(self) -> bool {
+        matches!(self, DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_))
+    }
+
     /// Les longueurs de cuivre se comptent depuis ces appareils (spec 1.2).
     pub const fn is_copper_origin(self) -> bool {
         match self {
             DeviceKind::DesktopDrive | DeviceKind::Pc | DeviceKind::Rack | DeviceKind::LargeRack => true,
-            DeviceKind::CreativeUps => false,
+            DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => false,
         }
     }
 
@@ -72,7 +81,7 @@ impl DeviceKind {
         match self {
             DeviceKind::Rack | DeviceKind::LargeRack => Some(0),
             DeviceKind::Pc => Some(1),
-            DeviceKind::DesktopDrive | DeviceKind::CreativeUps => None,
+            DeviceKind::DesktopDrive | DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => None,
         }
     }
 
@@ -85,6 +94,7 @@ impl DeviceKind {
             | DeviceKind::Rack
             | DeviceKind::LargeRack
             | DeviceKind::CreativeUps => 3,
+            DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
         }
     }
 }

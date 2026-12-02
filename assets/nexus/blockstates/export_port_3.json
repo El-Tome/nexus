@@ -1,0 +1,27 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "nexus:block/export_port_3"
+    },
+    "facing=south": {
+      "model": "nexus:block/export_port_3",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "nexus:block/export_port_3",
+      "y": 270
+    },
+    "facing=east": {
+      "model": "nexus:block/export_port_3",
+      "y": 90
+    },
+    "facing=up": {
+      "model": "nexus:block/export_port_3",
+      "x": 270
+    },
+    "facing=down": {
+      "model": "nexus:block/export_port_3",
+      "x": 90
+    }
+  }
+}

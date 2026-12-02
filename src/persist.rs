@@ -6,8 +6,8 @@
 
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Host, Tag};
 use nexus_engine::{
-    CableKind, DeviceId, DeviceKind, EngineState, Medium, MediumFamily, NetworkId, Pos, SavedDevice,
-    SavedMedium, ServerKind, Tier,
+    CableKind, DeviceId, DeviceKind, EngineState, FilterRule, MatchMode, Medium, MediumFamily, NetworkId,
+    PortFilter, Pos, SavedDevice, SavedMedium, SavedPort, ServerKind, Side, Tier,
 };
 
 use crate::items::ItemTable;
@@ -77,6 +77,39 @@ pub struct DeviceRecord {
     pub network: Option<u64>,
     pub slots: Vec<Option<MediumRecord>>,
     pub servers: Vec<Option<ServerKind>>,
+    pub port: Option<PortRecord>,
+}
+
+/// Le côté et le filtre d'un port, ses objets par leur identité.
+#[derive(Clone, Debug)]
+pub struct PortRecord {
+    pub face: Side,
+    pub whitelist: bool,
+    pub cells: Vec<Option<(Compound, MatchMode)>>,
+}
+
+impl PortRecord {
+    fn of(port: &SavedPort, items: &ItemTable) -> Self {
+        let cells = port
+            .filter
+            .cells()
+            .iter()
+            .map(|cell| {
+                let rule = cell.as_ref()?;
+                Some((items.identity(rule.key).cloned().expect("toute clé du moteur vient de la table"), rule.mode.clone()))
+            })
+            .collect();
+        PortRecord { face: port.face, whitelist: port.filter.whitelist, cells }
+    }
+
+    fn restore(self, host: &dyn Host, items: &mut ItemTable) -> SavedPort {
+        let cells: Vec<Option<FilterRule>> = self
+            .cells
+            .into_iter()
+            .map(|cell| cell.map(|(identity, mode)| FilterRule { key: items.key_of_saved(host, identity), mode }))
+            .collect();
+        SavedPort { face: self.face, filter: PortFilter::new(self.whitelist, cells) }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -122,6 +155,7 @@ impl SavedLevel {
                     network: device.network_id.map(|id| id.0),
                     slots: device.slots.iter().map(|slot| slot.as_ref().map(record)).collect(),
                     servers: device.servers.clone(),
+                    port: device.port.as_ref().map(|port| PortRecord::of(port, items)),
                 })
                 .collect(),
             next_device: state.next_device,
@@ -131,7 +165,6 @@ impl SavedLevel {
     }
 
     pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> (EngineState, Vec<(Pos, Drop)>) {
-        let mut saved = |record: MediumRecord| SavedMedium::of(&record.restore(host, items));
         let devices = self
             .devices
             .into_iter()
@@ -142,8 +175,13 @@ impl SavedLevel {
                 priority: device.priority,
                 energy: device.energy,
                 network_id: device.network.map(NetworkId),
-                slots: device.slots.into_iter().map(|slot| slot.map(&mut saved)).collect(),
+                slots: device
+                    .slots
+                    .into_iter()
+                    .map(|slot| slot.map(|record| SavedMedium::of(&record.restore(host, items))))
+                    .collect(),
                 servers: device.servers,
+                port: device.port.map(|port| port.restore(host, items)),
             })
             .collect();
         let state = EngineState {
@@ -225,6 +263,8 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::Rack => 2,
         DeviceKind::LargeRack => 3,
         DeviceKind::CreativeUps => 4,
+        DeviceKind::ImportPort(tier) => 10 + i32::from(tier.number()),
+        DeviceKind::ExportPort(tier) => 20 + i32::from(tier.number()),
     }
 }
 
@@ -235,8 +275,66 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         2 => Ok(DeviceKind::Rack),
         3 => Ok(DeviceKind::LargeRack),
         4 => Ok(DeviceKind::CreativeUps),
+        11..=13 => Ok(DeviceKind::ImportPort(tier_of(code - 10)?)),
+        21..=23 => Ok(DeviceKind::ExportPort(tier_of(code - 20)?)),
         _ => Err(AttachmentError::Decode),
     }
+}
+
+fn mode_code(mode: &MatchMode) -> (i32, String) {
+    match mode {
+        MatchMode::Exact => (0, String::new()),
+        MatchMode::Mod => (1, String::new()),
+        MatchMode::Tag(tag) => (2, tag.clone()),
+    }
+}
+
+fn encode_port(port: &PortRecord) -> Compound {
+    let cells = port
+        .cells
+        .iter()
+        .map(|cell| {
+            let Some((identity, mode)) = cell else { return Tag::Compound(Compound::new()) };
+            let (code, tag) = mode_code(mode);
+            let mut entry: Compound = [("item".into(), Tag::Compound(identity.clone())), ("mode".into(), Tag::Int(code))].into();
+            if code == 2 {
+                entry.insert("tag".into(), Tag::String(tag.as_str().into()));
+            }
+            Tag::Compound(entry)
+        })
+        .collect();
+    [
+        ("face".into(), Tag::Int(port.face.index() as i32)),
+        ("whitelist".into(), Tag::Byte(i8::from(port.whitelist))),
+        ("cells".into(), Tag::List(cells)),
+    ]
+    .into()
+}
+
+fn decode_port(compound: &Compound) -> Result<PortRecord, AttachmentError> {
+    let face = usize::try_from(int(compound, "face")?).ok().and_then(|i| Side::ALL.get(i).copied()).ok_or(AttachmentError::Decode)?;
+    let whitelist = matches!(compound.get(&"whitelist".into()), Some(Tag::Byte(1)));
+    let cells = list(compound, "cells")?
+        .iter()
+        .map(|cell| {
+            let cell = compound_of(cell)?;
+            if cell.is_empty() {
+                return Ok(None);
+            }
+            let identity = compound_of(get(cell, "item")?)?.clone();
+            let mode = match int(cell, "mode")? {
+                0 => MatchMode::Exact,
+                1 => MatchMode::Mod,
+                2 => match get(cell, "tag")? {
+                    Tag::String(tag) => MatchMode::Tag(tag.to_string_lossy()),
+                    _ => return Err(AttachmentError::Decode),
+                },
+                _ => return Err(AttachmentError::Decode),
+            };
+            Ok(Some((identity, mode)))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(PortRecord { face, whitelist, cells })
 }
 
 pub fn encode_medium(record: &MediumRecord) -> Compound {
@@ -336,6 +434,9 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
                 let codes = device.servers.iter().map(|server| server.map_or(-1, server_code)).collect();
                 entry.insert("servers".into(), Tag::IntArray(codes));
             }
+            if let Some(port) = &device.port {
+                entry.insert("port".into(), Tag::Compound(encode_port(port)));
+            }
             Tag::Compound(entry)
         })
         .collect();
@@ -354,7 +455,7 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
         })
         .collect();
     Ok([
-        ("version".into(), Tag::Int(2)),
+        ("version".into(), Tag::Int(3)),
         ("cables".into(), Tag::List(cables)),
         ("devices".into(), Tag::List(devices)),
         ("next_device".into(), Tag::Long(level.next_device as i64)),
@@ -368,8 +469,8 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
     if compound.is_empty() {
         return Ok(SavedLevel::default());
     }
-    // Version 1 : sans baies ni serveurs ; elle se relit telle quelle.
-    if !matches!(int(compound, "version")?, 1 | 2) {
+    // Version 1 : sans baies ni serveurs ; version 2 : sans ports. Elles se relisent telles quelles.
+    if !matches!(int(compound, "version")?, 1..=3) {
         return Err(AttachmentError::Decode);
     }
     let cables = list(compound, "cables")?
@@ -403,6 +504,7 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
                     None => Vec::new(),
                     Some(_) => return Err(AttachmentError::Decode),
                 },
+                port: entry.get(&"port".into()).map(|port| compound_of(port).and_then(decode_port)).transpose()?,
             })
         })
         .collect::<Result<_, _>>()?;

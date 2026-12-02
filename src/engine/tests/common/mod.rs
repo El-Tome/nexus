@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use nexus_engine::{
-    Balance, CableKind, DeviceId, DeviceKind, Engine, ExternalId, Externals, Medium, MediumFamily,
-    Pos, ResourceKey, Tier,
+    Balance, CableKind, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode,
+    Medium, MediumFamily, PortFilter, Pos, ResourceKey, Tier,
 };
 
 pub const STONE: ResourceKey = ResourceKey(1);
@@ -63,6 +63,23 @@ impl Externals for Chests {
         let accepted = self.space(inventory, key, amount);
         *self.items.entry((inventory, key)).or_insert(0) += accepted;
         accepted
+    }
+
+    /// Les règles « même mod » valent ici pour les clés de même parité, faute de mods.
+    fn offered(&mut self, inventory: ExternalId, filter: &PortFilter) -> Vec<(ResourceKey, u128)> {
+        self.items
+            .iter()
+            .filter(|((id, key), amount)| *id == inventory && **amount > 0 && filter.allows(*key, |rule, key| same(rule, key)))
+            .map(|((_, key), amount)| (*key, *amount))
+            .collect()
+    }
+}
+
+fn same(rule: &FilterRule, key: ResourceKey) -> bool {
+    match rule.mode {
+        MatchMode::Exact => rule.key == key,
+        MatchMode::Mod => rule.key.0 % 2 == key.0 % 2,
+        MatchMode::Tag(_) => false,
     }
 }
 

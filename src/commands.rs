@@ -171,12 +171,37 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                     })
                     .collect();
                 let label = match device.kind() {
-                    nexus_engine::DeviceKind::DesktopDrive => "Lecteur",
-                    nexus_engine::DeviceKind::Pc => "PC",
-                    nexus_engine::DeviceKind::Rack => "Baie",
-                    nexus_engine::DeviceKind::LargeRack => "Grande baie",
-                    nexus_engine::DeviceKind::CreativeUps => "Onduleur créatif",
+                    nexus_engine::DeviceKind::DesktopDrive => "Lecteur".to_owned(),
+                    nexus_engine::DeviceKind::Pc => "PC".to_owned(),
+                    nexus_engine::DeviceKind::Rack => "Baie".to_owned(),
+                    nexus_engine::DeviceKind::LargeRack => "Grande baie".to_owned(),
+                    nexus_engine::DeviceKind::CreativeUps => "Onduleur créatif".to_owned(),
+                    nexus_engine::DeviceKind::ImportPort(tier) => format!("Port d'entrée {}", tier.number()),
+                    nexus_engine::DeviceKind::ExportPort(tier) => format!("Port de sortie {}", tier.number()),
                 };
+                if let Some(port) = device.port() {
+                    let cells: Vec<String> = port
+                        .filter()
+                        .cells()
+                        .iter()
+                        .flatten()
+                        .map(|rule| match &rule.mode {
+                            nexus_engine::MatchMode::Exact => level.items.name(rule.key),
+                            nexus_engine::MatchMode::Mod => format!("@{}", level.items.name(rule.key)),
+                            nexus_engine::MatchMode::Tag(tag) => format!("#{tag}"),
+                        })
+                        .collect();
+                    let state = match port.transfer() {
+                        Some(_) => "au travail".to_owned(),
+                        None => format!("regarde toutes les {} ticks", port.idle_delay()),
+                    };
+                    let rule = match device.kind() {
+                        nexus_engine::DeviceKind::ExportPort(_) => "pousse",
+                        _ if port.filter().whitelist => "prend seulement",
+                        _ => "prend tout sauf",
+                    };
+                    lines.push(format!("{label} vers {:?}, {rule} [{}], {state}", port.face(), cells.join(" | ")));
+                }
                 let servers: Vec<String> = device
                     .servers()
                     .iter()

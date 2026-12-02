@@ -4,15 +4,16 @@
 //! `cargo bench -p nexus-engine --bench tick`. Sans dépendance : chronomètre, médiane et max sur
 //! plusieurs ticks, en mode [`Compute::threads`] comme en jeu. Le réseau : 100 rangées de câble
 //! cuivre 3, un lecteur de bureau tous les deux blocs, une colonne qui relie les rangées ; 1 M
-//! types répartis sur des SSD de 128 types. Toutes les machines passent par la colonne : c'est
-//! le pire cas pour le partage de la bande passante.
+//! types répartis sur des SSD de 128 types, dans de grandes baies le long de la colonne (le
+//! lecteur de bureau ne prend que disquettes et CD). Toutes les machines passent par la
+//! colonne : c'est le pire cas pour le partage de la bande passante.
 
 use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 use nexus_engine::{
     Balance, CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, Medium,
-    MediumFamily, Pos, ResourceKey, Tier,
+    MediumFamily, Pos, ResourceKey, ServerKind, Tier,
 };
 
 const MACHINES: usize = 10_000;
@@ -63,16 +64,22 @@ fn build() -> (Engine, Vec<DeviceId>) {
     }
     let per_medium = engine.balance().medium(MediumFamily::Ssd, Tier::One).max_types as u32;
     let mut next = 0;
-    'fill: for &drive in &drives {
-        for slot in 0..2 {
-            if next >= TYPES {
-                break 'fill;
-            }
-            let end = (next + per_medium).min(TYPES);
-            let contents = (next..end).map(|key| (ResourceKey(key), 64));
-            let medium = Medium::with_contents(MediumFamily::Ssd, Tier::One, contents);
-            engine.insert_medium(drive, slot, medium).unwrap();
-            next = end;
+    let mut z = 0;
+    while next < TYPES {
+        let rack = engine.place_device(Pos::new(-2, 0, z), DeviceKind::LargeRack).unwrap();
+        z += 1;
+        for server in 0..8 {
+            let media = (0..ServerKind::AdvancedStorage.media())
+                .map(|_| {
+                    (next < TYPES).then(|| {
+                        let end = (next + per_medium).min(TYPES);
+                        let contents = (next..end).map(|key| (ResourceKey(key), 64));
+                        next = end;
+                        Medium::with_contents(MediumFamily::Ssd, Tier::One, contents)
+                    })
+                })
+                .collect();
+            engine.insert_server(rack, server, ServerKind::AdvancedStorage, media).unwrap();
         }
     }
     (engine, drives)

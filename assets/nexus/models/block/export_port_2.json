@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "minecraft:block/gold_block",
+    "north": "minecraft:block/dispenser_front_vertical",
+    "south": "minecraft:block/gold_block",
+    "east": "minecraft:block/gold_block",
+    "west": "minecraft:block/gold_block",
+    "up": "minecraft:block/gold_block",
+    "down": "minecraft:block/gold_block"
+  }
+}

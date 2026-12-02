@@ -7,8 +7,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::balance::{Balance, Tier};
-use crate::engine::{Device, Engine};
+use crate::engine::{Device, Engine, CREATIVE_ENERGY};
 use crate::medium::{Medium, MediumFamily, ServerKind};
+use crate::port::{PortFilter, Side};
 use crate::resource::ResourceKey;
 use crate::topology::{CableKind, DeviceId, DeviceKind, NetworkId, Pos};
 
@@ -33,6 +34,14 @@ pub struct SavedDevice {
     pub slots: Vec<Option<SavedMedium>>,
     /// Les serveurs d'une baie, par emplacement ; vide pour les autres appareils.
     pub servers: Vec<Option<ServerKind>>,
+    /// Le côté et le filtre d'un port.
+    pub port: Option<SavedPort>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedPort {
+    pub face: Side,
+    pub filter: PortFilter,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -85,6 +94,7 @@ impl Engine {
                     network_id: device.network_id(),
                     slots: device.slots().iter().map(|slot| slot.as_ref().map(SavedMedium::of)).collect(),
                     servers: device.servers().to_vec(),
+                    port: device.port().map(|port| SavedPort { face: port.face(), filter: port.filter().clone() }),
                 })
                 .collect(),
             next_device,
@@ -134,11 +144,14 @@ impl Engine {
             }
             next_device = next_device.max(saved.id.0 + 1);
             occupied.insert(saved.pos, saved.id);
-            let energy = saved.energy.min(balance.energy_buffer);
-            devices.insert(
-                saved.id,
-                Device::restored(saved.kind, saved.pos, saved.priority, slots, servers, energy, saved.network_id),
-            );
+            // Le tampon d'un onduleur créatif dépasse celui des autres appareils.
+            let capacity = if saved.kind == DeviceKind::CreativeUps { CREATIVE_ENERGY } else { balance.energy_buffer };
+            let energy = saved.energy.min(capacity);
+            let mut device = Device::restored(saved.kind, saved.pos, saved.priority, slots, servers, energy, saved.network_id);
+            if let Some(port) = saved.port {
+                device = device.with_port(port.face, port.filter);
+            }
+            devices.insert(saved.id, device);
         }
         let cables: HashMap<Pos, CableKind> = state.cables.into_iter().collect();
         let used_networks = devices.values().filter_map(Device::network_id).map(|id| id.0 + 1).max();

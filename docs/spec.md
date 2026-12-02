@@ -251,10 +251,14 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 **9.1 Ports**
 
 - **Port d'entrée** : posé contre un inventaire, il en aspire les objets vers le réseau. **Port de sortie** : il pousse des objets choisis vers l'inventaire voisin.
-- Trois niveaux de port (normal, rapide, très rapide) au lieu de cartes d'amélioration : seul le nombre d'objets par opération change (section 13).
-- Filtres : liste blanche ou noire, par objet, par tag ou par mod.
-- Option du port de sortie : **commander automatiquement** ce qui manque pour maintenir un niveau donné dans l'inventaire voisin.
-- Un port ne prend de la bande passante et ne consomme de l'énergie que quand il déplace quelque chose ; sans travail, il ralentit sa cadence jusqu'à une opération par seconde.
+- **Pose** : un port regarde le bloc contre lequel on l'a posé, par la face qui touche le port. Il se relie au réseau comme tout appareil (câble ou appareil voisin) ; ce n'est pas une origine du cuivre. Il n'a pas de tampon d'énergie : elle entre par les autres appareils.
+- Trois niveaux de port (normal, rapide, très rapide) au lieu de cartes d'amélioration : seule la vitesse change, avec la bande passante qu'elle demande (section 13).
+- **Filtres** : neuf cases dessinées dans l'écran du port (Horizon n'a pas d'emplacements fantômes). Un clic avec un objet en main le copie dans la case, l'objet reste en main ; un clic main vide vide la case.
+  - Port d'entrée : liste noire par défaut (vide, il prend tout) ou liste blanche, par un bouton « Tout sauf » / « Seulement ». Un clic droit sur une case change sa façon de comparer : l'objet exact (composants compris), puis tout son mod, puis chacun de ses tags par ordre alphabétique, et de nouveau l'objet exact. Un repère « @ » ou « # » le montre dans la case.
+  - Port de sortie : il pousse, à tour de rôle, les objets exacts de ses cases ; sans case remplie, il ne fait rien. Le mod et le tag viendront plus tard pour la sortie : il faudrait parcourir tout le stock à chaque recherche.
+- **Travail** : un port prend un type à la fois, en entier (tout ce que l'inventaire en a, ou tout ce que l'inventaire visé peut en recevoir), puis cherche le suivant. Un port d'entrée saute les cases d'où l'objet ne peut pas sortir (le combustible d'un four vu de côté, par exemple). Quand l'inventaire est vide ou plein, ou le réseau plein ou vide, le transfert s'arrête et le port attend.
+- Option du port de sortie : **commander automatiquement** ce qui manque pour maintenir un niveau donné dans l'inventaire voisin (avec la fabrication, plus tard).
+- Un port ne prend de la bande passante et ne consomme de l'énergie que quand il déplace quelque chose. Sans travail, il regarde son inventaire à chaque tick, puis tous les 2, 4, 8 et 16 ticks, et enfin une fois par seconde ; il reprend sa cadence dès qu'il trouve quelque chose.
 
 **9.2 Planificateur**
 

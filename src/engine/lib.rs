@@ -14,6 +14,7 @@ pub mod engine;
 pub mod flow;
 mod index;
 pub mod medium;
+pub mod port;
 pub mod resource;
 pub mod state;
 pub mod topology;
@@ -25,7 +26,8 @@ pub use engine::{
     Slot, StockCursor, TickReport, Transfer, TransferId,
 };
 pub use medium::{Medium, MediumFamily, ServerKind, SERVER_SLOT_MEDIA};
+pub use port::{FilterRule, MatchMode, Port, PortFilter, Side, FILTER_CELLS};
 pub use resource::{Interner, ResourceKey};
-pub use state::{EngineState, SavedDevice, SavedMedium, StateError};
+pub use state::{EngineState, SavedDevice, SavedMedium, SavedPort, StateError};
 pub use topology::{CableKind, DeviceId, DeviceKind, Network, NetworkId, Node, Pos, Topology};
 pub use worker::{Compute, WorkerTimes};
