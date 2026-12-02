@@ -74,14 +74,16 @@ pub struct StatusView {
     pub orders: Vec<(u64, ItemStack, u64, u8, u64)>,
 }
 
-/// La grille de l'onglet programmes, telle que le serveur l'a envoyée.
+/// Le brouillon de l'onglet programmes, tel que le serveur l'a envoyé.
 #[derive(Clone, Debug, Default)]
 pub struct Draft {
     pub grid: Vec<Option<ItemStack>>,
-    /// Le résultat de la recette, avec sa quantité.
-    pub result: Option<ItemStack>,
+    /// Les résultats, avec leurs quantités.
+    pub outputs: Vec<Option<ItemStack>>,
     /// Ce qui vient de se passer (voir `programs::Notice`).
     pub notice: u8,
+    pub processing: bool,
+    pub chance: u8,
 }
 
 /// Ordre de la grille.
@@ -264,8 +266,10 @@ impl TerminalClient {
         };
         let draft = Draft {
             grid: update.grid.iter().map(|cell| cell.as_deref().and_then(decode)).collect(),
-            result: update.result.as_deref().and_then(decode),
+            outputs: update.outputs.iter().map(|cell| cell.as_deref().and_then(decode)).collect(),
             notice: update.notice,
+            processing: update.processing,
+            chance: update.chance,
         };
         self.state().draft = draft;
     }

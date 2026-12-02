@@ -28,7 +28,15 @@ pub struct Program {
     outputs: Vec<(ResourceKey, u128)>,
     /// Le plus haut est essayé d'abord (spec 7.2).
     priority: i32,
+    /// Crafts à probabilité (spec 7.3) : la chance qu'un essai donne ses sorties, en millionièmes
+    /// (1 000 000 = toujours, la valeur par défaut).
+    chance: u32,
 }
+
+/// Une chance certaine, en millionièmes.
+pub const CERTAIN: u32 = 1_000_000;
+/// Essais max d'un craft à probabilité : ce facteur × N ÷ p (spec 7.3).
+pub const MAX_TRIES_FACTOR: u128 = 3;
 
 impl Program {
     /// Regroupe les doublons et retire les quantités nulles. `None` sans sortie, ou pour une
@@ -43,12 +51,36 @@ impl Program {
         if outputs.is_empty() || inputs.is_empty() {
             return None;
         }
-        Some(Program { kind, inputs, outputs, priority: 0 })
+        Some(Program { kind, inputs, outputs, priority: 0, chance: CERTAIN })
     }
 
     pub fn with_priority(mut self, priority: i32) -> Program {
         self.priority = priority;
         self
+    }
+
+    /// Un traitement dont les sorties n'arrivent qu'avec cette chance, en millionièmes (bornée
+    /// entre 1 et [`CERTAIN`]). Une recette d'établi est toujours certaine.
+    pub fn with_chance(mut self, chance: u32) -> Program {
+        if self.kind == ProgramKind::Processing {
+            self.chance = chance.clamp(1, CERTAIN);
+        }
+        self
+    }
+
+    pub fn chance(&self) -> u32 {
+        self.chance
+    }
+
+    /// Un craft à probabilité.
+    pub fn uncertain(&self) -> bool {
+        self.chance < CERTAIN
+    }
+
+    /// Les essais prévus pour obtenir `amount` objets `key` : N ÷ p, arrondi au supérieur.
+    pub fn tries_for(&self, key: ResourceKey, amount: u128) -> u128 {
+        let per = self.yields(key).max(1);
+        (amount * u128::from(CERTAIN)).div_ceil(per * u128::from(self.chance))
     }
 
     pub fn kind(&self) -> ProgramKind {
@@ -154,11 +186,14 @@ pub const fn part_fits(index: usize, part: Part) -> bool {
 
 // --- Calcul du plan ------------------------------------------------------------------------------
 
-/// Une étape d'un plan : un programme et son nombre d'exécutions.
+/// Une étape d'un plan : un programme et son nombre d'exécutions (d'essais, pour un craft à
+/// probabilité).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Step {
     pub program: Program,
     pub executions: u128,
+    /// Les objets de son produit que le plan attend d'elle.
+    pub needed: u128,
 }
 
 /// Un plan réalisable (spec 7.2).
@@ -265,8 +300,8 @@ struct State {
     /// Ce que le plan produit en trop (sous-produits, exécutions arrondies), utilisable plus loin.
     spare: HashMap<ResourceKey, u128>,
     taken: BTreeMap<ResourceKey, u128>,
-    /// (programme, exécutions), dans l'ordre où ils peuvent tourner.
-    steps: Vec<(usize, u128)>,
+    /// (programme, exécutions, produits voulus), dans l'ordre où ils ont été trouvés.
+    steps: Vec<(usize, u128, u128)>,
     missing: BTreeMap<ResourceKey, u128>,
 }
 
@@ -351,7 +386,7 @@ impl Planner<'_> {
     /// Exécuter le programme `index` assez de fois pour `amount` objets `key`.
     fn run(&mut self, index: usize, key: ResourceKey, amount: u128, mode: Mode) -> bool {
         let program = &self.programs[index];
-        let executions = amount.div_ceil(program.yields(key));
+        let executions = program.tries_for(key, amount);
         let mut ok = true;
         for &(input, per) in program.inputs() {
             ok &= self.need(input, per * executions, mode);
@@ -359,16 +394,22 @@ impl Planner<'_> {
                 return false;
             }
         }
-        for &(output, per) in program.outputs() {
-            let produced = per * executions;
-            let extra = if output == key { produced - amount } else { produced };
-            if extra > 0 {
-                *self.state.spare.entry(output).or_insert(0) += extra;
+        // Ce qu'un craft à probabilité donne en trop n'est pas sûr : rien ne compte sur lui.
+        if !program.uncertain() {
+            for &(output, per) in program.outputs() {
+                let produced = per * executions;
+                let extra = if output == key { produced.saturating_sub(amount) } else { produced };
+                if extra > 0 {
+                    *self.state.spare.entry(output).or_insert(0) += extra;
+                }
             }
         }
-        match self.state.steps.iter_mut().find(|(other, _)| *other == index) {
-            Some((_, total)) => *total += executions,
-            None => self.state.steps.push((index, executions)),
+        match self.state.steps.iter_mut().find(|(other, ..)| *other == index) {
+            Some((_, total, needed)) => {
+                *total += executions;
+                *needed += amount;
+            }
+            None => self.state.steps.push((index, executions, amount)),
         }
         ok
     }
@@ -379,7 +420,7 @@ impl Planner<'_> {
             .state
             .steps
             .into_iter()
-            .map(|(index, executions)| Step { program: self.programs[index].clone(), executions })
+            .map(|(index, executions, needed)| Step { program: self.programs[index].clone(), executions, needed })
             .collect();
         let produced: u128 = steps.iter().map(|step| step.executions * step.program.outputs().iter().map(|(_, n)| n).sum::<u128>()).sum();
         let ram = from_stock.iter().map(|(_, n)| n).sum::<u128>() + produced;

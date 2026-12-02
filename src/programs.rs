@@ -1,12 +1,16 @@
-//! L'onglet programmes du terminal, côté serveur (spec 7.1) : la grille d'établi de chaque
-//! joueur, la recette qu'elle donne, et l'écriture d'un programme sur une clé USB vierge.
+//! L'onglet programmes du terminal, côté serveur (spec 7.1) : le brouillon de chaque joueur, ce
+//! qu'il fabrique, et l'écriture d'un programme sur une clé USB vierge.
 //!
-//! La grille est fantôme : un clic y copie l'objet porté par la souris, à l'unité, sans le
-//! prendre. La recette vient du jeu (`recipe_for` sur `minecraft:crafting`), avec ses restes
-//! (un seau vide après un gâteau) : ils deviennent les sous-produits du programme.
+//! Deux modes :
+//! - établi : la grille est une grille d'établi fantôme (un clic y copie l'objet porté, à
+//!   l'unité, sans le prendre). La recette vient du jeu (`recipe_for` sur `minecraft:crafting`),
+//!   avec ses restes (un seau vide après un gâteau), qui deviennent des sous-produits ;
+//! - machine : un traitement pour un automate. La grille donne les ingrédients et les trois cases
+//!   de droite les résultats, avec leurs quantités (un clic copie la pile portée, un clic droit
+//!   ajoute un objet). Une chance en pourcent en fait un craft à probabilité (spec 7.3).
 
 use mod_api::{Compound, Identifier, ItemResource, ItemStack, RecipeInput, RecipeMatch, ServerHost, Tag};
-use nexus_engine::ProgramKind;
+use nexus_engine::{CERTAIN, ProgramKind};
 
 use crate::items;
 use crate::log;
@@ -37,53 +41,98 @@ impl Notice {
     }
 }
 
-/// Une grille vide.
-pub fn empty_grid() -> Vec<Option<ItemStack>> {
-    vec![None; 9]
+/// Les chances qu'on peut choisir, en pourcent, dans l'ordre du bouton.
+pub const CHANCES: [u8; 7] = [100, 75, 50, 25, 10, 5, 1];
+
+/// Le brouillon d'un joueur.
+#[derive(Clone, Debug)]
+pub struct Draft {
+    /// Les 9 cases de la grille : les ingrédients.
+    pub grid: Vec<Option<ItemStack>>,
+    /// Les 3 résultats d'un traitement.
+    pub outputs: Vec<Option<ItemStack>>,
+    /// Un traitement pour un automate plutôt qu'une recette d'établi.
+    pub processing: bool,
+    /// La chance d'un traitement, en pourcent.
+    pub chance: u8,
+}
+
+impl Default for Draft {
+    fn default() -> Self {
+        Draft { grid: vec![None; 9], outputs: vec![None; 3], processing: false, chance: 100 }
+    }
+}
+
+/// Un clic dans le brouillon : `cell` 0 à 8 pour la grille, 9 à 11 pour les résultats ; `one`
+/// pour un clic droit (un objet de plus en mode machine).
+pub fn click(draft: &mut Draft, cell: usize, one: bool, carried: Option<&ItemStack>) {
+    let processing = draft.processing;
+    let slot = match cell {
+        0..=8 => &mut draft.grid[cell],
+        9..=11 if processing => &mut draft.outputs[cell - 9],
+        _ => return,
+    };
+    let Some(carried) = carried else {
+        *slot = None;
+        return;
+    };
+    if !processing {
+        *slot = Some(ghost(carried, 1));
+        return;
+    }
+    *slot = match slot.take() {
+        // Un clic droit sur le même objet en ajoute un.
+        Some(current) if one && same_item(&current, carried) => Some(ghost(carried, current.count().saturating_add(1))),
+        _ if one => Some(ghost(carried, 1)),
+        _ => Some(ghost(carried, carried.count())),
+    };
+}
+
+fn same_item(a: &ItemStack, b: &ItemStack) -> bool {
+    ItemResource::of(a) == ItemResource::of(b)
+}
+
+/// Une copie de l'objet porté, à cette quantité, pour une case du brouillon.
+fn ghost(stack: &ItemStack, count: u32) -> ItemStack {
+    let mut ghost = stack.clone();
+    let _ = ghost.set_count(count.max(1));
+    ghost
+}
+
+/// La chance suivante, au bouton.
+pub fn next_chance(chance: u8) -> u8 {
+    let index = CHANCES.iter().position(|&value| value == chance).unwrap_or(0);
+    CHANCES[(index + 1) % CHANCES.len()]
 }
 
 /// La recette d'établi de cette grille, si elle en a une.
 pub fn recipe(host: &dyn ServerHost, grid: &[Option<ItemStack>]) -> Option<RecipeMatch> {
     let level = host.level(host.dimension())?;
     let crafting = Identifier::parse("minecraft:crafting").ok()?;
-    let input = RecipeInput::Crafting { width: 3, height: 3, slots: grid.to_vec() };
+    let slots: Vec<Option<ItemStack>> = grid.iter().map(|cell| cell.as_ref().map(|stack| ghost(stack, 1))).collect();
+    let input = RecipeInput::Crafting { width: 3, height: 3, slots };
     level.recipe_for(host, &crafting, &input).ok().flatten()
 }
 
-/// Envoie au joueur sa grille et ce qu'elle fabrique.
-pub fn send(host: &mut dyn ServerHost, player: u128, grid: &[Option<ItemStack>], notice: Notice) {
-    let result = recipe(host, grid).map(|found| found.output);
+/// Envoie au joueur son brouillon et ce qu'il fabrique.
+pub fn send(host: &mut dyn ServerHost, player: u128, draft: &Draft, notice: Notice) {
+    let outputs: Vec<Option<ItemStack>> = if draft.processing {
+        draft.outputs.clone()
+    } else {
+        vec![recipe(host, &draft.grid).map(|found| found.output), None, None]
+    };
     let nbt = |stack: &ItemStack| stack.to_nbt(host).and_then(|nbt| Tag::Compound(nbt).to_network_bytes().ok());
     let update = ProgramUpdate {
-        grid: grid.iter().map(|cell| cell.as_ref().and_then(nbt)).collect(),
-        result: result.as_ref().and_then(nbt),
+        grid: draft.grid.iter().map(|cell| cell.as_ref().and_then(nbt)).collect(),
+        outputs: outputs.iter().map(|cell| cell.as_ref().and_then(nbt)).collect(),
         notice: notice as u8,
+        processing: draft.processing,
+        chance: draft.chance,
     };
     let (Some(channel), Some(target)) = (net::program(), host.player(player)) else { return };
     if let Err(error) = channel.send(host, target, &update) {
         log::warn(format!("envoi de la grille de programme refusé : {error:?}"));
     }
-}
-
-/// Une copie à l'unité de l'objet porté, pour une case de la grille.
-pub fn ghost(stack: &ItemStack) -> ItemStack {
-    let mut ghost = stack.clone();
-    let _ = ghost.set_count(1);
-    ghost
-}
-
-/// Le programme de la recette de cette grille : ses ingrédients, son produit et ses restes.
-fn program(host: &dyn ServerHost, grid: &[Option<ItemStack>], found: &RecipeMatch) -> Option<ProgramRecord> {
-    let identity = |stack: &ItemStack| items::identity(host, &ItemResource::of(stack));
-    let mut inputs: Vec<(Compound, u128)> = Vec::new();
-    for stack in grid.iter().flatten() {
-        add(&mut inputs, identity(stack)?, 1);
-    }
-    let mut outputs: Vec<(Compound, u128)> = vec![(identity(&found.output)?, u128::from(found.output.count()))];
-    for rest in found.remainders.iter().flatten() {
-        add(&mut outputs, identity(rest)?, u128::from(rest.count()));
-    }
-    Some(ProgramRecord { kind: ProgramKind::Craft, priority: 0, inputs, outputs })
 }
 
 fn add(list: &mut Vec<(Compound, u128)>, identity: Compound, amount: u128) {
@@ -93,11 +142,40 @@ fn add(list: &mut Vec<(Compound, u128)>, identity: Compound, amount: u128) {
     }
 }
 
-/// Écrit la recette de la grille sur une clé vierge de l'inventaire du joueur : la clé écrite
+/// Le programme du brouillon : la recette d'établi de la grille et ses restes, ou le traitement
+/// avec ses quantités et sa chance.
+fn program(host: &dyn ServerHost, draft: &Draft) -> Option<ProgramRecord> {
+    let identity = |stack: &ItemStack| items::identity(host, &ItemResource::of(stack));
+    let mut inputs: Vec<(Compound, u128)> = Vec::new();
+    let mut outputs: Vec<(Compound, u128)> = Vec::new();
+    if draft.processing {
+        for stack in draft.grid.iter().flatten() {
+            add(&mut inputs, identity(stack)?, u128::from(stack.count()));
+        }
+        for stack in draft.outputs.iter().flatten() {
+            add(&mut outputs, identity(stack)?, u128::from(stack.count()));
+        }
+        if inputs.is_empty() || outputs.is_empty() {
+            return None;
+        }
+        let chance = u32::from(draft.chance.clamp(1, 100)) * (CERTAIN / 100);
+        return Some(ProgramRecord { kind: ProgramKind::Processing, priority: 0, inputs, outputs, chance });
+    }
+    let found = recipe(host, &draft.grid)?;
+    for stack in draft.grid.iter().flatten() {
+        add(&mut inputs, identity(stack)?, 1);
+    }
+    outputs.push((identity(&found.output)?, u128::from(found.output.count())));
+    for rest in found.remainders.iter().flatten() {
+        add(&mut outputs, identity(rest)?, u128::from(rest.count()));
+    }
+    Some(ProgramRecord { kind: ProgramKind::Craft, priority: 0, inputs, outputs, chance: CERTAIN })
+}
+
+/// Écrit le programme du brouillon sur une clé vierge de l'inventaire du joueur : la clé écrite
 /// revient dans l'inventaire.
-pub fn write(host: &mut dyn ServerHost, player: u128, grid: &[Option<ItemStack>]) -> Notice {
-    let Some(found) = recipe(host, grid) else { return Notice::NoRecipe };
-    let Some(record) = program(host, grid, &found) else { return Notice::NoRecipe };
+pub fn write(host: &mut dyn ServerHost, player: u128, draft: &Draft) -> Notice {
+    let Some(record) = program(host, draft) else { return Notice::NoRecipe };
     let Some(target) = host.player(player) else { return Notice::None };
     let slots = target.inventory_slots(host).unwrap_or_default();
     let blank = slots.into_iter().find(|(slot, stack)| *slot < 36 && items::is_key(host, stack) && items::key_program(stack).is_none());

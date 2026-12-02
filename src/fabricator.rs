@@ -51,3 +51,35 @@ pub fn draw(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2],
         draw.text(&line, [origin[0] + 8.0, origin[1] + 34.0], 0xFF40_4040, false);
     }
 }
+
+/// Le menu de l'automate, déclaré dans `data/nexus/horizon/menu/automate.json` : les mêmes neuf
+/// clés, des programmes de traitement, et son mode d'attente en troisième donnée.
+pub const AUTOMATE_MENU: &str = "nexus:automate";
+
+/// Le bouton « attendre que la machine soit vide », sous l'état.
+fn wait_button() -> [f32; 4] {
+    [8.0, 50.0, 50.0, 14.0]
+}
+
+pub fn hit_wait(at: [f32; 2]) -> bool {
+    let [x, y, w, h] = wait_button();
+    at[0] >= x && at[0] < x + w && at[1] >= y && at[1] < y + h
+}
+
+/// L'écran de l'automate : celui du fabricateur, et le bouton de son mode d'attente.
+pub fn draw_automate(host: &dyn ClientHost, draw: &mut dyn DrawContext, origin: [f32; 2], data: &[i32]) {
+    self::draw(host, draw, origin, data);
+    let waits = data.get(2).copied().unwrap_or(0) != 0;
+    let [x, y, w, h] = wait_button();
+    let [x, y] = [origin[0] + x, origin[1] + y];
+    draw.fill([x, y, w, h], 0xFF37_3737);
+    draw.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], if waits { 0xFF8B_8B8B } else { 0xFFC6_C6C6 });
+    let label = if waits { tr(host, "nexus.automate.wait_on", "Vide : oui") } else { tr(host, "nexus.automate.wait_off", "Vide : non") };
+    let width = draw.text_width(&label);
+    draw.text(&label, [x + (w - width) / 2.0, y + 3.0], 0xFF40_4040, false);
+}
+
+/// L'infobulle du bouton d'attente.
+pub fn wait_tooltip(host: &dyn ClientHost) -> String {
+    tr(host, "nexus.automate.wait_help", "Oui : n'envoie un lot que quand la machine est vide")
+}

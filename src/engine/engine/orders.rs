@@ -14,16 +14,21 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
-use super::{Bandwidth, Engine, TickReport, TransferId};
+use super::{Bandwidth, Engine, ExternalId, Externals, TickReport, TransferId};
 use crate::balance::{KO_PER_MO, Machine, TICKS_PER_SECOND};
-use crate::craft::{self, COMPUTE_PARTS, COMPUTE_PROCESSORS, Part, PlanBudget, PlanOutcome, Program, ProgramKind};
+use crate::craft::{self, COMPUTE_PARTS, COMPUTE_PROCESSORS, MAX_TRIES_FACTOR, Part, PlanBudget, PlanOutcome, Program, ProgramKind};
+use crate::port::PortFilter;
 use crate::medium::ServerKind;
 use crate::resource::ResourceKey;
 use crate::topology::{DeviceId, DeviceKind};
 use crate::worker::{Compute, Job};
 
-/// Clés USB d'un fabricateur : autant de programmes.
+/// Clés USB d'un fabricateur ou d'un automate : autant de programmes.
 pub const FABRICATOR_PROGRAMS: usize = 9;
+/// Exécutions au plus dans un lot d'automate : une pile.
+const MACHINE_LOT: u128 = 64;
+/// Ticks sans nouveau résultat, ingrédients consommés, avant qu'un lot à probabilité soit fini.
+const MACHINE_IDLE: u32 = 40;
 /// Temps max d'un calcul de plan sur un worker (spec 7.2).
 const PLAN_TIME: Duration = Duration::from_millis(250);
 
@@ -81,6 +86,10 @@ pub enum Stall {
     NoRoom,
     /// Ses lots attendent leurs ingrédients, ou des machines occupées.
     Waiting,
+    /// Pas d'automate alimenté avec la clé d'un de ses programmes de traitement.
+    NoAutomate,
+    /// Un craft à probabilité a fait tous ses essais sans obtenir assez (spec 7.3).
+    Unlucky,
 }
 
 /// Une étape du plan, dans une commande.
@@ -91,6 +100,34 @@ pub struct OrderStep {
     pub waiting: u128,
     /// Exécutions parties dans des lots.
     pub running: u128,
+    /// Les objets de son produit que la commande attend d'elle.
+    pub needed: u128,
+    /// Pour un craft à probabilité : les produits obtenus, les essais envoyés et prévus.
+    pub made: u128,
+    pub tries: u128,
+    pub planned: u128,
+    /// Essais accordés en plus par le joueur après une malchance (« continuer »).
+    pub extra: u128,
+}
+
+impl OrderStep {
+    pub fn new(program: Program, executions: u128, needed: u128) -> OrderStep {
+        OrderStep { program, waiting: executions, running: 0, needed, made: 0, tries: 0, planned: executions, extra: 0 }
+    }
+
+    /// Finie : tout est revenu, et pour un craft à probabilité, assez de produits sont là.
+    fn done(&self) -> bool {
+        self.waiting == 0 && self.running == 0 && (!self.program.uncertain() || self.made >= self.needed)
+    }
+
+    /// Un craft à probabilité qui a fait tous ses essais sans obtenir assez.
+    fn unlucky(&self) -> bool {
+        self.program.uncertain() && !self.done() && self.waiting == 0 && self.running == 0 && self.tries >= self.max_tries()
+    }
+
+    fn max_tries(&self) -> u128 {
+        self.planned.max(1) * MAX_TRIES_FACTOR + self.extra
+    }
 }
 
 /// Une commande en cours (spec 8).
@@ -150,7 +187,7 @@ impl Order {
     }
 
     fn finished(&self) -> bool {
-        self.steps.iter().all(|step| step.waiting == 0 && step.running == 0)
+        self.steps.iter().all(OrderStep::done)
     }
 }
 
@@ -163,14 +200,26 @@ pub(crate) struct CoreRef {
     core: u32,
 }
 
-/// Un lot parti vers un fabricateur.
+/// Ce qu'un lot d'automate attend de sa machine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MachineLot {
+    /// Les résultats encore attendus (un craft certain).
+    pub expected: BTreeMap<ResourceKey, u128>,
+    /// Ticks sans résultat depuis que les ingrédients sont consommés (craft à probabilité).
+    pub idle: u32,
+}
+
+/// Un lot parti vers un fabricateur, ou vers la machine d'un automate.
 #[derive(Clone, Debug)]
 pub(crate) struct Lot {
     order: OrderId,
     step: usize,
     pub(super) machine: DeviceId,
     pub(super) rack: DeviceId,
-    core: CoreRef,
+    /// Le cœur qui le mène ; aucun pour un lot d'automate relu d'une sauvegarde.
+    core: Option<CoreRef>,
+    /// Un lot d'automate : ses ingrédients sont dans la machine, pas dans le lot.
+    on_machine: Option<MachineLot>,
     /// Exécutions du lot, et celles qui restent à faire.
     size: u128,
     left: u128,
@@ -221,6 +270,8 @@ pub(crate) struct Crafting {
     pub(super) lots: BTreeMap<TransferId, Lot>,
     /// Les fabricateurs, qui gardent les programmes et exécutent les lots.
     pub(super) fabricators: BTreeSet<DeviceId>,
+    /// Les automates, qui gardent les programmes de traitement et servent leur machine.
+    pub(super) automates: BTreeSet<DeviceId>,
     /// Les baies qui ont au moins un serveur de calcul.
     pub(super) computes: BTreeSet<DeviceId>,
     /// Le tick où chaque cœur peut envoyer son prochain lot.
@@ -239,16 +290,36 @@ impl Crafting {
 /// Les machines et les cœurs libres d'un réseau, ce tick.
 struct Free {
     machines: VecDeque<DeviceId>,
+    automates: Vec<DeviceId>,
     cores: Vec<CoreRef>,
+}
+
+/// La machine voisine d'un automate, telle que la couche de jeu la nomme, et son réglage.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AutomateConfig {
+    /// Le côté où est sa machine.
+    pub face: crate::port::Side,
+    /// Où il pousse les ingrédients : la face de la machine qui le touche.
+    pub push: Option<ExternalId>,
+    /// D'où il reprend les résultats : toutes les faces de la machine.
+    pub pull: Option<ExternalId>,
+    /// N'envoyer un lot que quand la machine est vide (spec 7.5).
+    pub wait_empty: bool,
 }
 
 impl Engine {
     // --- Programmes et pièces ----------------------------------------------------------------
 
-    /// Met une clé USB (son programme) dans l'emplacement `index` d'un fabricateur. Le rend si
-    /// l'emplacement est pris ou absent, ou si ce n'est pas une recette d'établi.
+    /// Met une clé USB (son programme) dans l'emplacement `index` d'un fabricateur (recette
+    /// d'établi) ou d'un automate (traitement). La rend si l'emplacement est pris ou absent, ou si
+    /// le programme n'est pas de la bonne sorte.
     pub fn insert_program(&mut self, id: DeviceId, index: usize, program: Program) -> Result<(), Program> {
-        if program.kind() != ProgramKind::Craft {
+        let fits = match self.devices.get(&id).map(|device| device.kind) {
+            Some(DeviceKind::Fabricator(_)) => program.kind() == ProgramKind::Craft,
+            Some(DeviceKind::Automate) => program.kind() == ProgramKind::Processing,
+            _ => false,
+        };
+        if !fits {
             return Err(program);
         }
         match self.devices.get_mut(&id).and_then(|device| device.programs.get_mut(index)) {
@@ -363,9 +434,25 @@ impl Engine {
             .collect()
     }
 
+    /// La machine d'un automate : où il pousse, d'où il reprend. `None` quand il n'y a rien
+    /// devant lui.
+    pub fn set_automate_targets(&mut self, id: DeviceId, push: Option<ExternalId>, pull: Option<ExternalId>) {
+        if let Some(config) = self.devices.get_mut(&id).and_then(|device| device.automate.as_mut()) {
+            config.push = push;
+            config.pull = pull;
+        }
+    }
+
+    /// Le mode « attendre que la machine soit vide » d'un automate.
+    pub fn set_automate_wait(&mut self, id: DeviceId, wait_empty: bool) {
+        if let Some(config) = self.devices.get_mut(&id).and_then(|device| device.automate.as_mut()) {
+            config.wait_empty = wait_empty;
+        }
+    }
+
     fn programs_of(&self, network: usize) -> Vec<Program> {
         let mut programs: Vec<Program> = Vec::new();
-        for id in &self.craft.fabricators {
+        for id in self.craft.fabricators.iter().chain(&self.craft.automates) {
             if self.topology.network_index(*id) != Some(network) {
                 continue;
             }
@@ -515,7 +602,7 @@ impl Engine {
         self.craft.plans.remove(&plan);
         let id = OrderId(self.craft.next_order);
         self.craft.next_order += 1;
-        let steps = ready.steps.into_iter().map(|step| OrderStep { program: step.program, waiting: step.executions, running: 0 }).collect();
+        let steps = ready.steps.into_iter().map(|step| OrderStep::new(step.program, step.executions, step.needed)).collect();
         let order = Order {
             target: ready.target,
             rack,
@@ -599,7 +686,9 @@ impl Engine {
             }
         }
         for lot in self.craft.lots.values() {
-            for (&key, &amount) in lot.inputs.iter().chain(&lot.outputs) {
+            // Les ingrédients d'un lot d'automate sont dans sa machine.
+            let inputs = lot.inputs.iter().filter(|_| lot.on_machine.is_none());
+            for (&key, &amount) in inputs.chain(&lot.outputs) {
                 *items.entry(key).or_insert(0) += amount;
             }
         }
@@ -612,7 +701,14 @@ impl Engine {
         if !self.craft.orders.contains_key(&id) {
             return false;
         }
-        let lots: Vec<TransferId> = self.craft.lots.iter().filter(|(_, lot)| lot.order == id).map(|(&lot, _)| lot).collect();
+        // Un lot d'automate reste dehors : ses résultats rentrent à leur retour.
+        let lots: Vec<TransferId> = self
+            .craft
+            .lots
+            .iter()
+            .filter(|(_, lot)| lot.order == id && lot.on_machine.is_none())
+            .map(|(&lot, _)| lot)
+            .collect();
         for lot in lots {
             self.recall_lot(lot);
         }
@@ -624,6 +720,23 @@ impl Engine {
         order.stall = None;
         order.retry = 0;
         true
+    }
+
+    /// « Continuer » après une malchance (spec 7.3) : chaque craft à probabilité de la commande
+    /// qui a fait tous ses essais en reçoit autant que prévu au départ. Faux si rien n'était
+    /// bloqué par la malchance.
+    pub fn continue_order(&mut self, id: OrderId) -> bool {
+        let Some(order) = self.craft.orders.get_mut(&id) else { return false };
+        let mut unblocked = false;
+        for step in order.steps.iter_mut().filter(|step| step.unlucky()) {
+            step.extra += step.planned.max(1);
+            unblocked = true;
+        }
+        if unblocked {
+            order.stall = None;
+            order.progress = self.ticks;
+        }
+        unblocked
     }
 
     /// Fait revenir un lot avant la fin : ses ingrédients et ses produits retournent dans la
@@ -647,7 +760,9 @@ impl Engine {
         {
             device.lot = None;
         }
-        self.craft.busy_cores.remove(&lot.core);
+        if let Some(core) = lot.core {
+            self.craft.busy_cores.remove(&core);
+        }
         if lot.working {
             self.track(lot.machine, false);
             self.track(lot.rack, false);
@@ -656,10 +771,17 @@ impl Engine {
     }
 
     /// Un fabricateur cassé : ses lots reviennent à leur commande, qui les renverra ailleurs.
-    /// Son activité a déjà été retirée avec lui.
+    /// Son activité a déjà été retirée avec lui. Un automate cassé abandonne ses lots : leurs
+    /// ingrédients restent dans la machine (le joueur les y reprend), leurs résultats déjà repris
+    /// reviennent à la commande, qui attend alors des ingrédients qui ne viendront plus.
     pub(super) fn machine_removed(&mut self, id: DeviceId) {
         let lots: Vec<TransferId> = self.craft.lots.iter().filter(|(_, lot)| lot.machine == id).map(|(&lot, _)| lot).collect();
+        self.craft.automates.remove(&id);
         for lot in lots {
+            if self.craft.lots.get(&lot).is_some_and(|lot| lot.on_machine.is_some()) {
+                self.finish_machine_lot(lot);
+                continue;
+            }
             if let Some(lot) = self.craft.lots.get_mut(&lot)
                 && lot.working
             {
@@ -684,6 +806,10 @@ impl Engine {
             let lots: Vec<TransferId> =
                 self.craft.lots.iter().filter(|(_, lot)| lot.order == order).map(|(&lot, _)| lot).collect();
             for lot in lots {
+                if self.craft.lots.get(&lot).is_some_and(|lot| lot.on_machine.is_some()) {
+                    self.finish_machine_lot(lot);
+                    continue;
+                }
                 if let Some(lot) = self.craft.lots.get_mut(&lot)
                     && lot.working
                 {
@@ -712,7 +838,7 @@ impl Engine {
     }
 
     /// Chaque tick : plans calculés, lots à envoyer, livraisons, commandes bloquées.
-    pub(super) fn run_orders(&mut self, report: &mut TickReport) {
+    pub(super) fn run_orders(&mut self, externals: &mut dyn Externals, report: &mut TickReport) {
         self.run_plans();
         if self.craft.orders.is_empty() {
             return;
@@ -739,10 +865,13 @@ impl Engine {
                 continue;
             }
             if let Some(network) = network {
-                report.orders_changed |= self.dispatch(id, network, &mut free);
+                report.orders_changed |= self.retry_unlucky(id, network);
+                report.orders_changed |= self.dispatch(id, network, &mut free, externals);
             }
             let order = &self.craft.orders[&id];
-            let stalled = now.saturating_sub(order.progress) >= stall_after;
+            // La malchance se montre tout de suite : elle attend le joueur (spec 7.3).
+            let unlucky = order.steps.iter().any(OrderStep::unlucky);
+            let stalled = unlucky || now.saturating_sub(order.progress) >= stall_after;
             let stall = stalled.then(|| self.stall_cause(id, network));
             self.craft.orders.get_mut(&id).expect("listée").stall = stall;
         }
@@ -786,13 +915,54 @@ impl Engine {
         let fabricator = self.craft.fabricators.iter().any(|machine| {
             self.topology.network_index(*machine) == Some(network) && self.devices.get(machine).is_some_and(|device| device.powered)
         });
-        if !fabricator {
+        if order.steps.iter().any(OrderStep::unlucky) {
+            return Stall::Unlucky;
+        }
+        let waiting = |kind: ProgramKind| order.steps.iter().any(|step| step.waiting > 0 && step.program.kind() == kind);
+        if waiting(ProgramKind::Craft) && !fabricator {
             return Stall::NoFabricator;
+        }
+        let automate = |program: &Program| {
+            self.craft.automates.iter().any(|machine| {
+                self.topology.network_index(*machine) == Some(network)
+                    && self.devices.get(machine).is_some_and(|device| device.powered && device.programs.iter().flatten().any(|p| p == program))
+            })
+        };
+        if order.steps.iter().any(|step| step.waiting > 0 && step.program.kind() == ProgramKind::Processing && !automate(&step.program)) {
+            return Stall::NoAutomate;
         }
         if self.network_cores(network).is_empty() {
             return Stall::NoProcessor;
         }
         Stall::Waiting
+    }
+
+    /// Un craft à probabilité qui a fait ses essais prévus sans obtenir assez relance un essai,
+    /// avec des ingrédients pris au stock, jusqu'au maximum d'essais (spec 7.3). Vrai si un essai
+    /// a été ajouté.
+    fn retry_unlucky(&mut self, id: OrderId, network: usize) -> bool {
+        let order = &self.craft.orders[&id];
+        let Some(index) = order.steps.iter().position(|step| {
+            step.program.uncertain() && step.waiting == 0 && step.running == 0 && step.made < step.needed && step.tries < step.max_tries()
+        }) else {
+            return false;
+        };
+        let inputs = order.steps[index].program.inputs().to_vec();
+        // Ce que la RAM garde d'abord, puis le stock.
+        let lacking: Vec<(ResourceKey, u128)> = inputs
+            .iter()
+            .map(|&(key, per)| (key, per.saturating_sub(order.held.get(&key).copied().unwrap_or(0))))
+            .filter(|&(_, lacking)| lacking > 0)
+            .collect();
+        if lacking.iter().any(|&(key, amount)| self.available_in(network, key) < amount) {
+            return false;
+        }
+        for (key, amount) in lacking {
+            let taken = self.extract_from(network, key, amount);
+            *self.craft.orders.get_mut(&id).expect("listée").held.entry(key).or_insert(0) += taken;
+        }
+        self.craft.orders.get_mut(&id).expect("listée").steps[index].waiting += 1;
+        true
     }
 
     /// Les cœurs des serveurs de calcul d'un réseau, avec le nombre de lots que chacun envoie
@@ -842,14 +1012,25 @@ impl Engine {
             .collect();
         // Les premiers cœurs servent d'abord : on les prend par la fin.
         cores.reverse();
-        Free { machines, cores }
+        let automates = self
+            .craft
+            .automates
+            .iter()
+            .copied()
+            .filter(|id| {
+                self.topology.network_index(*id) == Some(network)
+                    && self.devices.get(id).is_some_and(|device| {
+                        device.powered && device.lot.is_none() && device.automate.as_ref().is_some_and(|config| config.push.is_some())
+                    })
+            })
+            .collect();
+        Free { machines, automates, cores }
     }
 
-    /// Envoie les lots d'une commande tant qu'il y a des ingrédients, des fabricateurs et des
-    /// cœurs libres (spec 7.4).
-    /// Vrai si un lot est parti.
-    fn dispatch(&mut self, id: OrderId, network: usize, free: &mut HashMap<usize, Free>) -> bool {
-        let now = self.ticks;
+    /// Envoie les lots d'une commande tant qu'il y a des ingrédients, des machines et des cœurs
+    /// libres (spec 7.4) : un fabricateur pour une recette d'établi, l'automate qui a la clé pour
+    /// un traitement. Vrai si un lot est parti.
+    fn dispatch(&mut self, id: OrderId, network: usize, free: &mut HashMap<usize, Free>, externals: &mut dyn Externals) -> bool {
         let mut sent = false;
         if !self.devices.get(&self.craft.orders[&id].rack).is_some_and(|rack| rack.powered) {
             return false;
@@ -857,7 +1038,7 @@ impl Engine {
         for step in 0..self.craft.orders[&id].steps.len() {
             loop {
                 let order = &self.craft.orders[&id];
-                let program = &order.steps[step].program;
+                let program = order.steps[step].program.clone();
                 let waiting = order.steps[step].waiting;
                 let ready = program
                     .inputs()
@@ -872,51 +1053,231 @@ impl Engine {
                     free.insert(network, self.free_of(network));
                 }
                 let pool = free.get_mut(&network).expect("calculé");
-                let (Some(machine), Some(core)) = (pool.machines.front().copied(), pool.cores.last().copied()) else { return sent };
-                pool.machines.pop_front();
-                pool.cores.pop();
-                let spec = self.devices.get(&machine).and_then(|device| self.balance.machine(device.kind)).expect("fabricateur");
-                let size = waiting.min(ready).min(u128::from(spec.speed.max(1)));
-                let order = self.craft.orders.get_mut(&id).expect("listée");
-                let mut inputs = BTreeMap::new();
-                for &(key, per) in order.steps[step].program.inputs() {
-                    let held = order.held.get_mut(&key).expect("compté juste avant");
-                    *held -= per * size;
-                    if *held == 0 {
-                        order.held.remove(&key);
+                let Some(core) = pool.cores.last().copied() else { return sent };
+                let launched = match program.kind() {
+                    ProgramKind::Craft => {
+                        let Some(machine) = pool.machines.pop_front() else { break };
+                        self.send_to_fabricator(id, step, machine, core, waiting.min(ready));
+                        true
                     }
-                    inputs.insert(key, per * size);
-                }
-                order.steps[step].waiting -= size;
-                order.steps[step].running += size;
-                order.progress = now;
-                let rack = order.rack;
-                let lot_id = TransferId(self.next_transfer);
-                self.next_transfer += 1;
-                let per_second = self.balance.processor(self.processor_of(core)).lots_per_second.max(1);
-                self.craft.cores_next.insert(core, now + TICKS_PER_SECOND.div_ceil(u64::from(per_second)));
-                self.craft.busy_cores.insert(core);
-                self.devices.get_mut(&machine).expect("libre").lot = Some(lot_id);
-                let lot = Lot {
-                    order: id,
-                    step,
-                    machine,
-                    rack,
-                    core,
-                    size,
-                    left: size,
-                    inputs,
-                    outputs: BTreeMap::new(),
-                    spec,
-                    credit: 0,
-                    bandwidth: None,
-                    working: false,
+                    ProgramKind::Processing => {
+                        let holders: Vec<DeviceId> = pool
+                            .automates
+                            .iter()
+                            .copied()
+                            .filter(|machine| self.devices.get(machine).is_some_and(|device| device.programs.iter().flatten().any(|p| *p == program)))
+                            .collect();
+                        let mut launched = false;
+                        for machine in holders {
+                            if self.send_to_automate(id, step, machine, core, waiting.min(ready), externals) {
+                                launched = true;
+                                break;
+                            }
+                        }
+                        // Ses automates sont pris, ou leur machine est pleine : à un autre tick.
+                        if !launched {
+                            break;
+                        }
+                        let pool = free.get_mut(&network).expect("calculé");
+                        let busy: Vec<DeviceId> = pool.automates.iter().copied().filter(|m| self.devices.get(m).is_some_and(|d| d.lot.is_some())).collect();
+                        pool.automates.retain(|machine| !busy.contains(machine));
+                        true
+                    }
                 };
-                self.craft.lots.insert(lot_id, lot);
-                sent = true;
+                if launched {
+                    free.get_mut(&network).expect("calculé").cores.pop();
+                    sent = true;
+                }
             }
         }
         sent
+    }
+
+    /// Le cœur `core` envoie au fabricateur `machine` un lot de l'étape `step`, au plus ce que le
+    /// fabricateur fait en une seconde.
+    fn send_to_fabricator(&mut self, id: OrderId, step: usize, machine: DeviceId, core: CoreRef, most: u128) {
+        let spec = self.devices.get(&machine).and_then(|device| self.balance.machine(device.kind)).expect("fabricateur");
+        let size = most.min(u128::from(spec.speed.max(1)));
+        let inputs = self.take_lot_inputs(id, step, size);
+        self.add_lot(id, step, machine, core, size, inputs, None, spec);
+    }
+
+    /// Le cœur `core` envoie à l'automate `machine` un lot de l'étape `step` : tous ses
+    /// ingrédients d'un coup dans la machine, ou rien (spec 7.5). Faux si la machine ne peut pas
+    /// tout prendre, ou n'est pas vide en mode « attendre ».
+    fn send_to_automate(&mut self, id: OrderId, step: usize, machine: DeviceId, core: CoreRef, most: u128, externals: &mut dyn Externals) -> bool {
+        let Some(config) = self.devices.get(&machine).and_then(|device| device.automate.as_deref()).cloned() else { return false };
+        let (Some(push), Some(pull)) = (config.push, config.pull) else { return false };
+        if config.wait_empty && !externals.offered(pull, &PortFilter::default()).is_empty() {
+            return false;
+        }
+        let program = self.craft.orders[&id].steps[step].program.clone();
+        let mut size = most.min(MACHINE_LOT);
+        for &(key, per) in program.inputs() {
+            size = size.min(externals.space(push, key, per * size) / per);
+        }
+        if size == 0 {
+            return false;
+        }
+        let inputs = self.take_lot_inputs(id, step, size);
+        // Les ingrédients entrent dans la machine ; ce qu'elle refuse au dernier moment revient
+        // dans la RAM de la commande.
+        let mut pushed = BTreeMap::new();
+        for (&key, &amount) in &inputs {
+            let accepted = externals.put(push, key, amount).min(amount);
+            if accepted < amount {
+                *self.craft.orders.get_mut(&id).expect("listée").held.entry(key).or_insert(0) += amount - accepted;
+            }
+            if accepted > 0 {
+                pushed.insert(key, accepted);
+                self.craft.ledger.entry(key).or_default().consumed += accepted;
+            }
+        }
+        let expected = if program.uncertain() {
+            BTreeMap::new()
+        } else {
+            program.outputs().iter().map(|&(key, per)| (key, per * size)).collect()
+        };
+        let spec = Machine { bandwidth: 0, speed: 0 };
+        self.add_lot(id, step, machine, core, size, pushed, Some(MachineLot { expected, idle: 0 }), spec);
+        true
+    }
+
+    /// Les ingrédients de `size` exécutions de l'étape `step`, retirés de la RAM de la commande.
+    fn take_lot_inputs(&mut self, id: OrderId, step: usize, size: u128) -> BTreeMap<ResourceKey, u128> {
+        let order = self.craft.orders.get_mut(&id).expect("listée");
+        let mut inputs = BTreeMap::new();
+        for &(key, per) in order.steps[step].program.inputs() {
+            let held = order.held.get_mut(&key).expect("compté juste avant");
+            *held -= per * size;
+            if *held == 0 {
+                order.held.remove(&key);
+            }
+            inputs.insert(key, per * size);
+        }
+        inputs
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn add_lot(
+        &mut self,
+        id: OrderId,
+        step: usize,
+        machine: DeviceId,
+        core: CoreRef,
+        size: u128,
+        inputs: BTreeMap<ResourceKey, u128>,
+        on_machine: Option<MachineLot>,
+        spec: Machine,
+    ) {
+        let now = self.ticks;
+        let order = self.craft.orders.get_mut(&id).expect("listée");
+        order.steps[step].waiting -= size;
+        order.steps[step].running += size;
+        order.steps[step].tries += size;
+        order.progress = now;
+        let rack = order.rack;
+        let lot_id = TransferId(self.next_transfer);
+        self.next_transfer += 1;
+        let per_second = self.balance.processor(self.processor_of(core)).lots_per_second.max(1);
+        self.craft.cores_next.insert(core, now + TICKS_PER_SECOND.div_ceil(u64::from(per_second)));
+        self.craft.busy_cores.insert(core);
+        self.devices.get_mut(&machine).expect("libre").lot = Some(lot_id);
+        let lot = Lot {
+            order: id,
+            step,
+            machine,
+            rack,
+            core: Some(core),
+            on_machine,
+            size,
+            left: size,
+            inputs,
+            outputs: BTreeMap::new(),
+            spec,
+            credit: 0,
+            bandwidth: None,
+            working: false,
+        };
+        self.craft.lots.insert(lot_id, lot);
+    }
+
+    /// Les lots d'automate reprennent les résultats de leur machine (spec 7.5). Un craft certain
+    /// est fini quand tous ses résultats sont là ; un craft à probabilité, quand ses ingrédients
+    /// sont consommés et que rien ne sort plus depuis un moment. Vrai si quelque chose a bougé.
+    pub(super) fn run_machine_lots(&mut self, externals: &mut dyn Externals) -> bool {
+        let mut changed = false;
+        let ids: Vec<TransferId> = self.craft.lots.iter().filter(|(_, lot)| lot.on_machine.is_some()).map(|(&id, _)| id).collect();
+        for id in ids {
+            let lot = &self.craft.lots[&id];
+            let machine = lot.machine;
+            let Some(pull) = self.devices.get(&machine).filter(|device| device.powered).and_then(|device| device.automate.as_ref()?.pull) else {
+                continue;
+            };
+            let program = self.craft.orders[&lot.order].steps[lot.step].program.clone();
+            let mut pulled = false;
+            for &(key, per) in program.outputs() {
+                let lot = &self.craft.lots[&id];
+                let machine_lot = lot.on_machine.as_ref().expect("lot d'automate");
+                let cap = if program.uncertain() {
+                    (per * lot.size).saturating_sub(lot.outputs.get(&key).copied().unwrap_or(0))
+                } else {
+                    machine_lot.expected.get(&key).copied().unwrap_or(0)
+                };
+                if cap == 0 {
+                    continue;
+                }
+                let available = externals.available(pull, key, cap);
+                let taken = if available == 0 { 0 } else { externals.take(pull, key, available).min(available) };
+                if taken == 0 {
+                    continue;
+                }
+                pulled = true;
+                self.craft.ledger.entry(key).or_default().produced += taken;
+                let lot = self.craft.lots.get_mut(&id).expect("listé");
+                *lot.outputs.entry(key).or_insert(0) += taken;
+                if let Some(expected) = lot.on_machine.as_mut().expect("lot d'automate").expected.get_mut(&key) {
+                    *expected -= taken;
+                }
+            }
+            let consumed = program.inputs().iter().all(|&(key, _)| externals.available(pull, key, 1) == 0);
+            let lot = self.craft.lots.get_mut(&id).expect("listé");
+            let machine_lot = lot.on_machine.as_mut().expect("lot d'automate");
+            machine_lot.idle = if pulled || !consumed { 0 } else { machine_lot.idle + 1 };
+            let done = if program.uncertain() {
+                machine_lot.idle >= MACHINE_IDLE
+            } else {
+                machine_lot.expected.values().all(|&amount| amount == 0)
+            };
+            changed |= pulled;
+            if done {
+                self.finish_machine_lot(id);
+                changed = true;
+            }
+        }
+        changed
+    }
+
+    /// Un lot d'automate rentre (fini, ou abandonné avec son automate) : ses résultats vont
+    /// dans la RAM de sa commande.
+    fn finish_machine_lot(&mut self, id: TransferId) {
+        let Some(lot) = self.craft.lots.remove(&id) else { return };
+        self.release_lot(id, &lot);
+        let now = self.ticks;
+        let Some(order) = self.craft.orders.get_mut(&lot.order) else { return };
+        let step = &mut order.steps[lot.step];
+        step.running -= lot.size;
+        if step.program.uncertain() {
+            step.made += lot.outputs.get(&step.program.product().0).copied().unwrap_or(0);
+            // Assez de produits : les essais qui restent ne partiront pas.
+            if step.made >= step.needed {
+                step.waiting = 0;
+            }
+        }
+        for (key, amount) in lot.outputs {
+            *order.held.entry(key).or_insert(0) += amount;
+        }
+        order.progress = now;
     }
 
     fn processor_of(&self, core: CoreRef) -> crate::craft::Processor {
@@ -930,7 +1291,8 @@ impl Engine {
     /// Un lot travaille quand sa machine et sa baie sont alimentées et dans le même réseau ;
     /// sinon il attend, sans perdre ce qu'il porte.
     pub(super) fn check_lots(&mut self) {
-        let ids: Vec<TransferId> = self.craft.lots.keys().copied().collect();
+        // Un lot d'automate ne prend pas de bande passante : sa machine n'est pas sur le réseau.
+        let ids: Vec<TransferId> = self.craft.lots.iter().filter(|(_, lot)| lot.on_machine.is_none()).map(|(&id, _)| id).collect();
         for id in ids {
             let lot = &self.craft.lots[&id];
             let (machine, rack) = (lot.machine, lot.rack);
@@ -1006,30 +1368,92 @@ impl Engine {
 
     // --- Sauvegarde -----------------------------------------------------------------------------
 
-    /// Les commandes à sauvegarder, lots repliés : ce qu'un lot porte revient dans la RAM de sa
-    /// commande, et ses exécutions pas faites redeviennent à envoyer.
-    pub(crate) fn saved_orders(&self) -> Vec<(OrderId, Order)> {
+    /// Les commandes à sauvegarder, lots de fabricateur repliés : ce qu'un tel lot porte revient
+    /// dans la RAM de sa commande, et ses exécutions pas faites redeviennent à envoyer. Les lots
+    /// d'automate sont rendus à part : leurs ingrédients sont dans la machine.
+    pub(crate) fn saved_orders(&self) -> Vec<(OrderId, Order, Vec<SavedMachineLot>)> {
         let mut orders: BTreeMap<OrderId, Order> = self.craft.orders.clone();
+        let mut machine_lots: BTreeMap<OrderId, Vec<SavedMachineLot>> = BTreeMap::new();
         for lot in self.craft.lots.values() {
             let Some(order) = orders.get_mut(&lot.order) else { continue };
+            if let Some(machine_lot) = &lot.on_machine {
+                machine_lots.entry(lot.order).or_default().push(SavedMachineLot {
+                    step: lot.step,
+                    automate: lot.machine,
+                    size: lot.size,
+                    pushed: lot.inputs.iter().map(|(&key, &amount)| (key, amount)).collect(),
+                    outputs: lot.outputs.iter().map(|(&key, &amount)| (key, amount)).collect(),
+                    expected: machine_lot.expected.iter().map(|(&key, &amount)| (key, amount)).collect(),
+                });
+                continue;
+            }
             for (&key, &amount) in lot.inputs.iter().chain(&lot.outputs) {
                 *order.held.entry(key).or_insert(0) += amount;
             }
             let step = &mut order.steps[lot.step];
             step.running -= lot.size;
             step.waiting += lot.left;
+            step.tries -= lot.left;
         }
-        orders.into_iter().collect()
+        orders.into_iter().map(|(id, order)| (id, order, machine_lots.remove(&id).unwrap_or_default())).collect()
     }
 
-    pub(crate) fn restore_order(&mut self, id: OrderId, order: Order) {
+    /// Une commande relue, avec ses lots d'automate encore dehors. Un lot dont l'automate n'est
+    /// plus là rentre tout de suite avec ce qu'il avait repris.
+    pub(crate) fn restore_order(&mut self, id: OrderId, order: Order, lots: Vec<SavedMachineLot>) {
         self.craft.next_order = self.craft.next_order.max(id.0 + 1);
+        let rack = order.rack;
         self.craft.orders.insert(id, order);
+        for saved in lots {
+            let lot_id = TransferId(self.next_transfer);
+            self.next_transfer += 1;
+            let lot = Lot {
+                order: id,
+                step: saved.step,
+                machine: saved.automate,
+                rack,
+                core: None,
+                on_machine: Some(MachineLot { expected: saved.expected.into_iter().collect(), idle: 0 }),
+                size: saved.size,
+                left: saved.size,
+                inputs: saved.pushed.into_iter().collect(),
+                outputs: saved.outputs.into_iter().collect(),
+                spec: Machine { bandwidth: 0, speed: 0 },
+                credit: 0,
+                bandwidth: None,
+                working: false,
+            };
+            let free = self.devices.get(&saved.automate).is_some_and(|device| device.automate.is_some() && device.lot.is_none());
+            if let Some(step) = self.craft.orders.get_mut(&id).and_then(|order| order.steps.get_mut(saved.step)) {
+                step.running += saved.size;
+            }
+            self.craft.lots.insert(lot_id, lot);
+            if free {
+                self.devices.get_mut(&saved.automate).expect("vérifié").lot = Some(lot_id);
+            } else {
+                self.finish_machine_lot(lot_id);
+            }
+        }
     }
 }
 
+/// Un lot d'automate sauvegardé.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedMachineLot {
+    pub step: usize,
+    pub automate: DeviceId,
+    pub size: u128,
+    /// Ce qu'il a poussé dans la machine.
+    pub pushed: Vec<(ResourceKey, u128)>,
+    /// Ce qu'il en a déjà repris.
+    pub outputs: Vec<(ResourceKey, u128)>,
+    /// Ce qu'il attend encore (un craft certain).
+    pub expected: Vec<(ResourceKey, u128)>,
+}
+
 impl Order {
-    /// Une commande relue d'une sauvegarde, sans lot dehors.
+    /// Une commande relue d'une sauvegarde. Ses étapes ont `running` à 0 : les lots d'automate
+    /// encore dehors s'y ajoutent à leur restauration.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn restored(
         target: (ResourceKey, u128),
@@ -1037,18 +1461,11 @@ impl Order {
         server: usize,
         ram: u128,
         held: BTreeMap<ResourceKey, u128>,
-        steps: Vec<(Program, u128)>,
+        steps: Vec<OrderStep>,
         cancelled: bool,
         now: u64,
     ) -> Order {
-        let steps: Vec<OrderStep> = steps.into_iter().map(|(program, waiting)| OrderStep { program, waiting, running: 0 }).collect();
-        let state = if cancelled {
-            OrderState::Cancelled
-        } else if steps.iter().all(|step| step.waiting == 0) {
-            OrderState::Delivering
-        } else {
-            OrderState::Running
-        };
+        let state = if cancelled { OrderState::Cancelled } else { OrderState::Running };
         Order { target, rack, server, ram, held, steps, state, stall: None, progress: now, retry: 0 }
     }
 }
@@ -1056,7 +1473,7 @@ impl Order {
 /// Le genre d'appareil qui garde des programmes.
 pub(super) fn keeps_programs(kind: DeviceKind) -> usize {
     match kind {
-        DeviceKind::Fabricator(_) => FABRICATOR_PROGRAMS,
+        DeviceKind::Fabricator(_) | DeviceKind::Automate => FABRICATOR_PROGRAMS,
         _ => 0,
     }
 }

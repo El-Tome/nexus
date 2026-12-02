@@ -181,6 +181,11 @@ impl Layout {
         [x + w - 14.0, y + 3.0, 12.0, 12.0]
     }
 
+    fn continue_button(&self, index: usize) -> [f32; 4] {
+        let [x, y, w, _] = self.order_row(index);
+        [x + w - 28.0, y + 3.0, 12.0, 12.0]
+    }
+
     fn tab_button(&self, index: usize) -> [f32; 4] {
         [GRID_X + index as f32 * (TAB + 2.0), 1.0, TAB, TAB]
     }
@@ -190,16 +195,31 @@ impl Layout {
         [GRID_X + (index % 3) as f32 * CELL, GRID_Y + (index / 3) as f32 * CELL]
     }
 
-    fn result_cell(&self) -> [f32; 2] {
-        [GRID_X + 3.0 * CELL + 22.0, GRID_Y + CELL]
+    /// La case de résultat `index` : en colonne à droite de la grille.
+    fn result_cell(&self, index: usize) -> [f32; 2] {
+        [GRID_X + 3.0 * CELL + 22.0, GRID_Y + index as f32 * CELL]
     }
 
-    fn write_button(&self) -> [f32; 4] {
-        [GRID_X + 3.0 * CELL + 50.0, GRID_Y + CELL, 50.0, CELL]
+    /// La colonne de boutons, à droite des résultats : vider, mode, chance, écrire.
+    fn program_button(&self, row: usize) -> [f32; 4] {
+        let height = if row == 3 { 15.0 } else { 12.0 };
+        [GRID_X + 3.0 * CELL + 46.0, GRID_Y + row as f32 * 13.0, 54.0, height]
     }
 
     fn clear_button(&self) -> [f32; 4] {
-        [GRID_X + 3.0 * CELL + 50.0, GRID_Y, 50.0, 14.0]
+        self.program_button(0)
+    }
+
+    fn mode_button(&self) -> [f32; 4] {
+        self.program_button(1)
+    }
+
+    fn chance_button(&self) -> [f32; 4] {
+        self.program_button(2)
+    }
+
+    fn write_button(&self) -> [f32; 4] {
+        self.program_button(3)
     }
 
     /// Ce qui est sous ce point (relatif à l'écran), dans l'onglet `tab`.
@@ -225,6 +245,9 @@ impl Layout {
             };
         }
         if tab == Tab::Status {
+            if let Some(index) = (0..self.order_rows()).find(|&index| inside(self.continue_button(index))) {
+                return Hit::ContinueOrder(index);
+            }
             return match (0..self.order_rows()).find(|&index| inside(self.cancel_button(index))) {
                 Some(index) => Hit::CancelOrder(index),
                 None => (0..self.order_rows()).find(|&index| inside(self.order_row(index))).map_or(Hit::Nothing, Hit::Order),
@@ -234,12 +257,16 @@ impl Layout {
             let cell = |[x, y]: [f32; 2]| [x, y, CELL, CELL];
             return if let Some(index) = (0..9).find(|&index| inside(cell(self.draft_cell(index)))) {
                 Hit::DraftCell(index as u32)
-            } else if inside(cell(self.result_cell())) {
-                Hit::Result
+            } else if let Some(index) = (0..3).find(|&index| inside(cell(self.result_cell(index)))) {
+                Hit::Result(index as u32)
             } else if inside(self.write_button()) {
                 Hit::Write
             } else if inside(self.clear_button()) {
                 Hit::ClearDraft
+            } else if inside(self.mode_button()) {
+                Hit::Mode
+            } else if inside(self.chance_button()) {
+                Hit::Chance
             } else {
                 Hit::Nothing
             };
@@ -273,10 +300,14 @@ pub enum Hit {
     Tab(Tab),
     /// Une case de la grille de programme.
     DraftCell(u32),
-    /// Le résultat de la grille de programme.
-    Result,
+    /// Une case de résultat du brouillon (la recette, ou un résultat de traitement).
+    Result(u32),
     Write,
     ClearDraft,
+    /// Le mode du brouillon : établi ou machine.
+    Mode,
+    /// La chance d'un traitement.
+    Chance,
     /// Le filtre du stock : tout, en stock, fabricable.
     Filter,
     /// Un bouton de quantité de l'onglet craft.
@@ -288,6 +319,8 @@ pub enum Hit {
     /// La commande affichée à cette ligne de l'onglet état, ou son bouton d'annulation.
     Order(usize),
     CancelOrder(usize),
+    /// Le bouton « continuer » d'une commande bloquée par la malchance.
+    ContinueOrder(usize),
     Nothing,
 }
 
@@ -317,6 +350,12 @@ pub enum Action {
     Launch,
     /// Annuler cette commande.
     CancelOrder(u32),
+    /// Passer du mode établi au mode machine dans l'onglet programmes, et retour.
+    ToggleMode,
+    /// La chance suivante d'un traitement.
+    NextChance,
+    /// Continuer une commande bloquée par la malchance.
+    ContinueOrder(u32),
 }
 
 /// 27 bits de valeur : avec 4 bits d'action, l'identifiant reste positif.
@@ -337,6 +376,9 @@ impl Action {
             Action::Compute(amount) => (8, amount),
             Action::Launch => (9, 0),
             Action::CancelOrder(order) => (10, order),
+            Action::ToggleMode => (11, 0),
+            Action::NextChance => (12, 0),
+            Action::ContinueOrder(order) => (13, order),
         };
         (key <= KEY_MASK).then(|| ((kind << KEY_BITS) | key) as i32)
     }
@@ -349,13 +391,17 @@ impl Action {
             1 => Some(Action::TakeStack(key)),
             2 => Some(Action::TakeHalf(key)),
             3 => Some(Action::TakeToInventory(key)),
-            4 if key < 9 => Some(Action::DraftCell(key)),
+            // 0 à 11 : grille et résultats ; 16 de plus pour un clic droit.
+            4 if key & 15 < 12 && key < 32 => Some(Action::DraftCell(key)),
             5 => Some(Action::ClearDraft),
             6 => Some(Action::Write),
             7 => Some(Action::Select(key)),
             8 => Some(Action::Compute(key)),
             9 => Some(Action::Launch),
             10 => Some(Action::CancelOrder(key)),
+            11 => Some(Action::ToggleMode),
+            12 => Some(Action::NextChance),
+            13 => Some(Action::ContinueOrder(key)),
             _ => None,
         }
     }
@@ -393,6 +439,10 @@ pub struct Labels {
     pub inventory: String,
     pub write: String,
     pub clear: String,
+    /// Le bouton de mode : « Établi » ou « Machine ».
+    pub mode: String,
+    /// Le bouton de chance : « 50 % ».
+    pub chance: String,
     /// Le message du serveur sur la grille de programme, déjà traduit.
     pub notice: String,
     pub compute: String,
@@ -501,36 +551,54 @@ fn draw_craft(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view
 
 fn draw_status(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
     draw.text(&view.labels.energy, [origin[0] + GRID_X, origin[1] + GRID_Y], LABEL, false);
-    for (index, (_, stack, ..)) in view.status.orders.iter().take(layout.order_rows()).enumerate() {
+    for (index, (_, stack, _, state, _)) in view.status.orders.iter().take(layout.order_rows()).enumerate() {
         let [x, y, ..] = offset(origin, layout.order_row(index));
         draw.gui_draw_item_with(stack, [x + 1.0, y + 1.0], Some(""));
+        let unlucky = *state == crate::crafting::UNLUCKY;
+        let room = if unlucky { 30.0 } else { 16.0 };
         let text = view.labels.orders.get(index).cloned().unwrap_or_default();
-        let text = fit(draw, &text, layout.columns as f32 * CELL - 20.0 - 16.0);
+        let text = fit(draw, &text, layout.columns as f32 * CELL - 20.0 - room);
         draw.text(&text, [x + 20.0, y + 5.0], LABEL, false);
+        if unlucky {
+            button(draw, offset(origin, layout.continue_button(index)), ">", false);
+        }
         button(draw, offset(origin, layout.cancel_button(index)), "x", false);
     }
 }
 
 fn draw_programs(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
     let at = |[x, y]: [f32; 2]| [origin[0] + x, origin[1] + y];
+    let counts = view.draft.processing;
     for index in 0..9 {
         let cell = at(layout.draft_cell(index));
         slot_frame(draw, cell);
         if let Some(stack) = view.draft.grid.get(index).cloned().flatten() {
-            draw.gui_draw_item_with(&stack, [cell[0] + 1.0, cell[1] + 1.0], Some(""));
+            // En mode machine, la quantité compte ; en mode établi, une par case.
+            draw.gui_draw_item_with(&stack, [cell[0] + 1.0, cell[1] + 1.0], if counts { None } else { Some("") });
         }
     }
-    let result = at(layout.result_cell());
-    draw.text("→", [result[0] - 14.0, result[1] + 5.0], LABEL, false);
-    slot_frame(draw, result);
-    if let Some(stack) = &view.draft.result {
-        draw.gui_draw_item_with(stack, [result[0] + 1.0, result[1] + 1.0], None);
+    let first = at(layout.result_cell(0));
+    draw.text("→", [first[0] - 14.0, first[1] + CELL + 5.0], LABEL, false);
+    // En mode établi, seule la recette ; en mode machine, trois résultats.
+    let shown = if counts { 3 } else { 1 };
+    for index in 0..shown {
+        let cell = at(layout.result_cell(index));
+        slot_frame(draw, cell);
+        if let Some(stack) = view.draft.outputs.get(index).cloned().flatten() {
+            draw.gui_draw_item_with(&stack, [cell[0] + 1.0, cell[1] + 1.0], None);
+        }
+    }
+    button(draw, offset(origin, layout.clear_button()), &view.labels.clear, false);
+    button(draw, offset(origin, layout.mode_button()), &view.labels.mode, false);
+    if counts {
+        button(draw, offset(origin, layout.chance_button()), &view.labels.chance, false);
     }
     button(draw, offset(origin, layout.write_button()), &view.labels.write, false);
-    button(draw, offset(origin, layout.clear_button()), &view.labels.clear, false);
     if !view.labels.notice.is_empty() {
-        let [x, y] = at(layout.draft_cell(6));
-        draw.text(&view.labels.notice, [x + 3.0 * CELL + 6.0, y + 5.0], LABEL, false);
+        // Sur la ligne d'« Inventaire », à droite.
+        let width = draw.text_width(&view.labels.notice);
+        let y = origin[1] + layout.inventory_y() - 11.0;
+        draw.text(&view.labels.notice, [origin[0] + layout.width() - 8.0 - width, y], 0xFF00_5F00, false);
     }
 }
 
@@ -600,6 +668,10 @@ mod tests {
             Action::Compute(MAX_AMOUNT as u32),
             Action::Launch,
             Action::CancelOrder(biggest),
+            Action::DraftCell(11 + 16),
+            Action::ToggleMode,
+            Action::NextChance,
+            Action::ContinueOrder(biggest),
         ];
         for action in actions {
             let id = action.id().expect("dans les bornes");

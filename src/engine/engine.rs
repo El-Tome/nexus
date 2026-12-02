@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 mod orders;
 
 pub use orders::{
-    Crafted, FABRICATOR_PROGRAMS, LaunchError, Order, OrderId, OrderState, OrderStep, PlanId, PlanStatus, Stall,
+    AutomateConfig, Crafted, FABRICATOR_PROGRAMS, LaunchError, Order, OrderId, OrderState, OrderStep, PlanId, PlanStatus,
+    SavedMachineLot, Stall,
 };
 
 use crate::balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND};
@@ -181,8 +182,10 @@ pub struct Device {
     parts: Vec<Option<Part>>,
     /// Les programmes des clés USB d'un fabricateur, par emplacement.
     programs: Vec<Option<Program>>,
-    /// Le lot qu'exécute un fabricateur.
+    /// Le lot qu'exécute un fabricateur, ou que sert un automate.
     lot: Option<TransferId>,
+    /// La machine voisine d'un automate et son réglage.
+    automate: Option<Box<AutomateConfig>>,
 }
 
 impl Device {
@@ -212,7 +215,22 @@ impl Device {
             parts: vec![None; servers_len(kind) * COMPUTE_PARTS],
             programs: vec![None; orders::keeps_programs(kind)],
             lot: None,
+            automate: (kind == DeviceKind::Automate).then(Box::default),
         }
+    }
+
+    /// Le réglage d'un automate.
+    pub fn automate(&self) -> Option<&AutomateConfig> {
+        self.automate.as_deref()
+    }
+
+    /// Avec le côté et le mode sauvegardés d'un automate.
+    pub(crate) fn with_automate(mut self, face: Side, wait_empty: bool) -> Self {
+        if let Some(config) = self.automate.as_mut() {
+            config.face = face;
+            config.wait_empty = wait_empty;
+        }
+        self
     }
 
     /// Avec les pièces de ses serveurs de calcul et ses programmes sauvegardés. Ce qui ne trouve
@@ -482,6 +500,9 @@ impl Engine {
             if matches!(device.kind, DeviceKind::Fabricator(_)) {
                 craft.fabricators.insert(id);
             }
+            if device.kind == DeviceKind::Automate {
+                craft.automates.insert(id);
+            }
             if device.servers.contains(&Some(ServerKind::Compute)) {
                 craft.computes.insert(id);
             }
@@ -611,6 +632,7 @@ impl Engine {
             parts: vec![None; self.balance.rack_servers(kind) * COMPUTE_PARTS],
             programs: vec![None; orders::keeps_programs(kind)],
             lot: None,
+            automate: (kind == DeviceKind::Automate).then(Box::default),
         };
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
@@ -619,6 +641,9 @@ impl Engine {
         }
         if matches!(kind, DeviceKind::Fabricator(_)) {
             self.craft.fabricators.insert(id);
+        }
+        if kind == DeviceKind::Automate {
+            self.craft.automates.insert(id);
         }
         if kind.is_port() {
             self.ports.insert(id);
@@ -662,7 +687,7 @@ impl Engine {
             }
         }
         self.flow_dirty |= !cancelled.is_empty();
-        if matches!(device.kind, DeviceKind::Fabricator(_)) {
+        if matches!(device.kind, DeviceKind::Fabricator(_) | DeviceKind::Automate) {
             self.machine_removed(id);
         }
         let loose = if device.servers.is_empty() { Vec::new() } else { self.rack_removed(id, network) };
@@ -1012,6 +1037,10 @@ impl Engine {
     pub fn place_port(&mut self, pos: Pos, kind: DeviceKind, face: Side) -> Result<DeviceId, PlaceError> {
         let id = self.place_device(pos, kind)?;
         self.set_port(id, face, PortFilter::default());
+        // Un automate regarde sa machine comme un port son inventaire.
+        if let Some(config) = self.devices.get_mut(&id).and_then(|device| device.automate.as_mut()) {
+            config.face = face;
+        }
         Ok(id)
     }
 
@@ -1206,11 +1235,12 @@ impl Engine {
         self.run_ports(externals);
         self.plan_waiting(externals);
         let mut orders = TickReport::default();
-        self.run_orders(&mut orders);
+        self.run_orders(externals, &mut orders);
         self.check_lots();
         self.refresh_flow();
         let mut report = self.move_items(externals);
-        report.orders_changed = self.run_lots() || orders.orders_changed || !orders.orders_done.is_empty();
+        let pulled = self.run_machine_lots(externals);
+        report.orders_changed = self.run_lots() || pulled || orders.orders_changed || !orders.orders_done.is_empty();
         report.orders_done = orders.orders_done;
         report
     }

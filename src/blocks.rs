@@ -52,8 +52,11 @@ pub fn acts_on_click(id: &str) -> bool {
         || id == PC
         || id == "nexus:rack"
         || id == "nexus:large_rack"
+        || id == AUTOMATE
         || id.strip_prefix("nexus:").is_some_and(|name| PORTS.contains(&name) || FABRICATORS.contains(&name))
 }
+
+pub const AUTOMATE: &str = "nexus:automate";
 
 pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<TerminalClient>, port_client: &Arc<PortClient>) {
     let drive_type = r.block_entity_type("desktop_drive").blocks(&["desktop_drive"]).build();
@@ -139,6 +142,20 @@ pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<Terminal
             },
         );
     }
+    let automate_type = r.block_entity_type("automate").blocks(&["automate"]).build();
+    r.block_entity_part(&automate_type, AutomatePart { world: world.clone() }).expect("type de block entity de l'automate");
+    r.menu_part(fabricator::AUTOMATE_MENU, ProcessingKeySlot);
+    let automate = r.block_key(AUTOMATE);
+    r.block_container(
+        &automate,
+        ModContainer {
+            slots: nexus_engine::FABRICATOR_PROGRAMS,
+            faces: Default::default(),
+            inputs: Vec::new(),
+            outputs: Vec::new(),
+            menu: Some(fabricator::AUTOMATE_MENU.to_owned()),
+        },
+    );
     let usb_key = r.item_key("nexus:usb_key");
     r.item_part(usb_key, KeyTooltip);
     let switch_type = r.block_entity_type("switch").blocks(&SWITCHES).build();
@@ -320,6 +337,8 @@ impl BlockEntityPart for PcPart {
             inventory: tr("container.inventory", "Inventaire"),
             write: tr("nexus.terminal.write", "Écrire"),
             clear: tr("nexus.terminal.clear", "Vider"),
+            mode: if draft.processing { tr("nexus.program.machine", "Machine") } else { tr("nexus.program.crafting", "Établi") },
+            chance: format!("{} %", draft.chance),
             notice,
             compute: tr("nexus.craft.compute", "Calculer"),
             launch: tr("nexus.craft.launch", "Lancer"),
@@ -357,7 +376,17 @@ impl BlockEntityPart for PcPart {
         let hit = layout.hit(event.at, self.client.tab());
         self.client.focus(hit == Hit::Search);
         match hit {
-            Hit::Search | Hit::Nothing | Hit::Result | Hit::PlanLine(_) | Hit::Order(_) => None,
+            Hit::Search | Hit::Nothing | Hit::PlanLine(_) | Hit::Order(_) => None,
+            // Les résultats ne se règlent qu'en mode machine ; un clic droit ajoute 16.
+            Hit::Result(index) if self.client.draft().processing => Action::DraftCell(9 + index + if event.right { 16 } else { 0 }).id(),
+            Hit::Result(_) => None,
+            Hit::Mode => Action::ToggleMode.id(),
+            Hit::Chance if self.client.draft().processing => Action::NextChance.id(),
+            Hit::Chance => None,
+            Hit::ContinueOrder(index) => {
+                let order = self.client.status().orders.get(index).map(|(id, ..)| *id)?;
+                Action::ContinueOrder(u32::try_from(order).ok()?).id()
+            }
             Hit::Tab(tab) => {
                 self.client.set_tab(tab);
                 None
@@ -366,7 +395,7 @@ impl BlockEntityPart for PcPart {
                 self.client.next_filter();
                 None
             }
-            Hit::DraftCell(index) => Action::DraftCell(index).id(),
+            Hit::DraftCell(index) => Action::DraftCell(index + if event.right { 16 } else { 0 }).id(),
             Hit::Write => Action::Write.id(),
             Hit::ClearDraft => Action::ClearDraft.id(),
             Hit::Amount(delta) => {
@@ -441,11 +470,17 @@ impl BlockEntityPart for PcPart {
                     event.lines.push(tr("nexus.program.cell", "Clic avec un objet : le copier ici"));
                 }
             }
-            Hit::Result => {
-                if let Some(stack) = self.client.draft().result {
-                    event.lines.push(format!("{} × {}", stack.count(), host.hover_name(&stack)));
+            Hit::Result(index) => {
+                let draft = self.client.draft();
+                match draft.outputs.get(index as usize).cloned().flatten() {
+                    Some(stack) => event.lines.push(format!("{} × {}", stack.count(), host.hover_name(&stack))),
+                    None if draft.processing => event.lines.push(tr("nexus.program.output", "Clic avec un objet : un résultat")),
+                    None => {}
                 }
             }
+            Hit::Mode => event.lines.push(tr("nexus.program.mode_help", "Établi : une recette pour un fabricateur. Machine : un traitement pour un automate")),
+            Hit::Chance => event.lines.push(tr("nexus.program.chance_help", "La chance qu'un essai donne ses résultats")),
+            Hit::ContinueOrder(_) => event.lines.push(tr("nexus.order.continue", "Continuer : autant d'essais que prévu au départ")),
             Hit::Write => event.lines.push(tr("nexus.program.write_help", "Écrit la recette sur une clé vierge de l'inventaire")),
             Hit::CancelOrder(_) => event.lines.push(tr("nexus.order.cancel", "Annuler : tout revient au stock")),
             Hit::Order(index) => {
@@ -693,6 +728,89 @@ impl MenuPart for KeySlot {
     }
 }
 
+/// L'automate : posé contre une machine, il la regarde (propriété `facing`) ; ses clés dans de
+/// vrais emplacements, son état et son mode d'attente dans les données du menu.
+pub struct AutomatePart {
+    world: Arc<World>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for AutomatePart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+
+    /// L'automate regarde le bloc contre lequel on l'a posé.
+    fn state_for_placement(&self, level: &dyn LevelHost, event: &mut StateForPlacementEvent<'_>) -> Option<Option<BlockState>> {
+        let facing = nexus_engine::Side::ALL[event.context.face.opposite() as usize];
+        level.state_with_property(event.state, "facing", side_name(facing)).map(Some)
+    }
+
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_fabricator(host, event.click)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_fabricator(host, event.click)
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for AutomatePart {
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let dimension = host.dimension();
+        self.world.sync_fabricator(&*host, dimension, event.pos, &event.entity.items);
+        match self.world.fabricator_data(dimension, event.pos, &event.entity.data) {
+            Some(data) => event.entity.data = data,
+            None => *event.reply = BlockEntityTickReply::Unchanged,
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(fabricator::screen())
+    }
+
+    fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        fabricator::draw_automate(host, event.draw, event.origin, event.data);
+    }
+
+    fn screen_click(&self, _: &dyn ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
+        fabricator::hit_wait(event.at).then_some(1)
+    }
+
+    fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
+        if fabricator::hit_wait(event.at) {
+            event.lines.push(fabricator::wait_tooltip(host));
+        }
+    }
+
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+        if event.context.id == 1 {
+            self.world.toggle_automate_wait(host.dimension(), event.context.pos);
+        }
+    }
+}
+
+/// Les emplacements d'un automate ne prennent que des clés écrites d'un programme de traitement.
+pub struct ProcessingKeySlot;
+
+#[mod_api::horizon_part]
+impl MenuPart for ProcessingKeySlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.container != MenuContainer::Main {
+            return;
+        }
+        let processing = items::is_key(host, event.stack)
+            && items::key_program(event.stack).is_some_and(|program| program.kind == nexus_engine::ProgramKind::Processing);
+        event.may_place = processing;
+        event.max_stack = 1;
+    }
+}
+
 /// L'infobulle d'une clé USB : ce que fait son programme, et avec quoi.
 pub struct KeyTooltip;
 
@@ -713,6 +831,15 @@ impl ItemPart for KeyTooltip {
         event.lines.push((Text::literal(tr("nexus.key.uses", "Avec :")), u32::MAX));
         for (identity, count) in &program.inputs {
             event.lines.push((Text::literal(format!("  {count} × {}", name(identity))), u32::MAX));
+        }
+        let kind = match program.kind {
+            nexus_engine::ProgramKind::Craft => tr("nexus.key.craft", "Recette d'établi : un fabricateur"),
+            nexus_engine::ProgramKind::Processing => tr("nexus.key.processing", "Traitement : un automate"),
+        };
+        event.lines.push((Text::literal(kind), u32::MAX));
+        if program.chance < nexus_engine::CERTAIN {
+            let percent = f64::from(program.chance) / 10_000.0;
+            event.lines.push((Text::literal(format!("{} : {percent} %", tr("nexus.key.chance", "Chance"))), u32::MAX));
         }
     }
 }

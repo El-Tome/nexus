@@ -1,0 +1,12 @@
+{
+  "parent": "minecraft:block/cube",
+  "textures": {
+    "particle": "minecraft:block/iron_block",
+    "north": "minecraft:block/dropper_front_vertical",
+    "south": "minecraft:block/crafter_south",
+    "east": "minecraft:block/crafter_east",
+    "west": "minecraft:block/crafter_west",
+    "up": "minecraft:block/crafter_top",
+    "down": "minecraft:block/crafter_bottom"
+  }
+}

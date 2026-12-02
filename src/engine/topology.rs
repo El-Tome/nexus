@@ -67,6 +67,9 @@ pub enum DeviceKind {
     /// externe ; ses emplacements gardent des clés USB, qui font connaître leurs programmes au
     /// réseau.
     Fabricator(Tier),
+    /// Automate (spec 7.5) : posé contre la machine d'un autre mod, il y pousse les ingrédients
+    /// des programmes de traitement de ses clés et en reprend les résultats.
+    Automate,
 }
 
 impl DeviceKind {
@@ -81,9 +84,11 @@ impl DeviceKind {
             DeviceKind::DesktopDrive | DeviceKind::Pc | DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::Switch(_) => {
                 true
             }
-            DeviceKind::CreativeUps | DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) | DeviceKind::Fabricator(_) => {
-                false
-            }
+            DeviceKind::CreativeUps
+            | DeviceKind::ImportPort(_)
+            | DeviceKind::ExportPort(_)
+            | DeviceKind::Fabricator(_)
+            | DeviceKind::Automate => false,
         }
     }
 
@@ -97,7 +102,8 @@ impl DeviceKind {
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
             | DeviceKind::Switch(_)
-            | DeviceKind::Fabricator(_) => None,
+            | DeviceKind::Fabricator(_)
+            | DeviceKind::Automate => None,
         }
     }
 
@@ -112,14 +118,15 @@ impl DeviceKind {
             | DeviceKind::CreativeUps
             | DeviceKind::Switch(_) => 3,
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
-            DeviceKind::Fabricator(_) => 1,
+            DeviceKind::Fabricator(_) | DeviceKind::Automate => 1,
         }
     }
 }
 
 /// Un côté de bloc : celui vers lequel un port regarde, ou d'où vient un faisceau.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub enum Side {
+    #[default]
     Down,
     Up,
     North,

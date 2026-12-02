@@ -87,6 +87,8 @@ impl Element {
             "nexus:fabricator_1" => Some(Element::Fabricator(Tier::One)),
             "nexus:fabricator_2" => Some(Element::Fabricator(Tier::Two)),
             "nexus:fabricator_3" => Some(Element::Fabricator(Tier::Three)),
+            // Posé contre une machine, il la regarde comme un port son inventaire.
+            "nexus:automate" => Some(Element::Port(DeviceKind::Automate, Side::Down)),
             _ => Element::port_of(id),
         }
     }
@@ -118,18 +120,26 @@ fn direction(side: Side) -> Direction {
     Direction::ALL[side.index()]
 }
 
-/// L'inventaire que regarde un port : le bloc devant lui, par sa face tournée vers le port.
+/// L'inventaire que regarde un port : le bloc devant lui, par sa face tournée vers le port. Pour
+/// reprendre les résultats de la machine d'un automate : sans face (`None`), toutes ses cases.
 #[derive(Clone, Copy, Debug)]
 struct PortTarget {
     pos: [i32; 3],
-    side: Direction,
+    side: Option<Direction>,
 }
 
-/// Les inventaires visés par les ports ont leurs identifiants à part de ceux des joueurs.
+/// Les inventaires visés par les ports et les automates ont leurs identifiants à part de ceux des
+/// joueurs.
 const PORT_TARGETS: u32 = 1 << 31;
+/// Ceux d'où les automates reprennent les résultats de leur machine.
+const PULL_TARGETS: u32 = 1 << 30;
 
 fn port_target_id(port: DeviceId) -> ExternalId {
-    ExternalId(PORT_TARGETS | (port.0 as u32 & !PORT_TARGETS))
+    ExternalId(PORT_TARGETS | (port.0 as u32 & !(PORT_TARGETS | PULL_TARGETS)))
+}
+
+fn pull_target_id(automate: DeviceId) -> ExternalId {
+    ExternalId(PORT_TARGETS | PULL_TARGETS | (automate.0 as u32 & !(PORT_TARGETS | PULL_TARGETS)))
 }
 
 /// Un niveau chargé.
@@ -234,6 +244,7 @@ impl Level {
             Change::Placed(Element::Port(kind, face)) => {
                 let _ = self.engine.place_port(pos, kind, face);
                 self.ports_dirty = true;
+                self.fabricator_keys.remove(&pos);
             }
             Change::Placed(Element::Fabricator(tier)) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Fabricator(tier));
@@ -333,8 +344,22 @@ impl Level {
         for (id, pos, face) in ports {
             let target = face.of(pos);
             let external = port_target_id(id);
-            self.port_targets.insert(external, PortTarget { pos: [target.x, target.y, target.z], side: direction(face.opposite()) });
+            self.port_targets.insert(external, PortTarget { pos: [target.x, target.y, target.z], side: Some(direction(face.opposite())) });
             self.engine.set_port_target(id, Some(external));
+        }
+        // Un automate pousse par la face de sa machine qui le touche, et reprend par toutes.
+        let automates: Vec<(DeviceId, Pos, Side)> = self
+            .engine
+            .devices()
+            .filter_map(|(id, device)| Some((id, device.pos(), device.automate()?.face)))
+            .collect();
+        for (id, pos, face) in automates {
+            let target = face.of(pos);
+            let at = [target.x, target.y, target.z];
+            let (push, pull) = (port_target_id(id), pull_target_id(id));
+            self.port_targets.insert(push, PortTarget { pos: at, side: Some(direction(face.opposite())) });
+            self.port_targets.insert(pull, PortTarget { pos: at, side: None });
+            self.engine.set_automate_targets(id, Some(push), Some(pull));
         }
     }
 
@@ -499,7 +524,7 @@ impl World {
                 }
             });
             // La grille de programme repart vide.
-            programs::send(host, click.player, &programs::empty_grid(), programs::Notice::None);
+            programs::send(host, click.player, &programs::Draft::default(), programs::Notice::None);
         }
         Some(if opened { InteractionResult::Success } else { InteractionResult::Fail })
     }
@@ -623,8 +648,18 @@ impl World {
         });
     }
 
-    /// L'état d'un fabricateur pour son écran : au travail, en attente ou sans énergie, puis les
-    /// crafts qui restent à son lot.
+    /// Le bouton de l'écran d'un automate : attendre, ou non, que sa machine soit vide.
+    pub fn toggle_automate_wait(&self, dimension: &str, pos: [i32; 3]) {
+        self.with_level(dimension, |level| {
+            let Some(id) = level.engine.device_at(Pos::new(pos[0], pos[1], pos[2])) else { return };
+            let wait = level.engine.device(id).and_then(|device| device.automate()).is_some_and(|config| config.wait_empty);
+            level.engine.set_automate_wait(id, !wait);
+            level.mark_dirty();
+        });
+    }
+
+    /// L'état d'un fabricateur ou d'un automate pour son écran : au travail, en attente ou sans
+    /// énergie, puis les crafts qui restent à son lot, puis pour un automate son mode d'attente.
     pub fn fabricator_data(&self, dimension: &str, pos: [i32; 3], current: &[i32]) -> Option<Vec<i32>> {
         self.with_level(dimension, |level| {
             let id = level.engine.device_at(Pos::new(pos[0], pos[1], pos[2]))?;
@@ -636,7 +671,13 @@ impl World {
                 _ => fabricator::STATUS_WAITING,
             };
             let left = lot.map_or(0, |(left, _)| i32::try_from(left).unwrap_or(i32::MAX));
-            let data = vec![status, left];
+            let automate = level.engine.device(id).and_then(|device| device.automate().cloned());
+            // Un automate travaille tant que son lot est dans la machine.
+            let status = if automate.is_some() && powered && lot.is_some() { fabricator::STATUS_WORKING } else { status };
+            let mut data = vec![status, left];
+            if let Some(config) = automate {
+                data.push(i32::from(config.wait_empty));
+            }
             (data != current).then_some(data)
         })
         .flatten()
@@ -646,20 +687,26 @@ impl World {
     /// pris), ou sa recette s'écrit sur une clé vierge. Le joueur reçoit la grille à jour.
     fn program_action(&self, host: &mut dyn ServerHost, player: u128, action: Action, carried: Option<&ItemStack>) {
         let dimension = host.dimension();
-        let grid = self
+        let draft = self
             .with_level(dimension, |level| {
                 let draft = level.sessions.draft(player)?;
                 match action {
-                    Action::DraftCell(index) => draft[index as usize] = carried.map(programs::ghost),
-                    Action::ClearDraft => *draft = programs::empty_grid(),
+                    // Un clic droit arrive avec 16 en plus.
+                    Action::DraftCell(index) => programs::click(draft, (index & 15) as usize, index & 16 != 0, carried),
+                    Action::ClearDraft => {
+                        draft.grid = vec![None; 9];
+                        draft.outputs = vec![None; 3];
+                    }
+                    Action::ToggleMode => draft.processing = !draft.processing,
+                    Action::NextChance => draft.chance = programs::next_chance(draft.chance),
                     _ => {}
                 }
                 Some(draft.clone())
             })
             .flatten();
-        let Some(grid) = grid else { return };
-        let notice = if action == Action::Write { programs::write(host, player, &grid) } else { programs::Notice::None };
-        programs::send(host, player, &grid, notice);
+        let Some(draft) = draft else { return };
+        let notice = if action == Action::Write { programs::write(host, player, &draft) } else { programs::Notice::None };
+        programs::send(host, player, &draft, notice);
     }
 
     /// Clic droit sur une baie : son écran s'ouvre.
@@ -873,11 +920,11 @@ impl World {
         action: Action,
         carried: &mut Option<ItemStack>,
     ) {
-        if matches!(action, Action::DraftCell(_) | Action::ClearDraft | Action::Write) {
+        if matches!(action, Action::DraftCell(_) | Action::ClearDraft | Action::Write | Action::ToggleMode | Action::NextChance) {
             self.program_action(host, player, action, carried.as_ref());
             return;
         }
-        if matches!(action, Action::Select(_) | Action::Compute(_) | Action::Launch | Action::CancelOrder(_)) {
+        if matches!(action, Action::Select(_) | Action::Compute(_) | Action::Launch | Action::CancelOrder(_) | Action::ContinueOrder(_)) {
             self.with_level(host.dimension(), |level| {
                 level.sessions.craft_action(host, &mut level.engine, &level.items, player, action);
                 level.mark_dirty();
@@ -895,10 +942,13 @@ impl World {
             | Action::DraftCell(_)
             | Action::ClearDraft
             | Action::Write
+            | Action::ToggleMode
+            | Action::NextChance
             | Action::Select(_)
             | Action::Compute(_)
             | Action::Launch
-            | Action::CancelOrder(_) => return,
+            | Action::CancelOrder(_)
+            | Action::ContinueOrder(_) => return,
             Action::TakeStack(key) | Action::TakeToInventory(key) => (ResourceKey(key), false),
             Action::TakeHalf(key) => (ResourceKey(key), true),
         };
@@ -1020,7 +1070,7 @@ impl GameInventories<'_> {
         }
         let target = *self.ports.get(&inventory)?;
         let level = self.host.level(self.host.dimension())?;
-        let handler = level.capability(self.host, &ITEMS, target.pos, Some(target.side))?;
+        let handler = level.capability(self.host, &ITEMS, target.pos, target.side)?;
         let size = handler.size(self.host);
         Some((handler, 0..size))
     }

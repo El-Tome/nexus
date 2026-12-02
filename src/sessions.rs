@@ -5,7 +5,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use mod_api::{ItemStack, ServerHost, Tag};
+use mod_api::{ServerHost, Tag};
 use nexus_engine::{DeviceId, Engine, OrderId, PlanId, PlanOutcome, PlanStatus, Pos, ResourceKey, StockCursor};
 
 use crate::crafting::{self, line_kind, plan_state};
@@ -27,8 +27,8 @@ struct Session {
     /// l'identité.
     sent: HashMap<ResourceKey, u128>,
     known: HashSet<ResourceKey>,
-    /// La grille de l'onglet programmes.
-    draft: Vec<Option<ItemStack>>,
+    /// Le brouillon de l'onglet programmes.
+    draft: crate::programs::Draft,
     /// Ce que son client sait fabriquer.
     craftable: Vec<ResourceKey>,
     /// L'onglet craft : l'objet choisi, le plan demandé et le dernier état envoyé.
@@ -55,7 +55,7 @@ impl Sessions {
             cursor: None,
             sent: HashMap::new(),
             known: HashSet::new(),
-            draft: crate::programs::empty_grid(),
+            draft: crate::programs::Draft::default(),
             craftable: Vec::new(),
             selected: None,
             plan: None,
@@ -66,8 +66,8 @@ impl Sessions {
         old
     }
 
-    /// La grille de programme de ce joueur, s'il a un terminal ouvert.
-    pub fn draft(&mut self, player: u128) -> Option<&mut Vec<Option<ItemStack>>> {
+    /// Le brouillon de programme de ce joueur, s'il a un terminal ouvert.
+    pub fn draft(&mut self, player: u128) -> Option<&mut crate::programs::Draft> {
         self.list.iter_mut().find(|session| session.player == player).map(|session| &mut session.draft)
     }
 
@@ -114,6 +114,13 @@ impl Sessions {
             Action::CancelOrder(order) => {
                 if engine.network_orders(device).contains(&OrderId(u64::from(order))) {
                     engine.cancel_order(OrderId(u64::from(order)));
+                }
+                session.status = None;
+                return;
+            }
+            Action::ContinueOrder(order) => {
+                if engine.network_orders(device).contains(&OrderId(u64::from(order))) {
+                    engine.continue_order(OrderId(u64::from(order)));
                 }
                 session.status = None;
                 return;

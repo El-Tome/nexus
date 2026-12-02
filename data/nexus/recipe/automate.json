@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "D": "minecraft:dropper",
+    "H": "minecraft:hopper",
+    "I": "minecraft:iron_ingot",
+    "K": "nexus:copper_cable_1",
+    "Q": "minecraft:quartz"
+  },
+  "pattern": [
+    "IHI",
+    "QKQ",
+    "IDI"
+  ],
+  "result": {
+    "id": "nexus:automate"
+  }
+}

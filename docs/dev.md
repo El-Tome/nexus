@@ -77,6 +77,11 @@ Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s
     - Dans Programmes, un clic avec un objet le copie dans la grille d'établi fantôme, sans le prendre ; main vide, le clic vide la case.
     - Le jeu donne la recette et ses restes (`recipe_for`). « Écrire » prend une clé vierge dans l'inventaire et y rend la clé écrite.
     - La grille vit dans la session du joueur, côté serveur (`src/programs.rs`) ; le client la reçoit par le paquet `nexus:program_update`.
+  - **Automate** (`nexus:automate`) : posé contre la machine d'un autre mod, il la regarde (propriété `facing`), comme un port son inventaire.
+    - Ses 9 clés sont des programmes de traitement.
+    - Il pousse les ingrédients d'un lot par la face de la machine qui le touche, et reprend les résultats par toutes ses cases (capacité sans face). Posé sur un four, il remplit l'entrée et vide la sortie ; le combustible reste à fournir.
+    - Le bouton « Vide : oui » n'envoie un lot que dans une machine vide.
+  - **Programmes de traitement** : onglet Programmes du PC, bouton « Machine ». La grille donne les ingrédients avec leurs quantités (un clic copie la pile portée, un clic droit ajoute un objet), les trois cases de droite les résultats, et le bouton de chance la probabilité (100, 75, 50, 25, 10, 5 ou 1 %).
   - **Atelier de test** du monde NexusTest, sur la plateforme de verre vers −31 100 −22 : une baie (serveur de calcul et disque dur), un onduleur créatif, un fabricateur avec les clés bûche → planches et planches → coffre, et un PC.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur), ou un **onduleur créatif** (`nexus:creative_ups`, onglet créatif) branché sur le réseau la garde pleine en permanence.
 - **Commandes** :
@@ -155,7 +160,13 @@ Porte : zéro duplication ni perte d'objet en fuzzing. Ordre de travail, du plus
    Vérifié en jeu : 4 bûches donnent 2 coffres en un peu plus de 6 s (fabricateur niveau 1). Casser le fabricateur fait tomber ses 2 clés, sans doublon. Une commande en cours reprend exactement où elle en était après un redémarrage : le niveau se sauvegarde dès qu'une commande avance (`TickReport::orders_changed`).
 3. **PC, onglet programmes** (fait) : écrire une recette d'établi sur une clé USB vierge. Les onglets prennent la place du titre ; l'écran écrit lui-même « Inventaire ». Vérifié en jeu : une bûche dans la grille donne « 4 planches », la clé écrite fait ses planches dans un fabricateur.
 4. **PC, onglets craft et état** (fait) : demander N objets, voir le plan ou les manques, confirmer ; suivre et annuler les commandes. Objets fabricables et filtre dans le stock. Vérifié en jeu : Ctrl + clic sur les coffres, quantité 2, plan « Prêt (19 Mo) » avec ses quatre lignes, commande lancée puis visible dans État ; une commande de 8 coffres annulée au bouton rend tout au stock (3 bûches déjà en planches).
-5. **Automate et crafts à probabilité** : programmes de traitement pour les machines d'autres mods.
+5. **Automate et crafts à probabilité** (fait ; spec 7.3 et 7.5) :
+   - Un lot d'automate emporte au plus 64 exécutions, et seulement si la machine prend tous les ingrédients.
+   - Il est fini quand tous les résultats sont repris, ou pour un craft à probabilité, quand les ingrédients sont consommés et que rien ne sort plus depuis 2 s.
+   - Le plan prévoit N ÷ p essais. Après les essais prévus, l'automate relance avec des ingrédients pris au stock, jusqu'à 3 × N ÷ p. Au-delà, la commande est « bloquée : malchance » tout de suite, et le bouton « > » de l'onglet État accorde autant d'essais que prévu au départ.
+   - Les lots d'automate sont sauvegardés tels quels : leurs ingrédients sont dans la machine. Un automate cassé laisse son lot dans la machine.
+   
+   Tests : `tests/automate.rs`, avec une machine simulée. Vérifié en jeu : 3 minerais de fer brut cuits par un four vanilla via l'automate, lingots livrés ; une clé « 2 or brut → 1 lingot, 50 % » écrite au PC.
 6. **Planificateur** : règles « quand … alors … ».
 7. **Port de sortie** : commander ce qui manque pour tenir un niveau.
 8. **Porte** : fuzzing de bout en bout et benchmark avec des commandes.

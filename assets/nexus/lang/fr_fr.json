@@ -108,5 +108,20 @@
   "nexus.order.no_room": "bloquée : stockage plein",
   "nexus.order.waiting": "bloquée : en attente",
   "nexus.order.cancel": "Annuler : tout revient au stock",
-  "nexus.order.remaining": "Crafts restants"
+  "nexus.order.remaining": "Crafts restants",
+  "block.nexus.automate": "Automate",
+  "nexus.automate.wait_on": "Vide : oui",
+  "nexus.automate.wait_off": "Vide : non",
+  "nexus.automate.wait_help": "Oui : n'envoie un lot que quand la machine est vide",
+  "nexus.program.machine": "Machine",
+  "nexus.program.crafting": "Établi",
+  "nexus.program.output": "Clic avec un objet : un résultat",
+  "nexus.program.mode_help": "Établi : une recette pour un fabricateur. Machine : un traitement pour un automate",
+  "nexus.program.chance_help": "La chance qu'un essai donne ses résultats",
+  "nexus.order.continue": "Continuer : autant d'essais que prévu au départ",
+  "nexus.order.no_automate": "bloquée : pas d'automate avec la clé",
+  "nexus.order.unlucky": "bloquée : malchance",
+  "nexus.key.craft": "Recette d'établi : un fabricateur",
+  "nexus.key.processing": "Traitement : un automate",
+  "nexus.key.chance": "Chance"
 }

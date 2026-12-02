@@ -128,41 +128,53 @@ impl PayloadCodec for PortUpdate {
     }
 }
 
-/// La grille de l'onglet programmes du terminal, et ce qu'elle fabrique.
+/// Le brouillon de l'onglet programmes du terminal, et ce qu'il fabrique.
 #[derive(Debug, Default)]
 pub struct ProgramUpdate {
-    /// Les 9 cases de la grille, en NBT réseau.
+    /// Les 9 cases de la grille, en NBT réseau, avec leurs quantités.
     pub grid: Vec<Option<Vec<u8>>>,
-    /// Le résultat de la recette, avec sa quantité.
-    pub result: Option<Vec<u8>>,
+    /// Les 3 résultats : ceux d'un traitement, ou la recette d'établi de la grille en premier.
+    pub outputs: Vec<Option<Vec<u8>>>,
     /// Ce qui vient de se passer (voir `programs::Notice`).
     pub notice: u8,
+    /// Un traitement pour un automate, et sa chance en pourcent.
+    pub processing: bool,
+    pub chance: u8,
+}
+
+fn encode_cells(out: &mut PayloadWriter, cells: &[Option<Vec<u8>>]) {
+    out.list(cells, MAX_CELLS, |out, cell| {
+        out.bool(cell.is_some());
+        if let Some(nbt) = cell {
+            out.bytes(nbt, MAX_NBT);
+        }
+    });
+}
+
+fn decode_cells(input: &mut PayloadReader<'_>) -> Result<Vec<Option<Vec<u8>>>, PayloadDecodeError> {
+    input.list(MAX_CELLS, |input| if input.bool()? { Ok(Some(input.bytes(MAX_NBT)?.to_vec())) } else { Ok(None) })
 }
 
 impl PayloadCodec for ProgramUpdate {
     fn encode(&self, out: &mut PayloadWriter) {
-        out.list(&self.grid, MAX_CELLS, |out, cell| {
-            out.bool(cell.is_some());
-            if let Some(nbt) = cell {
-                out.bytes(nbt, MAX_NBT);
-            }
-        });
-        out.bool(self.result.is_some());
-        if let Some(nbt) = &self.result {
-            out.bytes(nbt, MAX_NBT);
-        }
+        encode_cells(out, &self.grid);
+        encode_cells(out, &self.outputs);
         VarInt(i32::from(self.notice)).encode(out);
+        out.bool(self.processing);
+        VarInt(i32::from(self.chance)).encode(out);
     }
 
     fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
-        let grid = input.list(MAX_CELLS, |input| if input.bool()? { Ok(Some(input.bytes(MAX_NBT)?.to_vec())) } else { Ok(None) })?;
-        let result = if input.bool()? { Some(input.bytes(MAX_NBT)?.to_vec()) } else { None };
+        let grid = decode_cells(input)?;
+        let outputs = decode_cells(input)?;
         let notice = u8::try_from(VarInt::decode(input)?.0).unwrap_or(0);
-        Ok(ProgramUpdate { grid, result, notice })
+        let processing = input.bool()?;
+        let chance = u8::try_from(VarInt::decode(input)?.0).unwrap_or(100);
+        Ok(ProgramUpdate { grid, outputs, notice, processing, chance })
     }
 
     fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
-        payload_schema_leaf("nexus:program_update/1")
+        payload_schema_leaf("nexus:program_update/2")
     }
 }
 

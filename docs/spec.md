@@ -213,6 +213,9 @@ Une commande transforme une demande (« 64 processeurs ») en plan, réserve les
 - Pour obtenir N objets avec une probabilité p par essai, le plan prévoit **N ÷ p essais** (arrondi au supérieur) et réserve les ingrédients en conséquence. C'est un ordre de grandeur.
 - L'automate relance tant que N n'est pas atteint. Les ingrédients réservés en trop reviennent au réseau à la fin.
 - En cas de malchance, il continue au-delà de N ÷ p jusqu'à un **nombre d'essais max** (par défaut 3 × N ÷ p, réglable par programme). Au-delà, la commande passe en « bloqué : malchance » avec un bouton pour continuer.
+- Les essais en plus prennent leurs ingrédients au stock du réseau au moment de partir. « Continuer » accorde autant d'essais que prévu au départ.
+- Ce qu'un craft à probabilité donne en trop ne sert pas aux étapes suivantes du plan : rien ne le garantit. Il rejoint le stock à la fin.
+- La chance se choisit en écrivant le programme : 100, 75, 50, 25, 10, 5 ou 1 %. (Le nombre d'essais max n'est pas encore réglable par programme.)
 
 **7.4 Serveur de calcul**
 
@@ -229,6 +232,9 @@ Une commande transforme une demande (« 64 processeurs ») en plan, réserve les
 - **Fabricateur** : exécute les programmes de craft reçus du réseau, sans machine externe. Vitesse selon son niveau.
 - **Automate** : posé contre une machine d'un autre mod. Il envoie les ingrédients (face choisie par ingrédient), attend le résultat et le renvoie au réseau. Mode « attendre que la machine soit vide » pour les machines sensibles.
 - Un lot part entier ou pas du tout ; un automate ne garde jamais d'ingrédients en stock.
+- **Faces** : l'automate pousse les ingrédients par la face de la machine qui le touche, et reprend les résultats par toutes ses cases. (Une face par ingrédient viendra plus tard ; d'ici là, un four reçoit son combustible autrement.)
+- Un lot d'automate compte au plus 64 exécutions. Il est fini quand tous ses résultats sont repris ; pour un craft à probabilité, quand ses ingrédients sont consommés et que rien ne sort plus depuis 2 secondes.
+- Un automate cassé laisse son lot dans la machine : on y reprend les ingrédients. La commande attend alors des intermédiaires qui ne viendront plus, et peut être annulée.
 
 **7.6 Erreurs et annulation**
 

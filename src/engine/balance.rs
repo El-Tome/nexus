@@ -137,6 +137,7 @@ pub struct Balance {
     /// Fabricateurs, niveaux 1 à 3 : vitesse en crafts par seconde.
     pub fabricator_machines: [Machine; 3],
     pub fabricator_power: Power,
+    pub automate_power: Power,
     /// Processeurs, dans l'ordre de [`Processor::ALL`].
     pub processors: [ProcessorTier; 6],
     /// Barrettes de RAM, en Mo (1 objet = 1 Mo), dans l'ordre de [`RamStick::ALL`].
@@ -182,6 +183,7 @@ impl Balance {
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => self.port_power,
             DeviceKind::Switch(_) => self.switch_power,
             DeviceKind::Fabricator(_) => self.fabricator_power,
+            DeviceKind::Automate => self.automate_power,
         }
     }
 
@@ -194,6 +196,8 @@ impl Balance {
             DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::CreativeUps | DeviceKind::Switch(_) => None,
             DeviceKind::ImportPort(tier) | DeviceKind::ExportPort(tier) => Some(self.port_machines[tier.index()]),
             DeviceKind::Fabricator(tier) => Some(self.fabricator_machines[tier.index()]),
+            // L'automate ne déplace pas d'objets sur le réseau : il sert une machine voisine.
+            DeviceKind::Automate => None,
         }
     }
 
@@ -208,7 +212,8 @@ impl Balance {
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
             | DeviceKind::Switch(_)
-            | DeviceKind::Fabricator(_) => false,
+            | DeviceKind::Fabricator(_)
+            | DeviceKind::Automate => false,
         }
     }
 
@@ -223,7 +228,8 @@ impl Balance {
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
             | DeviceKind::Switch(_)
-            | DeviceKind::Fabricator(_) => 0,
+            | DeviceKind::Fabricator(_)
+            | DeviceKind::Automate => 0,
         }
     }
 
@@ -237,7 +243,8 @@ impl Balance {
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
             | DeviceKind::Switch(_)
-            | DeviceKind::Fabricator(_) => 0,
+            | DeviceKind::Fabricator(_)
+            | DeviceKind::Automate => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -287,6 +294,7 @@ impl Default for Balance {
                 Machine { bandwidth: 32, speed: 16 },
             ],
             fabricator_power: Power { idle: 0, active: 16 },
+            automate_power: Power { idle: 0, active: 2 },
             processors: [
                 ProcessorTier { cores: 2, lots_per_second: 1 },
                 ProcessorTier { cores: 4, lots_per_second: 2 },

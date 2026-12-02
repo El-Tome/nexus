@@ -22,6 +22,7 @@
     "nexus:bundle",
     "nexus:fabricator_1",
     "nexus:fabricator_2",
-    "nexus:fabricator_3"
+    "nexus:fabricator_3",
+    "nexus:automate"
   ]
 }

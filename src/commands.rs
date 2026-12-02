@@ -166,6 +166,8 @@ fn stall_text(stall: Stall) -> &'static str {
         Stall::Unpowered => "bloquée : sans énergie",
         Stall::NoRoom => "bloquée : stockage plein",
         Stall::Waiting => "bloquée : en attente",
+        Stall::NoAutomate => "bloquée : pas d'automate avec la clé",
+        Stall::Unlucky => "bloquée : malchance",
     }
 }
 
@@ -335,6 +337,7 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                         format!("Switch {} ports ({} Mo/s interne)", switch.ports, switch.bandwidth)
                     }
                     nexus_engine::DeviceKind::Fabricator(tier) => format!("Fabricateur {}", tier.number()),
+                    nexus_engine::DeviceKind::Automate => "Automate".to_owned(),
                 };
                 if let Some(port) = device.port() {
                     let cells: Vec<String> = port

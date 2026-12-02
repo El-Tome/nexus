@@ -7,8 +7,8 @@
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Host, Tag};
 use nexus_engine::{
     CableKind, DeviceId, DeviceKind, EngineState, FilterRule, MatchMode, Medium, MediumFamily, NetworkId, OrderId,
-    Part, PortFilter, Pos, Processor, Program, ProgramKind, RamStick, ResourceKey, SavedDevice, SavedMedium,
-    SavedOrder, SavedPort, ServerKind, Side, Tier,
+    Part, PortFilter, Pos, Processor, Program, ProgramKind, RamStick, ResourceKey, SavedDevice, SavedMachineLot,
+    SavedMedium, SavedOrder, SavedPort, SavedStep, ServerKind, Side, Tier, CERTAIN,
 };
 
 use crate::items::ItemTable;
@@ -108,6 +108,8 @@ pub struct ProgramRecord {
     pub priority: i32,
     pub inputs: Vec<(Compound, u128)>,
     pub outputs: Vec<(Compound, u128)>,
+    /// La chance d'un traitement, en millionièmes.
+    pub chance: u32,
 }
 
 impl ProgramRecord {
@@ -117,14 +119,38 @@ impl ProgramRecord {
             priority: program.priority(),
             inputs: identities(items, program.inputs()),
             outputs: identities(items, program.outputs()),
+            chance: program.chance(),
         }
     }
 
     pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> Option<Program> {
         let inputs = keys(host, items, self.inputs);
         let outputs = keys(host, items, self.outputs);
-        Program::new(self.kind, inputs, outputs).map(|program| program.with_priority(self.priority))
+        Program::new(self.kind, inputs, outputs).map(|program| program.with_priority(self.priority).with_chance(self.chance))
     }
+}
+
+/// Une étape de commande, son programme par ses identités.
+#[derive(Clone, Debug)]
+pub struct StepRecord {
+    pub program: ProgramRecord,
+    pub waiting: u128,
+    pub needed: u128,
+    pub made: u128,
+    pub tries: u128,
+    pub planned: u128,
+    pub extra: u128,
+}
+
+/// Un lot d'automate dehors, ses objets par leur identité.
+#[derive(Clone, Debug)]
+pub struct MachineLotRecord {
+    pub step: usize,
+    pub automate: u64,
+    pub size: u128,
+    pub pushed: Vec<(Compound, u128)>,
+    pub outputs: Vec<(Compound, u128)>,
+    pub expected: Vec<(Compound, u128)>,
 }
 
 /// Une commande, ses objets par leur identité.
@@ -136,8 +162,9 @@ pub struct OrderRecord {
     pub server: usize,
     pub ram: u128,
     pub held: Vec<(Compound, u128)>,
-    pub steps: Vec<(ProgramRecord, u128)>,
+    pub steps: Vec<StepRecord>,
     pub cancelled: bool,
+    pub machine_lots: Vec<MachineLotRecord>,
 }
 
 #[derive(Clone, Debug)]
@@ -153,8 +180,10 @@ pub struct DeviceRecord {
     pub port: Option<PortRecord>,
     /// Les pièces des serveurs de calcul d'une baie.
     pub parts: Vec<Option<Part>>,
-    /// Les programmes des clés d'un fabricateur.
+    /// Les programmes des clés d'un fabricateur ou d'un automate.
     pub programs: Vec<Option<ProgramRecord>>,
+    /// Le côté de la machine d'un automate et son mode « attendre qu'elle soit vide ».
+    pub automate: Option<(Side, bool)>,
 }
 
 /// Le côté et le filtre d'un port, ses objets par leur identité.
@@ -235,6 +264,7 @@ impl SavedLevel {
                     port: device.port.as_ref().map(|port| PortRecord::of(port, items)),
                     parts: device.parts.clone(),
                     programs: device.programs.iter().map(|program| program.as_ref().map(|p| ProgramRecord::of(p, items))).collect(),
+                    automate: device.automate,
                 })
                 .collect(),
             next_device: state.next_device,
@@ -250,8 +280,32 @@ impl SavedLevel {
                     server: order.server,
                     ram: order.ram,
                     held: identities(items, &order.held),
-                    steps: order.steps.iter().map(|(program, waiting)| (ProgramRecord::of(program, items), *waiting)).collect(),
+                    steps: order
+                        .steps
+                        .iter()
+                        .map(|step| StepRecord {
+                            program: ProgramRecord::of(&step.program, items),
+                            waiting: step.waiting,
+                            needed: step.needed,
+                            made: step.made,
+                            tries: step.tries,
+                            planned: step.planned,
+                            extra: step.extra,
+                        })
+                        .collect(),
                     cancelled: order.cancelled,
+                    machine_lots: order
+                        .machine_lots
+                        .iter()
+                        .map(|lot| MachineLotRecord {
+                            step: lot.step,
+                            automate: lot.automate.0,
+                            size: lot.size,
+                            pushed: identities(items, &lot.pushed),
+                            outputs: identities(items, &lot.outputs),
+                            expected: identities(items, &lot.expected),
+                        })
+                        .collect(),
                 })
                 .collect(),
         }
@@ -277,6 +331,7 @@ impl SavedLevel {
                 port: device.port.map(|port| port.restore(host, items)),
                 parts: device.parts,
                 programs: device.programs.into_iter().map(|record| record.and_then(|record| record.restore(host, items))).collect(),
+                automate: device.automate,
             })
             .collect();
         let orders = self
@@ -291,8 +346,34 @@ impl SavedLevel {
                 held: keys(host, items, order.held),
                 // Un programme illisible ne peut plus tourner : ses ingrédients restent dans la
                 // RAM et reviennent au réseau à la livraison.
-                steps: order.steps.into_iter().filter_map(|(record, waiting)| Some((record.restore(host, items)?, waiting))).collect(),
+                steps: order
+                    .steps
+                    .into_iter()
+                    .filter_map(|step| {
+                        Some(SavedStep {
+                            program: step.program.restore(host, items)?,
+                            waiting: step.waiting,
+                            needed: step.needed,
+                            made: step.made,
+                            tries: step.tries,
+                            planned: step.planned,
+                            extra: step.extra,
+                        })
+                    })
+                    .collect(),
                 cancelled: order.cancelled,
+                machine_lots: order
+                    .machine_lots
+                    .into_iter()
+                    .map(|lot| SavedMachineLot {
+                        step: lot.step,
+                        automate: DeviceId(lot.automate),
+                        size: lot.size,
+                        pushed: keys(host, items, lot.pushed),
+                        outputs: keys(host, items, lot.outputs),
+                        expected: keys(host, items, lot.expected),
+                    })
+                    .collect(),
             })
             .collect();
         let state = EngineState {
@@ -379,6 +460,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::ExportPort(tier) => 20 + i32::from(tier.number()),
         DeviceKind::Switch(tier) => 30 + i32::from(tier.number()),
         DeviceKind::Fabricator(tier) => 40 + i32::from(tier.number()),
+        DeviceKind::Automate => 50,
     }
 }
 
@@ -393,6 +475,7 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         21..=23 => Ok(DeviceKind::ExportPort(tier_of(code - 20)?)),
         31..=33 => Ok(DeviceKind::Switch(tier_of(code - 30)?)),
         41..=43 => Ok(DeviceKind::Fabricator(tier_of(code - 40)?)),
+        50 => Ok(DeviceKind::Automate),
         _ => Err(AttachmentError::Decode),
     }
 }
@@ -586,13 +669,17 @@ pub fn encode_program(program: &ProgramRecord) -> Compound {
         ProgramKind::Craft => 0,
         ProgramKind::Processing => 1,
     };
-    [
+    let mut program_tag: Compound = [
         ("kind".into(), Tag::Int(kind)),
         ("priority".into(), Tag::Int(program.priority)),
         ("inputs".into(), encode_amounts(&program.inputs)),
         ("outputs".into(), encode_amounts(&program.outputs)),
     ]
-    .into()
+    .into();
+    if program.chance < CERTAIN {
+        program_tag.insert("chance".into(), Tag::Int(program.chance as i32));
+    }
+    program_tag
 }
 
 pub fn decode_program(compound: &Compound) -> Result<ProgramRecord, AttachmentError> {
@@ -606,6 +693,10 @@ pub fn decode_program(compound: &Compound) -> Result<ProgramRecord, AttachmentEr
         priority: int(compound, "priority")?,
         inputs: decode_amounts(compound, "inputs")?,
         outputs: decode_amounts(compound, "outputs")?,
+        chance: match compound.get(&"chance".into()) {
+            Some(Tag::Int(chance)) => u32::try_from(*chance).unwrap_or(CERTAIN),
+            _ => CERTAIN,
+        },
     })
 }
 
@@ -613,7 +704,37 @@ fn encode_order(order: &OrderRecord) -> Compound {
     let steps = order
         .steps
         .iter()
-        .map(|(program, waiting)| Tag::Compound([("program".into(), Tag::Compound(encode_program(program))), ("waiting".into(), u128_tag(*waiting))].into()))
+        .map(|step| {
+            Tag::Compound(
+                [
+                    ("program".into(), Tag::Compound(encode_program(&step.program))),
+                    ("waiting".into(), u128_tag(step.waiting)),
+                    ("needed".into(), u128_tag(step.needed)),
+                    ("made".into(), u128_tag(step.made)),
+                    ("tries".into(), u128_tag(step.tries)),
+                    ("planned".into(), u128_tag(step.planned)),
+                    ("extra".into(), u128_tag(step.extra)),
+                ]
+                .into(),
+            )
+        })
+        .collect();
+    let lots = order
+        .machine_lots
+        .iter()
+        .map(|lot| {
+            Tag::Compound(
+                [
+                    ("step".into(), Tag::Int(lot.step as i32)),
+                    ("automate".into(), Tag::Long(lot.automate as i64)),
+                    ("size".into(), u128_tag(lot.size)),
+                    ("pushed".into(), encode_amounts(&lot.pushed)),
+                    ("outputs".into(), encode_amounts(&lot.outputs)),
+                    ("expected".into(), encode_amounts(&lot.expected)),
+                ]
+                .into(),
+            )
+        })
         .collect();
     [
         ("id".into(), Tag::Long(order.id as i64)),
@@ -624,9 +745,15 @@ fn encode_order(order: &OrderRecord) -> Compound {
         ("ram".into(), u128_tag(order.ram)),
         ("held".into(), encode_amounts(&order.held)),
         ("steps".into(), Tag::List(steps)),
+        ("machine_lots".into(), Tag::List(lots)),
         ("cancelled".into(), Tag::Byte(i8::from(order.cancelled))),
     ]
     .into()
+}
+
+/// Une quantité, ou celle-ci si elle manque (une étape écrite avant les crafts à probabilité).
+fn u128_or(compound: &Compound, key: &str, fallback: u128) -> Result<u128, AttachmentError> {
+    compound.get(&key.into()).map_or(Ok(fallback), tag_u128)
 }
 
 fn decode_order(compound: &Compound) -> Result<OrderRecord, AttachmentError> {
@@ -634,7 +761,31 @@ fn decode_order(compound: &Compound) -> Result<OrderRecord, AttachmentError> {
         .iter()
         .map(|step| {
             let step = compound_of(step)?;
-            Ok((decode_program(compound_of(get(step, "program")?)?)?, tag_u128(get(step, "waiting")?)?))
+            let program = decode_program(compound_of(get(step, "program")?)?)?;
+            let waiting = tag_u128(get(step, "waiting")?)?;
+            Ok(StepRecord {
+                program,
+                waiting,
+                needed: u128_or(step, "needed", 0)?,
+                made: u128_or(step, "made", 0)?,
+                tries: u128_or(step, "tries", 0)?,
+                planned: u128_or(step, "planned", waiting)?,
+                extra: u128_or(step, "extra", 0)?,
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    let machine_lots = list(compound, "machine_lots")?
+        .iter()
+        .map(|lot| {
+            let lot = compound_of(lot)?;
+            Ok(MachineLotRecord {
+                step: usize::try_from(int(lot, "step")?).map_err(|_| AttachmentError::Decode)?,
+                automate: long(lot, "automate")? as u64,
+                size: tag_u128(get(lot, "size")?)?,
+                pushed: decode_amounts(lot, "pushed")?,
+                outputs: decode_amounts(lot, "outputs")?,
+                expected: decode_amounts(lot, "expected")?,
+            })
         })
         .collect::<Result<_, _>>()?;
     Ok(OrderRecord {
@@ -646,6 +797,7 @@ fn decode_order(compound: &Compound) -> Result<OrderRecord, AttachmentError> {
         held: decode_amounts(compound, "held")?,
         steps,
         cancelled: matches!(compound.get(&"cancelled".into()), Some(Tag::Byte(1))),
+        machine_lots,
     })
 }
 
@@ -705,6 +857,10 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
             }
             if device.parts.iter().any(Option::is_some) {
                 entry.insert("parts".into(), encode_parts(&device.parts));
+            }
+            if let Some((face, wait_empty)) = device.automate {
+                let automate: Compound = [("face".into(), Tag::Int(face.index() as i32)), ("wait".into(), Tag::Byte(i8::from(wait_empty)))].into();
+                entry.insert("automate".into(), Tag::Compound(automate));
             }
             if device.programs.iter().any(Option::is_some) {
                 let programs = device
@@ -797,6 +953,14 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
                         if program.is_empty() { Ok(None) } else { decode_program(program).map(Some) }
                     })
                     .collect::<Result<_, _>>()?,
+                automate: match entry.get(&"automate".into()) {
+                    Some(automate) => {
+                        let automate = compound_of(automate)?;
+                        let face = usize::try_from(int(automate, "face")?).ok().and_then(|i| Side::ALL.get(i).copied()).ok_or(AttachmentError::Decode)?;
+                        Some((face, matches!(automate.get(&"wait".into()), Some(Tag::Byte(1)))))
+                    }
+                    None => None,
+                },
             })
         })
         .collect::<Result<_, _>>()?;

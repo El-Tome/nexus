@@ -108,5 +108,20 @@
   "nexus.order.no_room": "stalled: storage full",
   "nexus.order.waiting": "stalled: waiting",
   "nexus.order.cancel": "Cancel: everything goes back to stock",
-  "nexus.order.remaining": "Crafts left"
+  "nexus.order.remaining": "Crafts left",
+  "block.nexus.automate": "Automaton",
+  "nexus.automate.wait_on": "Empty: yes",
+  "nexus.automate.wait_off": "Empty: no",
+  "nexus.automate.wait_help": "Yes: only sends a batch when the machine is empty",
+  "nexus.program.machine": "Machine",
+  "nexus.program.crafting": "Crafting",
+  "nexus.program.output": "Click with an item: an output",
+  "nexus.program.mode_help": "Crafting: a recipe for a fabricator. Machine: a process for an automaton",
+  "nexus.program.chance_help": "The chance a try gives its outputs",
+  "nexus.order.continue": "Continue: as many tries as first planned",
+  "nexus.order.no_automate": "stalled: no automaton with the key",
+  "nexus.order.unlucky": "stalled: bad luck",
+  "nexus.key.craft": "Crafting recipe: a fabricator",
+  "nexus.key.processing": "Process: an automaton",
+  "nexus.key.chance": "Chance"
 }

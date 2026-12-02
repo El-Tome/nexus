@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::balance::{Balance, Tier};
 use crate::craft::{Part, Program};
-use crate::engine::{Device, Engine, Order, OrderId, OrderState, CREATIVE_ENERGY};
+use crate::engine::{Device, Engine, Order, OrderId, OrderState, OrderStep, SavedMachineLot, CREATIVE_ENERGY};
 use crate::medium::{Medium, MediumFamily, ServerKind};
 use crate::port::{PortFilter, Side};
 use crate::resource::ResourceKey;
@@ -38,9 +38,23 @@ pub struct SavedOrder {
     pub ram: u128,
     /// Ce que sa RAM garde.
     pub held: Vec<(ResourceKey, u128)>,
-    /// Chaque programme et ses exécutions pas encore faites.
-    pub steps: Vec<(Program, u128)>,
+    pub steps: Vec<SavedStep>,
     pub cancelled: bool,
+    /// Ses lots d'automate encore dehors : leurs ingrédients sont dans la machine.
+    pub machine_lots: Vec<SavedMachineLot>,
+}
+
+/// Une étape de commande sauvegardée : son programme, ses exécutions pas encore envoyées, et
+/// pour un craft à probabilité, ce qu'elle doit obtenir, ce qu'elle a obtenu et ses essais.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SavedStep {
+    pub program: Program,
+    pub waiting: u128,
+    pub needed: u128,
+    pub made: u128,
+    pub tries: u128,
+    pub planned: u128,
+    pub extra: u128,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,8 +72,10 @@ pub struct SavedDevice {
     pub port: Option<SavedPort>,
     /// Les pièces des serveurs de calcul d'une baie, à leur place.
     pub parts: Vec<Option<Part>>,
-    /// Les programmes des clés USB d'un fabricateur.
+    /// Les programmes des clés USB d'un fabricateur ou d'un automate.
     pub programs: Vec<Option<Program>>,
+    /// Le côté où est la machine d'un automate, et son mode « attendre qu'elle soit vide ».
+    pub automate: Option<(Side, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -125,6 +141,7 @@ impl Engine {
                     port: device.port().map(|port| SavedPort { face: port.face(), filter: port.filter().clone() }),
                     parts: device.parts().to_vec(),
                     programs: device.programs().to_vec(),
+                    automate: device.automate().map(|config| (config.face, config.wait_empty)),
                 })
                 .collect(),
             next_device,
@@ -132,7 +149,7 @@ impl Engine {
             orders: self
                 .saved_orders()
                 .into_iter()
-                .map(|(id, order)| {
+                .map(|(id, order, machine_lots)| {
                     let (rack, server) = order.server();
                     SavedOrder {
                         id,
@@ -141,8 +158,21 @@ impl Engine {
                         server,
                         ram: order.ram(),
                         held: order.held().collect(),
-                        steps: order.steps().iter().map(|step| (step.program.clone(), step.waiting)).collect(),
+                        steps: order
+                            .steps()
+                            .iter()
+                            .map(|step| SavedStep {
+                                program: step.program.clone(),
+                                waiting: step.waiting,
+                                needed: step.needed,
+                                made: step.made,
+                                tries: step.tries,
+                                planned: step.planned,
+                                extra: step.extra,
+                            })
+                            .collect(),
                         cancelled: order.state() == OrderState::Cancelled,
+                        machine_lots,
                     }
                 })
                 .collect(),
@@ -198,6 +228,10 @@ impl Engine {
             if let Some(port) = saved.port {
                 device = device.with_port(port.face, port.filter);
             }
+            let device = match saved.automate {
+                Some((face, wait_empty)) => device.with_automate(face, wait_empty),
+                None => device,
+            };
             let (device, extra_parts, extra_programs) = device.with_craft(saved.parts, saved.programs);
             if !extra_parts.is_empty() || !extra_programs.is_empty() {
                 return Err(StateError::TooManyParts(saved.id, extra_parts, extra_programs));
@@ -219,8 +253,22 @@ impl Engine {
         let mut engine = Engine::restored(balance, cables, devices, occupied, next_device.max(1), next_network);
         for order in state.orders {
             let held: BTreeMap<ResourceKey, u128> = order.held.into_iter().filter(|(_, amount)| *amount > 0).collect();
-            let restored = Order::restored(order.target, order.rack, order.server, order.ram, held, order.steps, order.cancelled, 0);
-            engine.restore_order(order.id, restored);
+            let steps = order
+                .steps
+                .into_iter()
+                .map(|step| OrderStep {
+                    program: step.program,
+                    waiting: step.waiting,
+                    running: 0,
+                    needed: step.needed,
+                    made: step.made,
+                    tries: step.tries,
+                    planned: step.planned,
+                    extra: step.extra,
+                })
+                .collect();
+            let restored = Order::restored(order.target, order.rack, order.server, order.ram, held, steps, order.cancelled, 0);
+            engine.restore_order(order.id, restored, order.machine_lots);
         }
         Ok(engine)
     }

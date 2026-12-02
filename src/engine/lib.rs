@@ -26,16 +26,16 @@ pub use balance::{Balance, KO_PER_MO, Machine, ProcessorTier, SwitchTier, TICKS_
 pub use config::{Entry, Parsed, Value, parse_json, parse_toml};
 pub use craft::{
     COMPUTE_PARTS, COMPUTE_PROCESSORS, COMPUTE_RAM, Part, Plan, PlanBudget, PlanOutcome, Processor, Program, ProgramKind,
-    RamStick, Step, plan,
+    RamStick, Step, plan, CERTAIN, MAX_TRIES_FACTOR,
 };
 pub use engine::{
     Bandwidth, Blocked, CREATIVE_ENERGY, Crafted, Device, Direction, Engine, ExternalId, Externals, FABRICATOR_PROGRAMS,
     LaunchError, Order, OrderId, OrderState, OrderStep, PlaceError, PlanId, PlanStatus, RemovedDevice, RemovedServer,
-    Slot, Stall, StockCursor, TickReport, Transfer, TransferId,
+    SavedMachineLot, Slot, Stall, StockCursor, TickReport, Transfer, TransferId, AutomateConfig,
 };
 pub use medium::{Medium, MediumFamily, ServerKind, SERVER_SLOT_MEDIA};
 pub use port::{FilterRule, MatchMode, Port, PortFilter, Side, FILTER_CELLS};
 pub use resource::{Interner, ResourceKey};
-pub use state::{EngineState, SavedDevice, SavedMedium, SavedOrder, SavedPort, StateError};
+pub use state::{EngineState, SavedDevice, SavedMedium, SavedOrder, SavedPort, SavedStep, StateError};
 pub use topology::{BundleView, CableKind, DeviceId, DeviceKind, Network, NetworkId, Node, Pos, Topology};
 pub use worker::{Compute, WorkerTimes};
