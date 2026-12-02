@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::balance::{Balance, Tier};
 use crate::craft::{Part, Program};
-use crate::engine::{Device, Engine, Order, OrderId, OrderState, OrderStep, SavedMachineLot, CREATIVE_ENERGY};
+use crate::engine::{Device, Engine, Order, OrderId, OrderState, OrderStep, Rule, SavedMachineLot, CREATIVE_ENERGY};
 use crate::medium::{Medium, MediumFamily, ServerKind};
 use crate::port::{PortFilter, Side};
 use crate::resource::ResourceKey;
@@ -76,6 +76,8 @@ pub struct SavedDevice {
     pub programs: Vec<Option<Program>>,
     /// Le côté où est la machine d'un automate, et son mode « attendre qu'elle soit vide ».
     pub automate: Option<(Side, bool)>,
+    /// Les règles d'un planificateur.
+    pub rules: Vec<Rule>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,6 +144,7 @@ impl Engine {
                     parts: device.parts().to_vec(),
                     programs: device.programs().to_vec(),
                     automate: device.automate().map(|config| (config.face, config.wait_empty)),
+                    rules: self.scheduler(id).map(|scheduler| scheduler.rules().to_vec()).unwrap_or_default(),
                 })
                 .collect(),
             next_device,
@@ -190,6 +193,7 @@ impl Engine {
         let mut devices = BTreeMap::new();
         let mut occupied = HashMap::new();
         let mut next_device = state.next_device;
+        let mut rules: Vec<(DeviceId, Vec<Rule>)> = Vec::new();
         for saved in state.devices {
             if !taken.insert(saved.pos) {
                 return Err(StateError::Overlap(saved.pos));
@@ -236,6 +240,9 @@ impl Engine {
             if !extra_parts.is_empty() || !extra_programs.is_empty() {
                 return Err(StateError::TooManyParts(saved.id, extra_parts, extra_programs));
             }
+            if !saved.rules.is_empty() {
+                rules.push((saved.id, saved.rules));
+            }
             devices.insert(saved.id, device);
         }
         for order in &state.orders {
@@ -251,6 +258,9 @@ impl Engine {
         let used_networks = devices.values().filter_map(Device::network_id).map(|id| id.0 + 1).max();
         let next_network = state.next_network.max(used_networks.unwrap_or(1));
         let mut engine = Engine::restored(balance, cables, devices, occupied, next_device.max(1), next_network);
+        for (id, rules) in rules {
+            engine.restore_rules(id, rules);
+        }
         for order in state.orders {
             let held: BTreeMap<ResourceKey, u128> = order.held.into_iter().filter(|(_, amount)| *amount > 0).collect();
             let steps = order

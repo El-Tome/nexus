@@ -13,6 +13,7 @@ use mod_api::{
 };
 
 use crate::port::PortClient;
+use crate::scheduler::SchedulerClient;
 use crate::terminal_client::TerminalClient;
 
 /// Types ou quantités au plus par paquet : un gros stock part en plusieurs paquets.
@@ -279,6 +280,60 @@ impl PayloadCodec for StatusUpdate {
     }
 }
 
+/// Une règle de planificateur, pour son écran.
+#[derive(Debug, Default)]
+pub struct RuleLine {
+    pub trigger: u8,
+    pub value: u64,
+    pub item: Option<Vec<u8>>,
+    pub action: u8,
+    pub amount: u64,
+}
+
+/// Les règles d'un planificateur.
+#[derive(Debug, Default)]
+pub struct SchedulerUpdate {
+    pub rules: Vec<RuleLine>,
+}
+
+impl PayloadCodec for SchedulerUpdate {
+    fn encode(&self, out: &mut PayloadWriter) {
+        out.list(&self.rules, MAX_CELLS, |out, rule| {
+            VarInt(i32::from(rule.trigger)).encode(out);
+            VarLong(i64::try_from(rule.value).unwrap_or(i64::MAX)).encode(out);
+            out.bool(rule.item.is_some());
+            if let Some(nbt) = &rule.item {
+                out.bytes(nbt, MAX_NBT);
+            }
+            VarInt(i32::from(rule.action)).encode(out);
+            VarLong(i64::try_from(rule.amount).unwrap_or(i64::MAX)).encode(out);
+        });
+    }
+
+    fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
+        let rules = input.list(MAX_CELLS, |input| {
+            let trigger = u8::try_from(VarInt::decode(input)?.0).unwrap_or(0);
+            let value = VarLong::decode(input)?.0.max(0) as u64;
+            let item = if input.bool()? { Some(input.bytes(MAX_NBT)?.to_vec()) } else { None };
+            let action = u8::try_from(VarInt::decode(input)?.0).unwrap_or(0);
+            let amount = VarLong::decode(input)?.0.max(0) as u64;
+            Ok(RuleLine { trigger, value, item, action, amount })
+        })?;
+        Ok(SchedulerUpdate { rules })
+    }
+
+    fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
+        payload_schema_leaf("nexus:scheduler_update/1")
+    }
+}
+
+static SCHEDULER: OnceLock<ToClient<SchedulerUpdate>> = OnceLock::new();
+
+/// Le canal des règles vers l'écran d'un planificateur, une fois enregistré.
+pub fn scheduler() -> Option<&'static ToClient<SchedulerUpdate>> {
+    SCHEDULER.get()
+}
+
 static CRAFT: OnceLock<ToClient<CraftUpdate>> = OnceLock::new();
 
 /// Le canal de l'onglet craft, une fois enregistré.
@@ -314,9 +369,16 @@ pub fn terminal() -> Option<&'static ToClient<TerminalUpdate>> {
     TERMINAL.get()
 }
 
-pub fn register(r: &mut dyn Registrar, client: Arc<TerminalClient>, port_client: Arc<PortClient>) {
+pub fn register(r: &mut dyn Registrar, client: Arc<TerminalClient>, port_client: Arc<PortClient>, scheduler_client: Arc<SchedulerClient>) {
     let mut payloads = r.payload_handlers();
     let mut view = payloads.registrar("1");
+    let token = view.play_to_client_typed::<SchedulerUpdate>(PayloadId("nexus:scheduler_update".into()), move |update, cx| {
+        if let Ok(host) = cx.client_host() {
+            scheduler_client.apply(host, update);
+        }
+        Ok(())
+    });
+    let _ = SCHEDULER.set(token);
     let craft_client = client.clone();
     let token = view.play_to_client_typed::<CraftUpdate>(PayloadId("nexus:craft_update".into()), move |update, cx| {
         if let Ok(host) = cx.client_host() {

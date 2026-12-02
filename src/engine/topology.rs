@@ -70,6 +70,8 @@ pub enum DeviceKind {
     /// Automate (spec 7.5) : posé contre la machine d'un autre mod, il y pousse les ingrédients
     /// des programmes de traitement de ses clés et en reprend les résultats.
     Automate,
+    /// Planificateur (spec 9.2) : des règles « quand … alors … ».
+    Scheduler,
 }
 
 impl DeviceKind {
@@ -88,7 +90,8 @@ impl DeviceKind {
             | DeviceKind::ImportPort(_)
             | DeviceKind::ExportPort(_)
             | DeviceKind::Fabricator(_)
-            | DeviceKind::Automate => false,
+            | DeviceKind::Automate
+            | DeviceKind::Scheduler => false,
         }
     }
 
@@ -103,7 +106,8 @@ impl DeviceKind {
             | DeviceKind::ExportPort(_)
             | DeviceKind::Switch(_)
             | DeviceKind::Fabricator(_)
-            | DeviceKind::Automate => None,
+            | DeviceKind::Automate
+            | DeviceKind::Scheduler => None,
         }
     }
 
@@ -116,7 +120,8 @@ impl DeviceKind {
             | DeviceKind::Rack
             | DeviceKind::LargeRack
             | DeviceKind::CreativeUps
-            | DeviceKind::Switch(_) => 3,
+            | DeviceKind::Switch(_)
+            | DeviceKind::Scheduler => 3,
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
             DeviceKind::Fabricator(_) | DeviceKind::Automate => 1,
         }

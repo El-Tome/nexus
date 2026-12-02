@@ -138,6 +138,7 @@ const SECTIONS: &[(&str, &str)] = &[
         "Fabricateurs : bande passante prise quand ils travaillent (Mo/s) et vitesse en crafts par\n# seconde, par niveau, puis leur consommation.",
     ),
     ("automate", "Automates : consommation en veille et au travail (FE par tick)."),
+    ("scheduler", "Planificateur : consommation en FE par tick."),
     ("processor", "Processeurs des serveurs de calcul : cœurs, et lots qu'un cœur envoie par seconde."),
     ("ram", "Barrettes de RAM : capacité en Mo (1 objet en cours de commande = 1 Mo)."),
     ("order", "Commandes : secondes sans progrès avant qu'une commande passe en « bloqué »."),
@@ -201,6 +202,7 @@ impl Balance {
             fabricator_machines,
             fabricator_power,
             automate_power,
+            scheduler_power,
             processors,
             ram,
             order_stall_seconds,
@@ -241,6 +243,7 @@ impl Balance {
         }
         fields.extend(power("fabricator", fabricator_power));
         fields.extend(power("automate", automate_power));
+        fields.extend(power("scheduler", scheduler_power));
         for (processor, tier) in Processor::ALL.into_iter().zip(processors) {
             let prefix = format!("processor.{}", processor_key(processor));
             fields.push(field(format!("{prefix}.cores"), Number::U32(&mut tier.cores), 1));

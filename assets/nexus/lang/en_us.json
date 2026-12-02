@@ -123,5 +123,10 @@
   "nexus.order.unlucky": "stalled: bad luck",
   "nexus.key.craft": "Crafting recipe: a fabricator",
   "nexus.key.processing": "Process: an automaton",
-  "nexus.key.chance": "Chance"
+  "nexus.key.chance": "Chance",
+  "block.nexus.scheduler": "Scheduler",
+  "nexus.scheduler.trigger": "When: - off, < below, > above, T every N s, R redstone",
+  "nexus.scheduler.item": "Click with an item: the rule's item",
+  "nexus.scheduler.value": "Left +1, right −1; Shift ×64, Ctrl ×1000",
+  "nexus.scheduler.action": "Then: Sig emits a redstone signal, Cmd orders the amount"
 }

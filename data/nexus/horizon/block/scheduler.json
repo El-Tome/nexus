@@ -1,0 +1,14 @@
+{
+  "template": "minecraft:iron_block",
+  "properties": {
+    "hardness": 2.0
+  },
+  "state_properties": {
+    "powered": {
+      "type": "boolean"
+    }
+  },
+  "default_state": {
+    "powered": "false"
+  }
+}

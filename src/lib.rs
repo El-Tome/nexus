@@ -16,6 +16,7 @@ mod persist;
 mod port;
 mod programs;
 mod rack;
+mod scheduler;
 mod sessions;
 mod terminal;
 mod terminal_client;
@@ -45,6 +46,8 @@ struct Nexus {
     terminal: Arc<TerminalClient>,
     /// Les cases de filtre du port dont l'écran est ouvert, côté client.
     port: Arc<PortClient>,
+    /// Les règles du planificateur dont l'écran est ouvert, côté client.
+    scheduler: Arc<scheduler::SchedulerClient>,
 }
 
 fn is_terminal(screen: &ScreenView<'_>) -> bool {
@@ -54,8 +57,8 @@ fn is_terminal(screen: &ScreenView<'_>) -> bool {
 #[mod_api::horizon_mod]
 impl Hooks for Nexus {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-        blocks::register(r, &self.world, &self.terminal, &self.port);
-        net::register(r, self.terminal.clone(), self.port.clone());
+        blocks::register(r, &self.world, &self.terminal, &self.port, &self.scheduler);
+        net::register(r, self.terminal.clone(), self.port.clone(), self.scheduler.clone());
     }
 
     /// Un clic droit sur un appareil qui a une action (lecteur, PC, baie, port) n'utilise pas

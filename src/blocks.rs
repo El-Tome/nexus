@@ -3,7 +3,8 @@
 use std::sync::Arc;
 
 use mod_api::{
-    BlockEntityPart, BlockEntityTickEvent, BlockEntityTickReply, BlockEntityTicksEvent, BlockPart, BlockState,
+    BlockEntityPart, BlockEntityTickEvent, BlockEntityTickReply, BlockEntityTicksEvent, BlockPart, BlockSignalEvent,
+    BlockState, IsSignalSourceEvent,
     ClientHost, Host, InteractionResult, ItemPart, ItemStack, LevelHost, LevelSide, ModContainer, ModEnergyBuffer,
     StateForPlacementEvent, Text, TooltipEvent,
     MenuButtonEvent, MenuContainer, MenuPart, MenuSlotRulesEvent, OnBlockStateChangeEvent, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent,
@@ -16,6 +17,7 @@ use crate::items;
 use crate::fabricator;
 use crate::crafting;
 use crate::programs;
+use crate::scheduler::{self, SchedulerClient};
 use crate::terminal_client;
 use crate::port::{self, PortAction, PortClient};
 use crate::rack::{self, RackAction};
@@ -53,12 +55,19 @@ pub fn acts_on_click(id: &str) -> bool {
         || id == "nexus:rack"
         || id == "nexus:large_rack"
         || id == AUTOMATE
+        || id == scheduler::BLOCK
         || id.strip_prefix("nexus:").is_some_and(|name| PORTS.contains(&name) || FABRICATORS.contains(&name))
 }
 
 pub const AUTOMATE: &str = "nexus:automate";
 
-pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<TerminalClient>, port_client: &Arc<PortClient>) {
+pub fn register(
+    r: &mut dyn Registrar,
+    world: &Arc<World>,
+    client: &Arc<TerminalClient>,
+    port_client: &Arc<PortClient>,
+    scheduler_client: &Arc<SchedulerClient>,
+) {
     let drive_type = r.block_entity_type("desktop_drive").blocks(&["desktop_drive"]).build();
     r.block_entity_part(&drive_type, DrivePart { world: world.clone() })
         .expect("type de block entity du lecteur");
@@ -155,6 +164,15 @@ pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<Terminal
             outputs: Vec::new(),
             menu: Some(fabricator::AUTOMATE_MENU.to_owned()),
         },
+    );
+    let scheduler_type = r.block_entity_type("scheduler").blocks(&["scheduler"]).build();
+    r.block_entity_part(&scheduler_type, SchedulerPart { world: world.clone(), client: scheduler_client.clone() })
+        .expect("type de block entity du planificateur");
+    r.menu_part(scheduler::MENU, PortSlot);
+    let scheduler_block = r.block_key(scheduler::BLOCK);
+    r.block_container(
+        &scheduler_block,
+        ModContainer { slots: 1, faces: Default::default(), inputs: Vec::new(), outputs: Vec::new(), menu: Some(scheduler::MENU.to_owned()) },
     );
     let usb_key = r.item_key("nexus:usb_key");
     r.item_part(usb_key, KeyTooltip);
@@ -792,6 +810,97 @@ impl BlockEntityPart for AutomatePart {
         if event.context.id == 1 {
             self.world.toggle_automate_wait(host.dimension(), event.context.pos);
         }
+    }
+}
+
+/// Le planificateur : ses règles dans un écran ; il lit la redstone autour de lui et en émet
+/// (propriété `powered`).
+pub struct SchedulerPart {
+    world: Arc<World>,
+    client: Arc<SchedulerClient>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for SchedulerPart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_scheduler(host, event.click)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_scheduler(host, event.click)
+    }
+
+    fn block_signal(&self, level: &dyn LevelHost, event: &mut BlockSignalEvent) {
+        if !event.direct && level.state_property(event.state, "powered") == Some("true") {
+            event.signal = 15;
+        }
+    }
+
+    fn is_signal_source(&self, _: &dyn LevelHost, event: &mut IsSignalSourceEvent) {
+        event.source = true;
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for SchedulerPart {
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        match self.world.scheduler_tick(host, event.pos, &event.entity.data) {
+            Some(data) => event.entity.data = data,
+            None => *event.reply = BlockEntityTickReply::Unchanged,
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(scheduler::screen())
+    }
+
+    fn screen_draw(&self, _: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        scheduler::draw(&self.client, event.draw, event.origin, event.data);
+    }
+
+    fn screen_click(&self, host: &dyn ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
+        let step = scheduler::step(event.right, host.modifiers().shift(), host.modifiers().control());
+        match scheduler::hit(event.at, self.client.page())? {
+            scheduler::Hit::Page => {
+                self.client.next_page();
+                None
+            }
+            scheduler::Hit::Trigger(rule) => Some(scheduler::Op::CycleTrigger.id(rule)),
+            scheduler::Hit::Item(rule) => Some(scheduler::Op::Item.id(rule)),
+            scheduler::Hit::Value(rule) => Some(scheduler::Op::Value(step).id(rule)),
+            scheduler::Hit::Action(rule) => Some(scheduler::Op::CycleAction.id(rule)),
+            scheduler::Hit::Amount(rule) => Some(scheduler::Op::Amount(step).id(rule)),
+        }
+    }
+
+    fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
+        let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
+        let line = match scheduler::hit(event.at, self.client.page()) {
+            Some(scheduler::Hit::Trigger(_)) => tr("nexus.scheduler.trigger", "Quand : - éteinte, < sous, > au-dessus, T toutes les N s, R redstone"),
+            Some(scheduler::Hit::Item(rule)) => match self.client.rules().get(rule).and_then(|r| r.item.clone()) {
+                Some(stack) => host.hover_name(&stack),
+                None => tr("nexus.scheduler.item", "Clic avec un objet : l'objet de la règle"),
+            },
+            Some(scheduler::Hit::Value(_) | scheduler::Hit::Amount(_)) => {
+                tr("nexus.scheduler.value", "Gauche +1, droit −1 ; Maj ×64, Ctrl ×1000")
+            }
+            Some(scheduler::Hit::Action(_)) => tr("nexus.scheduler.action", "Alors : Sig émet un signal redstone, Cmd commande la quantité"),
+            Some(scheduler::Hit::Page) | None => return,
+        };
+        event.lines.push(line);
+    }
+
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+        let carried = event.carried.clone();
+        self.world.scheduler_action(host, event.context.player, event.context.pos, event.context.id, carried.as_ref());
     }
 }
 

@@ -8,7 +8,7 @@ use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Host, 
 use nexus_engine::{
     CableKind, DeviceId, DeviceKind, EngineState, FilterRule, MatchMode, Medium, MediumFamily, NetworkId, OrderId,
     Part, PortFilter, Pos, Processor, Program, ProgramKind, RamStick, ResourceKey, SavedDevice, SavedMachineLot,
-    SavedMedium, SavedOrder, SavedPort, SavedStep, ServerKind, Side, Tier, CERTAIN,
+    SavedMedium, SavedOrder, SavedPort, SavedStep, ServerKind, Side, Tier, CERTAIN, Rule, RuleAction, Trigger,
 };
 
 use crate::items::ItemTable;
@@ -184,6 +184,72 @@ pub struct DeviceRecord {
     pub programs: Vec<Option<ProgramRecord>>,
     /// Le côté de la machine d'un automate et son mode « attendre qu'elle soit vide ».
     pub automate: Option<(Side, bool)>,
+    /// Les règles d'un planificateur, leur objet par son identité.
+    pub rules: Vec<RuleRecord>,
+}
+
+/// Une règle de planificateur, son objet par son identité.
+#[derive(Clone, Debug)]
+pub struct RuleRecord {
+    pub trigger: Trigger,
+    pub item: Option<Compound>,
+    pub action: RuleAction,
+}
+
+impl RuleRecord {
+    fn of(rule: &Rule, items: &ItemTable) -> Self {
+        RuleRecord { trigger: rule.trigger, item: rule.key.map(|key| identity(items, key)), action: rule.action }
+    }
+
+    fn restore(self, host: &dyn Host, items: &mut ItemTable) -> Rule {
+        Rule { trigger: self.trigger, key: self.item.map(|item| items.key_of_saved(host, item)), action: self.action }
+    }
+}
+
+/// Une règle : son déclencheur (0 éteint, 1 sous, 2 au-dessus, 3 intervalle, 4 redstone) et sa
+/// valeur, son objet, son action (0 signal, 1 commande) et sa quantité.
+fn encode_rule(rule: &RuleRecord) -> Compound {
+    let (trigger, value) = match rule.trigger {
+        Trigger::Off => (0, 0),
+        Trigger::Below(threshold) => (1, threshold),
+        Trigger::Above(threshold) => (2, threshold),
+        Trigger::Every(seconds) => (3, u128::from(seconds)),
+        Trigger::Redstone => (4, 0),
+    };
+    let (action, amount) = match rule.action {
+        RuleAction::Signal => (0, 0),
+        RuleAction::Craft(amount) => (1, amount),
+    };
+    let mut entry: Compound = [
+        ("trigger".into(), Tag::Int(trigger)),
+        ("value".into(), u128_tag(value)),
+        ("action".into(), Tag::Int(action)),
+        ("amount".into(), u128_tag(amount)),
+    ]
+    .into();
+    if let Some(item) = &rule.item {
+        entry.insert("item".into(), Tag::Compound(item.clone()));
+    }
+    entry
+}
+
+fn decode_rule(entry: &Compound) -> Result<RuleRecord, AttachmentError> {
+    let value = tag_u128(get(entry, "value")?)?;
+    let trigger = match int(entry, "trigger")? {
+        0 => Trigger::Off,
+        1 => Trigger::Below(value),
+        2 => Trigger::Above(value),
+        3 => Trigger::Every(u32::try_from(value).unwrap_or(u32::MAX)),
+        4 => Trigger::Redstone,
+        _ => return Err(AttachmentError::Decode),
+    };
+    let action = match int(entry, "action")? {
+        0 => RuleAction::Signal,
+        1 => RuleAction::Craft(tag_u128(get(entry, "amount")?)?),
+        _ => return Err(AttachmentError::Decode),
+    };
+    let item = entry.get(&"item".into()).map(compound_of).transpose()?.cloned();
+    Ok(RuleRecord { trigger, item, action })
 }
 
 /// Le côté et le filtre d'un port, ses objets par leur identité.
@@ -265,6 +331,7 @@ impl SavedLevel {
                     parts: device.parts.clone(),
                     programs: device.programs.iter().map(|program| program.as_ref().map(|p| ProgramRecord::of(p, items))).collect(),
                     automate: device.automate,
+                    rules: device.rules.iter().map(|rule| RuleRecord::of(rule, items)).collect(),
                 })
                 .collect(),
             next_device: state.next_device,
@@ -332,6 +399,7 @@ impl SavedLevel {
                 parts: device.parts,
                 programs: device.programs.into_iter().map(|record| record.and_then(|record| record.restore(host, items))).collect(),
                 automate: device.automate,
+                rules: device.rules.into_iter().map(|rule| rule.restore(host, items)).collect(),
             })
             .collect();
         let orders = self
@@ -461,6 +529,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::Switch(tier) => 30 + i32::from(tier.number()),
         DeviceKind::Fabricator(tier) => 40 + i32::from(tier.number()),
         DeviceKind::Automate => 50,
+        DeviceKind::Scheduler => 60,
     }
 }
 
@@ -476,6 +545,7 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         31..=33 => Ok(DeviceKind::Switch(tier_of(code - 30)?)),
         41..=43 => Ok(DeviceKind::Fabricator(tier_of(code - 40)?)),
         50 => Ok(DeviceKind::Automate),
+        60 => Ok(DeviceKind::Scheduler),
         _ => Err(AttachmentError::Decode),
     }
 }
@@ -862,6 +932,9 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
                 let automate: Compound = [("face".into(), Tag::Int(face.index() as i32)), ("wait".into(), Tag::Byte(i8::from(wait_empty)))].into();
                 entry.insert("automate".into(), Tag::Compound(automate));
             }
+            if device.rules.iter().any(|rule| rule.trigger != Trigger::Off) {
+                entry.insert("rules".into(), Tag::List(device.rules.iter().map(|rule| Tag::Compound(encode_rule(rule))).collect()));
+            }
             if device.programs.iter().any(Option::is_some) {
                 let programs = device
                     .programs
@@ -953,6 +1026,7 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
                         if program.is_empty() { Ok(None) } else { decode_program(program).map(Some) }
                     })
                     .collect::<Result<_, _>>()?,
+                rules: list(entry, "rules")?.iter().map(|rule| decode_rule(compound_of(rule)?)).collect::<Result<_, _>>()?,
                 automate: match entry.get(&"automate".into()) {
                     Some(automate) => {
                         let automate = compound_of(automate)?;

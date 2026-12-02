@@ -1,0 +1,19 @@
+{
+  "type": "minecraft:crafting_shaped",
+  "category": "redstone",
+  "key": {
+    "C": "minecraft:comparator",
+    "I": "minecraft:iron_ingot",
+    "K": "nexus:copper_cable_1",
+    "Q": "minecraft:quartz",
+    "R": "minecraft:redstone"
+  },
+  "pattern": [
+    "ICI",
+    "RQR",
+    "IKI"
+  ],
+  "result": {
+    "id": "nexus:scheduler"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "powered=false": {
+      "model": "nexus:block/scheduler"
+    },
+    "powered=true": {
+      "model": "nexus:block/scheduler_on"
+    }
+  }
+}

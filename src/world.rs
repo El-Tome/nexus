@@ -19,6 +19,7 @@ use nexus_engine::{
 use crate::config::BalanceConfig;
 use crate::fabricator;
 use crate::programs;
+use crate::scheduler;
 use crate::indicators::Indicators;
 use crate::log;
 use crate::net::{self, PortCell, PortUpdate};
@@ -43,6 +44,7 @@ pub enum Element {
     /// Un port d'entrée ou de sortie, et le côté vers lequel il regarde.
     Port(DeviceKind, Side),
     Fabricator(Tier),
+    Scheduler,
 }
 
 impl Element {
@@ -89,6 +91,7 @@ impl Element {
             "nexus:fabricator_3" => Some(Element::Fabricator(Tier::Three)),
             // Posé contre une machine, il la regarde comme un port son inventaire.
             "nexus:automate" => Some(Element::Port(DeviceKind::Automate, Side::Down)),
+            "nexus:scheduler" => Some(Element::Scheduler),
             _ => Element::port_of(id),
         }
     }
@@ -165,6 +168,8 @@ pub struct Level {
     balance_version: u64,
     /// Les clés que le moteur a lues dans chaque fabricateur, pour ne relire que les changements.
     fabricator_keys: HashMap<Pos, Vec<Option<ItemStack>>>,
+    /// Le dernier signal écrit dans l'état de chaque planificateur.
+    scheduler_outputs: HashMap<Pos, bool>,
 }
 
 impl Level {
@@ -204,6 +209,7 @@ impl Level {
             ports_dirty: true,
             balance_version,
             fabricator_keys: HashMap::new(),
+            scheduler_outputs: HashMap::new(),
         }
     }
 
@@ -246,6 +252,10 @@ impl Level {
                 self.ports_dirty = true;
                 self.fabricator_keys.remove(&pos);
             }
+            Change::Placed(Element::Scheduler) => {
+                let _ = self.engine.place_device(pos, DeviceKind::Scheduler);
+                self.scheduler_outputs.remove(&pos);
+            }
             Change::Placed(Element::Fabricator(tier)) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Fabricator(tier));
                 // Ses clés sont relues à son prochain tick.
@@ -262,9 +272,11 @@ impl Level {
                 | Element::CreativeUps
                 | Element::Port(..)
                 | Element::Switch(_)
-                | Element::Fabricator(_),
+                | Element::Fabricator(_)
+                | Element::Scheduler,
             ) => {
                 self.fabricator_keys.remove(&pos);
+                self.scheduler_outputs.remove(&pos);
                 self.ports_dirty |= matches!(change, Change::Removed(Element::Port(..)));
                 if let Some(removed) = self.engine.device_at(pos).and_then(|id| self.engine.remove_device(id)) {
                     self.drops.extend(removed.media.into_iter().map(|medium| (pos, Drop::Medium(medium))));
@@ -707,6 +719,80 @@ impl World {
         let Some(draft) = draft else { return };
         let notice = if action == Action::Write { programs::write(host, player, &draft) } else { programs::Notice::None };
         programs::send(host, player, &draft, notice);
+    }
+
+    /// Clic droit sur un planificateur : son écran s'ouvre, et le joueur reçoit ses règles.
+    pub fn open_scheduler(&self, host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
+        let opened = open_menu(host, click)?;
+        if opened {
+            self.send_rules(host, click.player, Pos::new(click.pos[0], click.pos[1], click.pos[2]));
+        }
+        Some(if opened { InteractionResult::Success } else { InteractionResult::Fail })
+    }
+
+    fn send_rules(&self, host: &mut dyn ServerHost, player: u128, pos: Pos) {
+        let update = self
+            .with_level(host.dimension(), |level| {
+                let id = level.engine.device_at(pos)?;
+                let rules = level.engine.scheduler(id)?.rules().to_vec();
+                let lines = rules
+                    .iter()
+                    .map(|rule| {
+                        let (trigger, value, action, amount) = scheduler::codes(rule);
+                        let item = rule
+                            .key
+                            .and_then(|key| level.items.identity(key))
+                            .and_then(|nbt| Tag::Compound(nbt.clone()).to_network_bytes().ok());
+                        net::RuleLine { trigger, value, item, action, amount }
+                    })
+                    .collect();
+                Some(net::SchedulerUpdate { rules: lines })
+            })
+            .flatten();
+        let (Some(update), Some(channel), Some(target)) = (update, net::scheduler(), host.player(player)) else { return };
+        if let Err(error) = channel.send(host, target, &update) {
+            log::warn(format!("envoi des règles refusé : {error:?}"));
+        }
+    }
+
+    /// Un clic dans l'écran d'un planificateur : la règle change, le joueur la reçoit.
+    pub fn scheduler_action(&self, host: &mut dyn ServerHost, player: u128, pos: [i32; 3], id: i32, carried: Option<&ItemStack>) {
+        let Some((op, index)) = scheduler::Op::from_id(id) else { return };
+        let dimension = host.dimension();
+        let key = carried.and_then(|stack| self.item_key(host, dimension, &ItemResource::of(stack)));
+        let pos = Pos::new(pos[0], pos[1], pos[2]);
+        self.with_level(dimension, |level| {
+            let Some(device) = level.engine.device_at(pos) else { return };
+            let Some(mut rule) = level.engine.scheduler(device).and_then(|s| s.rules().get(index).copied()) else { return };
+            scheduler::apply(&mut rule, op, key);
+            level.engine.set_rule(device, index, rule);
+            level.mark_dirty();
+        });
+        self.send_rules(host, player, pos);
+    }
+
+    /// Chaque tick d'un planificateur : le signal reçu va au moteur, le signal émis va dans
+    /// l'état du bloc (propriété `powered`, lue par `block_signal`) ; puis les voyants de
+    /// l'écran, s'ils ont changé.
+    pub fn scheduler_tick(&self, host: &mut dyn ServerHost, pos: [i32; 3], current: &[i32]) -> Option<Vec<i32>> {
+        let dimension = host.dimension();
+        let input = host.level(dimension).is_some_and(|level| level.has_neighbor_signal(host_ref(host), pos));
+        let at = Pos::new(pos[0], pos[1], pos[2]);
+        let (output, changed, data) = self
+            .with_level(dimension, |level| {
+                let id = level.engine.device_at(at)?;
+                level.engine.set_scheduler_input(id, input);
+                let scheduler = level.engine.scheduler(id)?;
+                let output = scheduler.output();
+                let data = scheduler::data((0..nexus_engine::SCHEDULER_RULES).map(|index| scheduler.active(index)), output);
+                let changed = level.scheduler_outputs.insert(at, output) != Some(output);
+                Some((output, changed, data))
+            })
+            .flatten()?;
+        if changed {
+            host.set_block_property(pos, "powered", if output { "true" } else { "false" });
+        }
+        (data != current).then_some(data)
     }
 
     /// Clic droit sur une baie : son écran s'ouvre.

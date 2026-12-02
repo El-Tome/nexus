@@ -138,6 +138,7 @@ pub struct Balance {
     pub fabricator_machines: [Machine; 3],
     pub fabricator_power: Power,
     pub automate_power: Power,
+    pub scheduler_power: Power,
     /// Processeurs, dans l'ordre de [`Processor::ALL`].
     pub processors: [ProcessorTier; 6],
     /// Barrettes de RAM, en Mo (1 objet = 1 Mo), dans l'ordre de [`RamStick::ALL`].
@@ -184,6 +185,7 @@ impl Balance {
             DeviceKind::Switch(_) => self.switch_power,
             DeviceKind::Fabricator(_) => self.fabricator_power,
             DeviceKind::Automate => self.automate_power,
+            DeviceKind::Scheduler => self.scheduler_power,
         }
     }
 
@@ -197,7 +199,7 @@ impl Balance {
             DeviceKind::ImportPort(tier) | DeviceKind::ExportPort(tier) => Some(self.port_machines[tier.index()]),
             DeviceKind::Fabricator(tier) => Some(self.fabricator_machines[tier.index()]),
             // L'automate ne déplace pas d'objets sur le réseau : il sert une machine voisine.
-            DeviceKind::Automate => None,
+            DeviceKind::Automate | DeviceKind::Scheduler => None,
         }
     }
 
@@ -213,7 +215,8 @@ impl Balance {
             | DeviceKind::ExportPort(_)
             | DeviceKind::Switch(_)
             | DeviceKind::Fabricator(_)
-            | DeviceKind::Automate => false,
+            | DeviceKind::Automate
+            | DeviceKind::Scheduler => false,
         }
     }
 
@@ -229,7 +232,8 @@ impl Balance {
             | DeviceKind::ExportPort(_)
             | DeviceKind::Switch(_)
             | DeviceKind::Fabricator(_)
-            | DeviceKind::Automate => 0,
+            | DeviceKind::Automate
+            | DeviceKind::Scheduler => 0,
         }
     }
 
@@ -244,7 +248,8 @@ impl Balance {
             | DeviceKind::ExportPort(_)
             | DeviceKind::Switch(_)
             | DeviceKind::Fabricator(_)
-            | DeviceKind::Automate => 0,
+            | DeviceKind::Automate
+            | DeviceKind::Scheduler => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -295,6 +300,7 @@ impl Default for Balance {
             ],
             fabricator_power: Power { idle: 0, active: 16 },
             automate_power: Power { idle: 0, active: 2 },
+            scheduler_power: Power { idle: 1, active: 1 },
             processors: [
                 ProcessorTier { cores: 2, lots_per_second: 1 },
                 ProcessorTier { cores: 4, lots_per_second: 2 },

@@ -288,6 +288,10 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 - Déclencheurs : niveau d'un objet (au-dessus ou en dessous d'un seuil), intervalle de temps, signal redstone, état du réseau (énergie, chaleur).
 - Actions : lancer une commande de N objets, activer ou couper un port, émettre un signal redstone.
 - Seuils avec un écart haut et bas pour éviter qu'une règle se déclenche en boucle. Une règle ne relance pas une commande déjà en cours pour le même objet.
+- **Écart** : 10 % du seuil, au moins 1. Une règle « sous 100 » se déclenche sous 100, puis ne se réarme qu'à 110 ; « au-dessus de 100 » se réarme à 90. Une règle « signal » tient son signal jusqu'à son réarmement.
+- Un intervalle émet son signal pendant une seconde. Une règle redstone se déclenche au front montant et émet tant que le signal reçu dure.
+- Le planificateur émet un signal de 15 par toutes ses faces, tant qu'une de ses règles « signal » est vraie.
+- Pas encore codé : activer ou couper un port, les déclencheurs d'énergie et de chaleur.
 - Les règles sont évaluées sur l'instantané, une fois par seconde, sur un worker.
 
 ## 10. Terminaux

@@ -14,6 +14,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 mod orders;
+mod scheduler;
+
+pub use scheduler::{Rule, RuleAction, SCHEDULER_RULES, Scheduler, Trigger};
 
 pub use orders::{
     AutomateConfig, Crafted, FABRICATOR_PROGRAMS, LaunchError, Order, OrderId, OrderState, OrderStep, PlanId, PlanStatus,
@@ -186,6 +189,8 @@ pub struct Device {
     lot: Option<TransferId>,
     /// La machine voisine d'un automate et son réglage.
     automate: Option<Box<AutomateConfig>>,
+    /// Les règles d'un planificateur.
+    scheduler: Option<Box<Scheduler>>,
 }
 
 impl Device {
@@ -216,6 +221,7 @@ impl Device {
             programs: vec![None; orders::keeps_programs(kind)],
             lot: None,
             automate: (kind == DeviceKind::Automate).then(Box::default),
+            scheduler: (kind == DeviceKind::Scheduler).then(Box::default),
         }
     }
 
@@ -633,6 +639,7 @@ impl Engine {
             programs: vec![None; orders::keeps_programs(kind)],
             lot: None,
             automate: (kind == DeviceKind::Automate).then(Box::default),
+            scheduler: (kind == DeviceKind::Scheduler).then(Box::default),
         };
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
@@ -1235,6 +1242,7 @@ impl Engine {
         self.run_ports(externals);
         self.plan_waiting(externals);
         let mut orders = TickReport::default();
+        self.run_schedulers();
         self.run_orders(externals, &mut orders);
         self.check_lots();
         self.refresh_flow();

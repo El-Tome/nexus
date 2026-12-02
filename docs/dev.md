@@ -82,6 +82,7 @@ Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s
     - Il pousse les ingrédients d'un lot par la face de la machine qui le touche, et reprend les résultats par toutes ses cases (capacité sans face). Posé sur un four, il remplit l'entrée et vide la sortie ; le combustible reste à fournir.
     - Le bouton « Vide : oui » n'envoie un lot que dans une machine vide.
   - **Programmes de traitement** : onglet Programmes du PC, bouton « Machine ». La grille donne les ingrédients avec leurs quantités (un clic copie la pile portée, un clic droit ajoute un objet), les trois cases de droite les résultats, et le bouton de chance la probabilité (100, 75, 50, 25, 10, 5 ou 1 %).
+  - **Planificateur** (`nexus:scheduler`) : 16 règles, 8 par page. Chaque ligne se lit « quand … alors … » : déclencheur (`-` éteinte, `<` sous un seuil, `>` au-dessus, `T` toutes les N secondes, `R` signal redstone reçu), objet, valeur, action (`Sig` émet un signal redstone, `Cmd` commande une quantité), quantité, et un voyant vert quand la règle est vraie. Valeurs au clic : gauche +1, droit −1, Maj ×64, Ctrl ×1000. Il émet un signal de 15 par toutes ses faces (propriété `powered`).
   - **Atelier de test** du monde NexusTest, sur la plateforme de verre vers −31 100 −22 : une baie (serveur de calcul et disque dur), un onduleur créatif, un fabricateur avec les clés bûche → planches et planches → coffre, et un PC.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur), ou un **onduleur créatif** (`nexus:creative_ups`, onglet créatif) branché sur le réseau la garde pleine en permanence.
 - **Commandes** :
@@ -167,6 +168,14 @@ Porte : zéro duplication ni perte d'objet en fuzzing. Ordre de travail, du plus
    - Les lots d'automate sont sauvegardés tels quels : leurs ingrédients sont dans la machine. Un automate cassé laisse son lot dans la machine.
    
    Tests : `tests/automate.rs`, avec une machine simulée. Vérifié en jeu : 3 minerais de fer brut cuits par un four vanilla via l'automate, lingots livrés ; une clé « 2 or brut → 1 lingot, 50 % » écrite au PC.
-6. **Planificateur** : règles « quand … alors … ».
+6. **Planificateur** (fait ; spec 9.2) :
+   - Les règles s'évaluent une fois par seconde, sur le thread de tick : 16 règles par bloc ne coûtent rien.
+   - L'écart des seuils est automatique : 10 % du seuil, au moins 1.
+   - Une règle « commande » demande son plan (sur un worker) et le lance à l'évaluation suivante. Jamais si une commande du même objet tourne déjà dans le réseau.
+   - Moteur dans `src/engine/engine/scheduler.rs`, écran dans `src/scheduler.rs`.
+   
+   Vérifié en jeu : « coffres sous 64 → signal » allume le bloc (`powered=true`) ; « planches sous 64 → commander 4 » commande une seule fois.
+   
+   Pas encore fait : couper ou activer un port, les déclencheurs d'énergie et de chaleur.
 7. **Port de sortie** : commander ce qui manque pour tenir un niveau.
 8. **Porte** : fuzzing de bout en bout et benchmark avec des commandes.
