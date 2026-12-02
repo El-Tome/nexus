@@ -14,6 +14,7 @@ mod items;
 mod log;
 mod net;
 mod persist;
+mod phone;
 mod port;
 mod programs;
 mod rack;
@@ -21,6 +22,7 @@ mod scheduler;
 mod sessions;
 mod terminal;
 mod terminal_client;
+mod terminal_screen;
 mod world;
 
 use std::sync::Arc;
@@ -30,7 +32,8 @@ use mod_api::{
     ConfigUnloadingEvent, Flow, Host, HostSide, Hooks, LevelTickPostEvent, LevelUnloadEvent,
     PlayerContainerCloseEvent, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
     RegistrationContext, RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    RightClickBlockEvent, ScreenMouseScrolledPreEvent, ScreenView, ServerHost, TriState,
+    RightClickBlockEvent, ScreenMouseScrolledPreEvent, ScreenView, ServerHost, TriState, ScreenRenderBackgroundEvent,
+    ScreenRenderPostEvent, ScreenMouseButtonPressedPreEvent, MenuClickedEvent,
 };
 
 use crate::config::BalanceConfig;
@@ -52,14 +55,14 @@ struct Nexus {
 }
 
 fn is_terminal(screen: &ScreenView<'_>) -> bool {
-    screen.menu == Some(terminal::MENU)
+    screen.menu == Some(terminal::MENU) || screen.menu == Some(phone::MENU)
 }
 
 #[mod_api::horizon_mod]
 impl Hooks for Nexus {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         blocks::register(r, &self.world, &self.terminal, &self.port, &self.scheduler);
-        net::register(r, self.terminal.clone(), self.port.clone(), self.scheduler.clone());
+        net::register(r, self.world.clone(), self.terminal.clone(), self.port.clone(), self.scheduler.clone());
     }
 
     /// Un clic droit sur un appareil qui a une action (lecteur, PC, baie, port) n'utilise pas
@@ -130,6 +133,25 @@ impl Hooks for Nexus {
 
     fn player_container_close(&self, _: &mut dyn ServerHost, event: &mut PlayerContainerCloseEvent<'_>) {
         self.world.close_terminal(event.player);
+    }
+
+    /// Le terminal du smartphone : son menu n'a pas de bloc, il se dessine ici.
+    fn screen_render_background(&self, host: &dyn ClientHost, event: &mut ScreenRenderBackgroundEvent<'_>) {
+        phone::draw(&self.terminal, host, event);
+    }
+
+    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        phone::draw_tooltip(&self.terminal, host, event);
+    }
+
+    fn screen_mouse_button_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+        phone::click(&self.terminal, host, event)
+    }
+
+    /// Un clic dans l'écran du smartphone qui n'a rien déplacé : la case de dépôt, ou maj + clic
+    /// sur une pile de l'inventaire.
+    fn menu_clicked(&self, _: &mut dyn ServerHost, event: &mut MenuClickedEvent) {
+        self.world.phone_menu_click(event.uuid, event.slot, event.mode);
     }
 
     /// La molette fait défiler la grille du terminal.

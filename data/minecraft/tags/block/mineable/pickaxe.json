@@ -27,6 +27,9 @@
     "nexus:scheduler",
     "nexus:ups_1",
     "nexus:ups_2",
-    "nexus:exchanger"
+    "nexus:exchanger",
+    "nexus:access_point_1",
+    "nexus:access_point_2",
+    "nexus:access_point_3"
   ]
 }

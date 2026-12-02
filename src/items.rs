@@ -147,7 +147,7 @@ fn stack_of(host: &dyn Host, id: &str) -> Option<ItemStack> {
 }
 
 /// Ajoute `data` sous `name` dans les données personnalisées de la pile.
-fn with_data(mut stack: ItemStack, name: &str, data: Tag) -> Option<ItemStack> {
+pub(crate) fn with_data(mut stack: ItemStack, name: &str, data: Tag) -> Option<ItemStack> {
     let data: Compound = [(name.into(), data)].into();
     let patch: Compound = [("minecraft:custom_data".into(), Tag::Compound(data))].into();
     stack.apply_components(&patch).ok()?;
@@ -155,7 +155,7 @@ fn with_data(mut stack: ItemStack, name: &str, data: Tag) -> Option<ItemStack> {
 }
 
 /// Les données personnalisées `name` d'une pile.
-fn data_of(stack: &ItemStack, name: &str) -> Option<Tag> {
+pub(crate) fn data_of(stack: &ItemStack, name: &str) -> Option<Tag> {
     let patch = stack.components()?.as_nbt();
     let Some(Tag::Compound(data)) = patch.get(&"minecraft:custom_data".into()) else { return None };
     data.get(&name.into()).cloned()
@@ -188,7 +188,7 @@ pub fn is_key(host: &dyn Host, stack: &ItemStack) -> bool {
     is_item(host, stack, "nexus:usb_key")
 }
 
-fn is_item(host: &dyn Host, stack: &ItemStack, id: &str) -> bool {
+pub(crate) fn is_item(host: &dyn Host, stack: &ItemStack, id: &str) -> bool {
     Identifier::parse(id).ok().and_then(|id| host.item_key(&id)).is_some_and(|key| key == stack.item())
 }
 

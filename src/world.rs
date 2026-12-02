@@ -8,17 +8,18 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use mod_api::{
-    BlockClick, Capability, Direction, Host, HostTransaction, Identifier, InteractionResult, ItemResource,
-    ItemStack, ResourceHandler, ServerHost, Tag, ENTITY_ITEMS, ITEMS,
+    BlockClick, Capability, Direction, Hand, Host, HostTransaction, Identifier, InteractionResult, ItemPlace,
+    ItemResource, ItemStack, MenuReplace, ResourceHandler, ServerHost, Tag, Text, ENTITY_ITEMS, ITEMS,
 };
 use nexus_engine::{
-    CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode,
+    CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode, NetworkId,
     PortFilter, Pos, ResourceKey, SERVER_SLOT_MEDIA, ServerKind, Side, Tier,
 };
 
 use crate::config::BalanceConfig;
 use crate::exchanger;
 use crate::fabricator;
+use crate::phone::{self, PhoneData};
 use crate::programs;
 use crate::scheduler;
 use crate::indicators::Indicators;
@@ -48,6 +49,7 @@ pub enum Element {
     Scheduler,
     Ups(Tier),
     Exchanger,
+    AccessPoint(Tier),
 }
 
 impl Element {
@@ -98,6 +100,9 @@ impl Element {
             "nexus:ups_1" => Some(Element::Ups(Tier::One)),
             "nexus:ups_2" => Some(Element::Ups(Tier::Two)),
             "nexus:exchanger" => Some(Element::Exchanger),
+            "nexus:access_point_1" => Some(Element::AccessPoint(Tier::One)),
+            "nexus:access_point_2" => Some(Element::AccessPoint(Tier::Two)),
+            "nexus:access_point_3" => Some(Element::AccessPoint(Tier::Three)),
             _ => Element::port_of(id),
         }
     }
@@ -264,6 +269,9 @@ impl Level {
             Change::Placed(Element::Exchanger) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Exchanger);
             }
+            Change::Placed(Element::AccessPoint(tier)) => {
+                let _ = self.engine.place_device(pos, DeviceKind::AccessPoint(tier));
+            }
             Change::Placed(Element::Scheduler) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Scheduler);
                 self.scheduler_outputs.remove(&pos);
@@ -287,7 +295,8 @@ impl Level {
                 | Element::Fabricator(_)
                 | Element::Scheduler
                 | Element::Ups(_)
-                | Element::Exchanger,
+                | Element::Exchanger
+                | Element::AccessPoint(_),
             ) => {
                 self.fabricator_keys.remove(&pos);
                 self.scheduler_outputs.remove(&pos);
@@ -412,6 +421,13 @@ impl Level {
     }
 }
 
+/// Remplace la pile d'un emplacement (même objet, même nombre) par `stack`, ses données
+/// changées : le smartphone en main garde sa place.
+fn set_stack(host: &mut dyn ServerHost, place: &ItemPlace, stack: ItemStack) -> bool {
+    let done: Result<(), ()> = host.transaction(|host, tx| if place.edit(host, tx, |held| *held = stack) { Ok(()) } else { Err(()) });
+    done.is_ok()
+}
+
 /// `&mut dyn ServerHost` vu comme `&dyn Host`.
 pub fn host_ref(host: &mut dyn ServerHost) -> &dyn Host {
     host
@@ -423,6 +439,31 @@ pub struct World {
     pending: Mutex<Vec<(&'static str, Pos, Change)>>,
     /// L'équilibrage du serveur : fichier de config et data packs.
     pub balance: Arc<BalanceConfig>,
+    /// Les smartphones ouverts, par joueur.
+    phones: Mutex<HashMap<u128, Phone>>,
+    /// Les actions reçues des smartphones, traitées au tick du niveau du joueur.
+    phone_actions: Mutex<Vec<(u128, PhoneInput)>>,
+}
+
+/// Ce que fait un joueur dans l'écran de son smartphone.
+#[derive(Clone, Copy, Debug)]
+enum PhoneInput {
+    /// Un clic sur le terminal : l'identifiant de bouton qu'aurait envoyé le PC.
+    Action(i32),
+    /// Un clic sur une pile de son inventaire (numéro d'emplacement du menu) : elle entre dans
+    /// le réseau.
+    QuickMove(usize),
+}
+
+/// Un smartphone ouvert : son réseau, la main qui le tient, la borne par laquelle il travaille
+/// et sa batterie.
+#[derive(Clone)]
+struct Phone {
+    dimension: &'static str,
+    network: NetworkId,
+    hand: Hand,
+    access_point: Pos,
+    battery: u64,
 }
 
 impl World {
@@ -474,7 +515,9 @@ impl World {
         if level.dirty {
             level.save(host);
         }
+        let second = level.engine.ticks().is_multiple_of(20);
         self.levels.lock().expect("niveaux").insert(dimension, level);
+        self.run_phones(host, dimension, second);
     }
 
     pub fn unload(&self, dimension: &str) {
@@ -994,7 +1037,268 @@ impl World {
     }
 
     /// Le joueur a fermé un menu : s'il regardait un terminal, sa session s'arrête.
+    // --- Smartphone (spec 10) ---------------------------------------------------------------------
+
+    /// Clic droit avec un smartphone sur un PC : il est lié au réseau du PC, batterie pleine.
+    pub fn link_phone(&self, host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
+        let stack = click.stack.filter(|stack| phone::is_phone(host_ref(host), stack))?.clone();
+        let dimension = host.dimension();
+        let pos = Pos::new(click.pos[0], click.pos[1], click.pos[2]);
+        let network = self
+            .with_level(dimension, |level| level.engine.device_at(pos).and_then(|id| level.engine.network_id_of(id)))
+            .flatten();
+        let message = match network {
+            Some(network) => {
+                let data = PhoneData { network: network.0, dimension: dimension.to_owned(), battery: phone::BATTERY };
+                let place = ItemPlace::PlayerHand { player: click.player, hand: click.hand };
+                let edited = phone::with_data(stack, &data).is_some_and(|linked| set_stack(host, &place, linked));
+                if edited {
+                    format!("Smartphone lié au réseau n°{}, batterie pleine.", network.0)
+                } else {
+                    "Le smartphone n'a pas pu être lié.".to_owned()
+                }
+            }
+            None => "Ce PC n'a pas encore de réseau.".to_owned(),
+        };
+        if let Some(player) = host.player(click.player) {
+            let _ = player.action_bar(host, Text::literal(message));
+        }
+        Some(InteractionResult::Success)
+    }
+
+    /// Clic droit en l'air avec un smartphone : son terminal s'ouvre, à portée d'une borne.
+    pub fn open_phone(&self, host: &mut dyn ServerHost, player: u128, hand: Hand, stack: &ItemStack) {
+        let dimension = host.dimension();
+        let Some(player_ref) = host.player(player) else { return };
+        let refuse = |host: &mut dyn ServerHost, message: &str| {
+            let _ = player_ref.action_bar(host, Text::literal(message));
+        };
+        let Some(data) = phone::data(stack) else {
+            return refuse(host, "Liez-le d'abord : clic droit avec sur un PC du réseau.");
+        };
+        if data.battery == 0 {
+            return refuse(host, "Batterie vide : rechargez-le sur un PC du réseau.");
+        }
+        if data.dimension != dimension {
+            return refuse(host, "Hors de portée : son réseau est dans une autre dimension.");
+        }
+        let Some(at) = player_ref.entity().position(host) else { return };
+        let pos = Pos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
+        let network = NetworkId(data.network);
+        let access_point = self
+            .with_level(dimension, |level| {
+                let id = level.engine.access_point_for(network, pos)?;
+                Some(level.engine.device(id)?.pos())
+            })
+            .flatten();
+        let Some(access_point) = access_point else {
+            return refuse(host, "Hors de portée : aucune borne Wi-Fi alimentée du réseau.");
+        };
+        let Some(menu) = phone::menu_key(host_ref(host)) else { return };
+        let opened = player_ref.open_mod_menu(
+            host,
+            menu,
+            Text::literal("Smartphone"),
+            Vec::new(),
+            Some([access_point.x, access_point.y, access_point.z]),
+            MenuReplace::CloseFirst,
+        );
+        if !matches!(opened, Ok(Some(_))) {
+            return;
+        }
+        self.with_level(dimension, |level| {
+            if let Some(plan) = level.sessions.open(player, access_point) {
+                level.engine.forget_plan(plan);
+            }
+        });
+        programs::send(host, player, &programs::Draft::default(), programs::Notice::None);
+        let phone = Phone { dimension, network, hand, access_point, battery: data.battery };
+        self.phones.lock().expect("smartphones").insert(player, phone);
+    }
+
+    /// Un clic dans l'écran d'un smartphone ouvert, qui n'a rien déplacé (un menu sans bloc ne
+    /// laisse pas la souris prendre de pile) : un clic ou maj + clic sur une pile de
+    /// l'inventaire la range dans le réseau. L'emplacement 0, la case de dépôt, ne garde rien.
+    pub fn phone_menu_click(&self, player: u128, slot: i32, mode: i32) {
+        if !self.phones.lock().expect("smartphones").contains_key(&player) {
+            return;
+        }
+        // `ClickType.PICKUP` et `QUICK_MOVE`.
+        if slot >= 1 && (mode == 0 || mode == 1) {
+            self.queue_phone(player, PhoneInput::QuickMove(slot as usize));
+        }
+    }
+
+    /// Une action reçue d'un smartphone : elle attend le tick du niveau de son joueur.
+    pub fn queue_phone_action(&self, player: u128, action: i32) {
+        self.queue_phone(player, PhoneInput::Action(action));
+    }
+
+    fn queue_phone(&self, player: u128, input: PhoneInput) {
+        let mut actions = self.phone_actions.lock().expect("actions des smartphones");
+        // Un client qui en envoie trop ne remplit pas la mémoire du serveur.
+        if actions.len() < 1_024 {
+            actions.push((player, input));
+        }
+    }
+
+    /// Au tick d'un niveau : les actions de ses smartphones, puis chaque seconde leur batterie
+    /// et leur portée.
+    fn run_phones(&self, host: &mut dyn ServerHost, dimension: &'static str, second: bool) {
+        let phones: Vec<(u128, Phone)> = self
+            .phones
+            .lock()
+            .expect("smartphones")
+            .iter()
+            .filter(|(_, phone)| phone.dimension == dimension)
+            .map(|(&player, phone)| (player, phone.clone()))
+            .collect();
+        let actions: Vec<(u128, PhoneInput)> = {
+            let mut queued = self.phone_actions.lock().expect("actions des smartphones");
+            let (mine, others): (Vec<_>, Vec<_>) = queued.drain(..).partition(|(player, _)| phones.iter().any(|(p, _)| p == player));
+            // Une action sans smartphone ouvert (fermé entre-temps) ne vaut plus rien.
+            *queued = others.into_iter().filter(|(player, _)| self.phones.lock().expect("smartphones").contains_key(player)).collect();
+            mine
+        };
+        for (player, input) in actions {
+            let Some((_, phone)) = phones.iter().find(|(p, _)| *p == player) else { continue };
+            match input {
+                PhoneInput::Action(action) => self.phone_action(host, player, phone.access_point, action),
+                PhoneInput::QuickMove(slot) => self.phone_quick_move(host, player, phone.access_point, slot),
+            }
+        }
+        if !second {
+            return;
+        }
+        for (player, phone) in phones {
+            if let Some(message) = self.check_phone(host, player, &phone) {
+                if let Some(player_ref) = host.player(player) {
+                    if let Some(menu) = player_ref.container_menu(host_ref(host)) {
+                        menu.close_container(host);
+                    }
+                    let _ = player_ref.action_bar(host, Text::literal(message));
+                }
+                self.close_terminal(player);
+            }
+        }
+    }
+
+    /// Une seconde de smartphone : la batterie baisse, la borne doit couvrir le joueur (la plus
+    /// proche prend le relais). Renvoie pourquoi il se ferme, s'il se ferme.
+    fn check_phone(&self, host: &mut dyn ServerHost, player: u128, phone: &Phone) -> Option<&'static str> {
+        let place = ItemPlace::PlayerHand { player, hand: phone.hand };
+        let held = place.stack(host).filter(|stack| phone::is_phone(host_ref(host), stack));
+        let Some(held) = held else { return Some("Smartphone rangé : terminal fermé.") };
+        let Some(mut data) = phone::data(&held).filter(|data| data.network == phone.network.0) else {
+            return Some("Smartphone rangé : terminal fermé.");
+        };
+        data.battery = phone.battery.min(data.battery).saturating_sub(phone::DRAIN_PER_SECOND);
+        if let Some(updated) = phone::with_data(held, &data) {
+            set_stack(host, &place, updated);
+        }
+        if let Some(open) = self.phones.lock().expect("smartphones").get_mut(&player) {
+            open.battery = data.battery;
+        }
+        if data.battery == 0 {
+            return Some("Batterie vide : rechargez-le sur un PC du réseau.");
+        }
+        let at = host.player(player).and_then(|player| player.entity().position(host_ref(host)))?;
+        let pos = Pos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
+        let access_point = self
+            .with_level(phone.dimension, |level| {
+                let id = level.engine.access_point_for(phone.network, pos)?;
+                Some(level.engine.device(id)?.pos())
+            })
+            .flatten();
+        match access_point {
+            None => Some("Hors de portée Wi-Fi : terminal fermé."),
+            Some(access_point) => {
+                if access_point != phone.access_point {
+                    self.with_level(phone.dimension, |level| level.sessions.retarget(player, access_point));
+                    if let Some(open) = self.phones.lock().expect("smartphones").get_mut(&player) {
+                        open.access_point = access_point;
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    /// Une action du terminal d'un smartphone. Ce qu'on prend va droit dans l'inventaire : dans
+    /// un menu sans bloc, la souris ne porte rien (les clics sur l'inventaire reviennent au mod),
+    /// et l'on range une pile en cliquant dessus.
+    fn phone_action(&self, host: &mut dyn ServerHost, player: u128, access_point: Pos, action: i32) {
+        let Some(action) = Action::from_id(action) else { return };
+        if matches!(action, Action::Deposit) {
+            return;
+        }
+        let mut taken = None;
+        self.terminal_action(host, player, [access_point.x, access_point.y, access_point.z], action, &mut taken);
+        if let Some(stack) = taken {
+            self.give_or_return(host, player, access_point, stack);
+        }
+    }
+
+    /// Un clic sur une pile de l'inventaire dans l'écran du smartphone : elle entre dans le
+    /// réseau, à la cadence de la borne ; ce qui n'entre pas reste à sa place.
+    fn phone_quick_move(&self, host: &mut dyn ServerHost, player: u128, access_point: Pos, slot: usize) {
+        let Some(menu) = host.player(player).and_then(|player| player.container_menu(host_ref(host))) else { return };
+        let place = ItemPlace::MenuSlot { menu, slot };
+        let Some(stack) = place.stack(host) else { return };
+        let resource = ItemResource::of(&stack);
+        let count = stack.count();
+        let taken: Result<u32, ()> = host.transaction(|host, tx| {
+            let taken = place.extract(host, tx, &resource, count);
+            if taken == count { Ok(taken) } else { Err(()) }
+        });
+        if taken != Ok(count) {
+            return;
+        }
+        let Some(left) = self.deposit(host, [access_point.x, access_point.y, access_point.z], stack) else { return };
+        let back = left.count();
+        let put: Result<u32, ()> = host.transaction(|host, tx| Ok(place.insert(host, tx, &resource, back)));
+        if put.unwrap_or(0) < back {
+            let mut rest = left;
+            if rest.set_count(back - put.unwrap_or(0)).is_ok() {
+                self.give_or_return(host, player, access_point, rest);
+            }
+        }
+    }
+
+    /// Donne une pile au joueur ; ce qu'il ne peut pas recevoir retourne dans le réseau, et ce
+    /// que le réseau ne reprend pas tombe à ses pieds. Rien ne se perd.
+    fn give_or_return(&self, host: &mut dyn ServerHost, player: u128, access_point: Pos, stack: ItemStack) {
+        let Some(player_ref) = host.player(player) else { return };
+        if player_ref.give_stack(host, stack.clone()).is_ok() {
+            return;
+        }
+        let dimension = host.dimension();
+        let resource = ItemResource::of(&stack);
+        let count = stack.count();
+        let back = items::identity(host_ref(host), &resource)
+            .and_then(|identity| {
+                self.with_level(dimension, |level| {
+                    let id = level.engine.device_at(access_point)?;
+                    let key = level.items.key(identity, Some(resource));
+                    level.mark_dirty();
+                    Some(level.engine.put_back(id, key, u128::from(count)))
+                })
+            })
+            .flatten()
+            .unwrap_or(0);
+        let left = count - u32::try_from(back).unwrap_or(count);
+        let mut rest = stack;
+        if left > 0
+            && rest.set_count(left).is_ok()
+            && let Some(at) = player_ref.entity().position(host_ref(host))
+            && let Some(level) = host.level(dimension)
+        {
+            let _ = level.spawn_item(host, at[0], at[1], at[2], rest, 10);
+        }
+    }
+
     pub fn close_terminal(&self, player: u128) {
+        self.phones.lock().expect("smartphones").remove(&player);
         for level in self.levels.lock().expect("niveaux").values_mut() {
             if let Some(plan) = level.sessions.close(player) {
                 level.engine.forget_plan(plan);

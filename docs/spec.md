@@ -320,6 +320,12 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 - **Smartphone** : les mêmes onglets, sur soi. Fonctionne à portée d'une borne Wi-Fi du réseau. Batterie rechargeable sur le PC ou un chargeur.
 - **Borne Wi-Fi** : portée en blocs autour d'elle (section 13), trois niveaux. Plusieurs bornes étendent la couverture. Pas d'atténuation par les murs.
 - Le smartphone est lié à un réseau en le posant sur le PC de ce réseau.
+- Précisions (codé au jalon 3) :
+  - On le lie d'un clic droit sur un PC du réseau, ce qui recharge aussi sa batterie.
+  - Un clic droit en l'air ouvre son terminal, s'il reste de la batterie et qu'une borne alimentée du réseau couvre le joueur. Il travaille par la borne la plus proche, à la cadence d'un PC ; une autre borne prend le relais quand on se déplace.
+  - Hors de portée, objet rangé ou batterie vide : le terminal se ferme, avec un message.
+  - Son menu n'a pas de bloc, donc la souris n'y porte pas de pile. Ce qu'on prend dans le stock va droit dans l'inventaire. Un clic sur une pile de l'inventaire la range dans le réseau.
+  - Pas encore codé : le chargeur, et le smartphone entre dimensions (antenne satellite).
 
 ## 11. Longue distance et partage entre amis
 

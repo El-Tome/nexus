@@ -154,5 +154,12 @@
   "item.nexus.radiator": "Radiateur",
   "item.nexus.cpu_cooler": "Ventirad",
   "item.nexus.pump": "Pompe",
-  "item.nexus.watercooling": "Watercooling"
+  "item.nexus.watercooling": "Watercooling",
+  "item.nexus.smartphone": "Smartphone",
+  "block.nexus.access_point_1": "Borne Wi-Fi (32 blocs)",
+  "block.nexus.access_point_2": "Borne Wi-Fi (64 blocs)",
+  "block.nexus.access_point_3": "Borne Wi-Fi (128 blocs)",
+  "nexus.phone.network": "Réseau",
+  "nexus.phone.battery": "Batterie",
+  "nexus.phone.unlinked": "Non lié : clic droit avec sur un PC"
 }

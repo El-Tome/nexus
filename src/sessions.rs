@@ -66,6 +66,14 @@ impl Sessions {
         old
     }
 
+    /// Le terminal de ce joueur passe par une autre machine (la borne Wi-Fi la plus proche d'un
+    /// smartphone), sans rien perdre de sa session.
+    pub fn retarget(&mut self, player: u128, pos: Pos) {
+        if let Some(session) = self.list.iter_mut().find(|session| session.player == player) {
+            session.pos = pos;
+        }
+    }
+
     /// Le brouillon de programme de ce joueur, s'il a un terminal ouvert.
     pub fn draft(&mut self, player: u128) -> Option<&mut crate::programs::Draft> {
         self.list.iter_mut().find(|session| session.player == player).map(|session| &mut session.draft)

@@ -12,7 +12,9 @@ use mod_api::{
     Registrar, ToClient, VarInt, VarLong,
 };
 
+use crate::phone::{self, PhoneAction};
 use crate::port::PortClient;
+use crate::world::World;
 use crate::scheduler::SchedulerClient;
 use crate::terminal_client::TerminalClient;
 
@@ -373,9 +375,21 @@ pub fn terminal() -> Option<&'static ToClient<TerminalUpdate>> {
     TERMINAL.get()
 }
 
-pub fn register(r: &mut dyn Registrar, client: Arc<TerminalClient>, port_client: Arc<PortClient>, scheduler_client: Arc<SchedulerClient>) {
+pub fn register(
+    r: &mut dyn Registrar,
+    world: Arc<World>,
+    client: Arc<TerminalClient>,
+    port_client: Arc<PortClient>,
+    scheduler_client: Arc<SchedulerClient>,
+) {
     let mut payloads = r.payload_handlers();
     let mut view = payloads.registrar("1");
+    // Les actions du smartphone : son menu n'a pas de bloc, donc pas de bouton de menu.
+    let _ = view.play_to_server_typed::<PhoneAction>(PayloadId(phone::ACTION_CHANNEL.into()), move |value, cx| {
+        let player = cx.player().map_err(|error| format!("{error:?}"))?;
+        world.queue_phone_action(player.uuid(), value.action);
+        Ok(())
+    });
     let token = view.play_to_client_typed::<SchedulerUpdate>(PayloadId("nexus:scheduler_update".into()), move |update, cx| {
         if let Ok(host) = cx.client_host() {
             scheduler_client.apply(host, update);

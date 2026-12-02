@@ -510,6 +510,8 @@ pub struct Engine {
     craft: orders::Crafting,
     /// La chaleur de chaque baie.
     heat: BTreeMap<DeviceId, RackHeat>,
+    /// Les bornes Wi-Fi.
+    access_points: BTreeSet<DeviceId>,
     /// Une baie au moins est ralentie par la chaleur.
     heat_slowed: bool,
 }
@@ -547,6 +549,7 @@ impl Engine {
             craft: orders::Crafting::new(),
             heat: BTreeMap::new(),
             heat_slowed: false,
+            access_points: BTreeSet::new(),
         }
     }
 
@@ -569,6 +572,8 @@ impl Engine {
         let creative = devices.iter().filter(|(_, d)| d.kind == DeviceKind::CreativeUps).map(|(&id, _)| id).collect();
         let ports = devices.iter().filter(|(_, d)| d.port.is_some()).map(|(&id, _)| id).collect();
         let heat = devices.iter().filter(|(_, d)| is_rack(d.kind)).map(|(&id, _)| (id, RackHeat::default())).collect();
+        let access_points =
+            devices.iter().filter(|(_, d)| matches!(d.kind, DeviceKind::AccessPoint(_))).map(|(&id, _)| id).collect();
         let mut craft = orders::Crafting::new();
         for (&id, device) in &devices {
             if matches!(device.kind, DeviceKind::Fabricator(_)) {
@@ -593,6 +598,7 @@ impl Engine {
             holders,
             craft,
             heat,
+            access_points,
             ..Engine::new(balance)
         }
     }
@@ -720,6 +726,9 @@ impl Engine {
         if is_rack(kind) {
             self.heat.insert(id, RackHeat::default());
         }
+        if matches!(kind, DeviceKind::AccessPoint(_)) {
+            self.access_points.insert(id);
+        }
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
         if kind == DeviceKind::CreativeUps {
@@ -747,6 +756,7 @@ impl Engine {
         self.creative.remove(&id);
         self.ports.remove(&id);
         self.heat.remove(&id);
+        self.access_points.remove(&id);
         self.topology_dirty = true;
         if let Some((network, _)) = self.topology.place_of(id) {
             let reserve = &mut self.power[network].reserve;
@@ -984,6 +994,31 @@ impl Engine {
             }
         }
         stock
+    }
+
+    /// L'identifiant du réseau de cet appareil, porté par ses baies et ses PC.
+    pub fn network_id_of(&self, id: DeviceId) -> Option<NetworkId> {
+        self.topology.network_of(id)?.id
+    }
+
+    /// La borne Wi-Fi alimentée la plus proche de `pos` qui le couvre, dans le réseau `network`
+    /// (spec 10). Pas d'atténuation par les murs : seule la distance compte.
+    pub fn access_point_for(&self, network: NetworkId, pos: Pos) -> Option<DeviceId> {
+        self.access_points
+            .iter()
+            .filter_map(|&id| {
+                let device = self.devices.get(&id).filter(|device| device.powered)?;
+                let DeviceKind::AccessPoint(tier) = device.kind else { return None };
+                if self.network_id_of(id) != Some(network) {
+                    return None;
+                }
+                let range = i64::from(self.balance.access_point_range[tier.index()]);
+                let [dx, dy, dz] = [pos.x - device.pos.x, pos.y - device.pos.y, pos.z - device.pos.z].map(i64::from);
+                let distance = dx * dx + dy * dy + dz * dz;
+                (distance <= range * range).then_some((distance, id))
+            })
+            .min()
+            .map(|(_, id)| id)
     }
 
     /// Réserve d'énergie du réseau de cet appareil, en FE.

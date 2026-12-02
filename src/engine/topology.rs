@@ -76,6 +76,8 @@ pub enum DeviceKind {
     Ups(Tier),
     /// Échangeur (spec 3.3) : collé à une baie, il la refroidit avec ses modules.
     Exchanger,
+    /// Borne Wi-Fi, niveau 1 à 3 (spec 10) : le smartphone travaille à sa portée.
+    AccessPoint(Tier),
 }
 
 impl DeviceKind {
@@ -97,7 +99,8 @@ impl DeviceKind {
             | DeviceKind::Automate
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
-            | DeviceKind::Exchanger => false,
+            | DeviceKind::Exchanger
+            | DeviceKind::AccessPoint(_) => false,
         }
     }
 
@@ -115,7 +118,8 @@ impl DeviceKind {
             | DeviceKind::Automate
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
-            | DeviceKind::Exchanger => None,
+            | DeviceKind::Exchanger
+            | DeviceKind::AccessPoint(_) => None,
         }
     }
 
@@ -132,6 +136,8 @@ impl DeviceKind {
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger => 3,
+            // Le Wi-Fi s'arrête avant le stockage : sans lui, on revient au PC.
+            DeviceKind::AccessPoint(_) => 2,
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
             DeviceKind::Fabricator(_) | DeviceKind::Automate => 1,
         }

@@ -145,6 +145,9 @@ pub struct Balance {
     pub ups_capacity: [u64; 2],
     /// Modules onduleur de baie, niveaux 1 et 2, en FE.
     pub ups_module_capacity: [u64; 2],
+    /// Bornes Wi-Fi, niveaux 1 à 3 : portée en blocs.
+    pub access_point_range: [u32; 3],
+    pub access_point_power: Power,
     /// La chaleur (spec 3) : 0 la coupe, 1 l'active.
     pub heat_enabled: u32,
     /// Multiplie la chaleur produite (option « chaleur renforcée »).
@@ -207,6 +210,7 @@ impl Balance {
             DeviceKind::Scheduler => self.scheduler_power,
             // L'échangeur consomme selon ses modules : voir `Device::idle_power`.
             DeviceKind::Ups(_) | DeviceKind::Exchanger => Power { idle: 0, active: 0 },
+            DeviceKind::AccessPoint(_) => self.access_point_power,
         }
     }
 
@@ -221,6 +225,8 @@ impl Balance {
             DeviceKind::Fabricator(tier) => Some(self.fabricator_machines[tier.index()]),
             // L'automate ne déplace pas d'objets sur le réseau : il sert une machine voisine.
             DeviceKind::Automate | DeviceKind::Scheduler | DeviceKind::Ups(_) | DeviceKind::Exchanger => None,
+            // Le smartphone travaille par la borne, à la cadence d'un PC (spec 10).
+            DeviceKind::AccessPoint(_) => Some(self.pc_machine),
         }
     }
 
@@ -239,7 +245,8 @@ impl Balance {
             | DeviceKind::Automate
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
-            | DeviceKind::Exchanger => false,
+            | DeviceKind::Exchanger
+            | DeviceKind::AccessPoint(_) => false,
         }
     }
 
@@ -258,7 +265,8 @@ impl Balance {
             | DeviceKind::Automate
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
-            | DeviceKind::Exchanger => 0,
+            | DeviceKind::Exchanger
+            | DeviceKind::AccessPoint(_) => 0,
         }
     }
 
@@ -276,7 +284,8 @@ impl Balance {
             | DeviceKind::Automate
             | DeviceKind::Scheduler
             | DeviceKind::Ups(_)
-            | DeviceKind::Exchanger => 0,
+            | DeviceKind::Exchanger
+            | DeviceKind::AccessPoint(_) => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
@@ -330,6 +339,8 @@ impl Default for Balance {
             scheduler_power: Power { idle: 1, active: 1 },
             ups_capacity: [100_000, 1_000_000],
             ups_module_capacity: [50_000, 500_000],
+            access_point_range: [32, 64, 128],
+            access_point_power: Power { idle: 4, active: 4 },
             heat_enabled: 1,
             heat_multiplier: 1,
             heat_media: [0, 0, 10, 5],

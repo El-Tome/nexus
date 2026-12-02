@@ -9,21 +9,20 @@ use mod_api::{
     StateForPlacementEvent, Text, TooltipEvent,
     MenuButtonEvent, MenuContainer, MenuPart, MenuSlotRulesEvent, OnBlockStateChangeEvent, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent,
     ScreenEvent, ScreenTooltipEvent, ServerHost,
-    SettingSpec, Tag, UseItemOnEvent, UseWithoutItemEvent,
+    SettingSpec, Tag, UseItemOnEvent, UseWithoutItemEvent, HostSide, UseItemEvent, MenuScreenEvent,
 };
 use nexus_engine::Pos;
 
 use crate::items;
 use crate::exchanger;
+use crate::phone;
 use crate::fabricator;
-use crate::crafting;
-use crate::programs;
 use crate::scheduler::{self, SchedulerClient};
-use crate::terminal_client;
 use crate::port::{self, PortAction, PortClient};
 use crate::rack::{self, RackAction};
-use crate::terminal::{self, Action, Hit, Layout, View};
-use crate::terminal_client::{full_count, TerminalClient};
+use crate::terminal::{self, Action, Layout};
+use crate::terminal_client::TerminalClient;
+use crate::terminal_screen;
 use crate::world::{side_name, Element, World};
 
 pub const DRIVE: &str = "nexus:desktop_drive";
@@ -34,6 +33,7 @@ pub const CREATIVE_UPS: &str = "nexus:creative_ups";
 pub const FIBERS: [&str; 2] = ["nexus:fiber_1", "nexus:fiber_2"];
 pub const SWITCHES: [&str; 3] = ["switch_1", "switch_2", "switch_3"];
 pub const BUNDLE: &str = "nexus:bundle";
+pub const ACCESS_POINTS: [&str; 3] = ["nexus:access_point_1", "nexus:access_point_2", "nexus:access_point_3"];
 
 /// Les fabricateurs, niveaux 1 à 3.
 pub const FABRICATORS: [&str; 3] = ["fabricator_1", "fabricator_2", "fabricator_3"];
@@ -208,7 +208,10 @@ pub fn register(
     }
     let bundle = r.block_key(BUNDLE);
     r.block_part(bundle, BundlePart { world: world.clone() });
-    for id in CABLES.into_iter().chain(FIBERS).chain([CREATIVE_UPS]) {
+    let phone_item = r.item_key(phone::ITEM);
+    r.item_part(phone_item, PhonePart { world: world.clone() });
+    r.menu_part(phone::MENU, PhoneMenu);
+    for id in CABLES.into_iter().chain(FIBERS).chain([CREATIVE_UPS]).chain(ACCESS_POINTS) {
         let key = r.block_key(id);
         r.block_part(key, PassivePart { world: world.clone() });
     }
@@ -307,7 +310,11 @@ impl BlockPart for PcPart {
         notice(&self.world, level, event);
     }
 
+    /// Avec un smartphone en main, le clic le lie au réseau du PC ; sinon le terminal s'ouvre.
     fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        if let Some(result) = self.world.link_phone(host, event.click) {
+            return Some(result);
+        }
         self.world.open_terminal(host, event.click)
     }
 
@@ -346,195 +353,17 @@ impl BlockEntityPart for PcPart {
     }
 
     fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
-        let layout = Layout::of(host);
-        let (cells, scroll, max_scroll) = self.client.cells(layout.columns, layout.rows);
-        let (search, focused) = self.client.search();
-        let draft = self.client.draft();
-        let craft = self.client.craft();
-        let status = self.client.status();
-        let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
-        let notice = programs::Notice::text(draft.notice).map(|(key, fallback)| tr(key, fallback)).unwrap_or_default();
-        let kinds = [tr("nexus.craft.from_stock", "stock"), tr("nexus.craft.made", "fabriqué"), tr("nexus.craft.lacking", "manque")];
-        let plan_lines = craft
-            .lines
-            .iter()
-            .map(|(stack, amount, kind)| {
-                let label = kinds.get(usize::from(*kind)).cloned().unwrap_or_default();
-                (format!("{} × {} ({label})", full_count(*amount), host.hover_name(stack)), *kind)
-            })
-            .collect();
-        let mut plan = crafting::plan_text(craft.status).map(|(key, fallback)| tr(key, fallback)).unwrap_or_default();
-        if craft.status == crafting::plan_state::READY {
-            plan = format!("{plan} ({} Mo)", full_count(craft.ram));
-        }
-        let orders = status
-            .orders
-            .iter()
-            .map(|(id, stack, amount, state, remaining)| {
-                let (key, fallback) = crafting::order_text(*state);
-                format!("n°{id} : {} × {} — {}, {remaining}", full_count(*amount), host.hover_name(stack), tr(key, fallback))
-            })
-            .collect();
-        let labels = terminal::Labels {
-            inventory: tr("container.inventory", "Inventaire"),
-            write: tr("nexus.terminal.write", "Écrire"),
-            clear: tr("nexus.terminal.clear", "Vider"),
-            mode: if draft.processing { tr("nexus.program.machine", "Machine") } else { tr("nexus.program.crafting", "Établi") },
-            chance: format!("{} %", draft.chance),
-            notice,
-            compute: tr("nexus.craft.compute", "Calculer"),
-            launch: tr("nexus.craft.launch", "Lancer"),
-            plan,
-            pick: tr("nexus.craft.pick", "Choisis un objet « + » dans le stock"),
-            plan_lines,
-            energy: format!("{} : {} FE", tr("nexus.status.energy", "Énergie"), full_count(status.energy)),
-            orders,
-        };
-        let icon = |id: &str| mod_api::Identifier::parse(id).ok().and_then(|id| host.item_key(&id)).and_then(|key| ItemStack::new(key, 1));
-        let tab_icons = [icon("minecraft:chest"), icon("minecraft:crafting_table"), icon("nexus:usb_key"), icon("minecraft:comparator")];
-        let view = View {
-            tab: self.client.tab(),
-            tab_icons: &tab_icons,
-            labels: &labels,
-            search: &search,
-            focused,
-            sort: self.client.sort(),
-            cells: &cells,
-            scroll,
-            max_scroll,
-            draft: &draft,
-            filter: self.client.filter(),
-            craft: &craft,
-            status: &status,
-        };
-        terminal::draw(layout, event.draw, event.origin, &view);
+        terminal_screen::draw(&self.client, host, event.draw, event.origin);
     }
 
     /// Un clic hors des emplacements : un onglet, puis ce que montre l'onglet ouvert. Ce qui
-    /// touche au serveur devient un bouton du menu. Dans le stock, un objet qu'on ne fait que
-    /// fabriquer (ou Ctrl + clic sur un objet fabricable) ouvre l'onglet craft.
+    /// touche au serveur devient un bouton du menu.
     fn screen_click(&self, host: &dyn ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
-        let layout = Layout::of(host);
-        let hit = layout.hit(event.at, self.client.tab());
-        self.client.focus(hit == Hit::Search);
-        match hit {
-            Hit::Search | Hit::Nothing | Hit::PlanLine(_) | Hit::Order(_) => None,
-            // Les résultats ne se règlent qu'en mode machine ; un clic droit ajoute 16.
-            Hit::Result(index) if self.client.draft().processing => Action::DraftCell(9 + index + if event.right { 16 } else { 0 }).id(),
-            Hit::Result(_) => None,
-            Hit::Mode => Action::ToggleMode.id(),
-            Hit::Chance if self.client.draft().processing => Action::NextChance.id(),
-            Hit::Chance => None,
-            Hit::ContinueOrder(index) => {
-                let order = self.client.status().orders.get(index).map(|(id, ..)| *id)?;
-                Action::ContinueOrder(u32::try_from(order).ok()?).id()
-            }
-            Hit::Tab(tab) => {
-                self.client.set_tab(tab);
-                None
-            }
-            Hit::Filter => {
-                self.client.next_filter();
-                None
-            }
-            Hit::DraftCell(index) => Action::DraftCell(index + if event.right { 16 } else { 0 }).id(),
-            Hit::Write => Action::Write.id(),
-            Hit::ClearDraft => Action::ClearDraft.id(),
-            Hit::Amount(delta) => {
-                self.client.add_amount(delta);
-                None
-            }
-            Hit::Compute => {
-                let amount = self.client.craft().amount;
-                Action::Compute(u32::try_from(amount).unwrap_or(u32::MAX)).id()
-            }
-            Hit::Launch => Action::Launch.id(),
-            Hit::CancelOrder(index) => {
-                let order = self.client.status().orders.get(index).map(|(id, ..)| *id)?;
-                Action::CancelOrder(u32::try_from(order).ok()?).id()
-            }
-            Hit::Sort => {
-                self.client.next_sort();
-                None
-            }
-            Hit::Scrollbar(ratio) => {
-                let (_, _, max_scroll) = self.client.cells(layout.columns, layout.rows);
-                self.client.scroll_to((ratio * max_scroll as f32).round() as u32);
-                None
-            }
-            Hit::Cell(index) => {
-                let (cells, ..) = self.client.cells(layout.columns, layout.rows);
-                let action = match cells.get(index as usize) {
-                    None => Action::Deposit,
-                    Some(cell) if cell.craftable && (cell.count == 0 || host.modifiers().control()) => {
-                        self.client.select(cell.key);
-                        Action::Select(cell.key)
-                    }
-                    Some(cell) if cell.count == 0 => return None,
-                    Some(cell) if host.modifiers().shift() => Action::TakeToInventory(cell.key),
-                    Some(cell) if event.right => Action::TakeHalf(cell.key),
-                    Some(cell) => Action::TakeStack(cell.key),
-                };
-                action.id()
-            }
-        }
+        terminal_screen::click(&self.client, host, event.at, event.right)
     }
 
     fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
-        let layout = Layout::of(host);
-        let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
-        match layout.hit(event.at, self.client.tab()) {
-            Hit::Cell(index) => {
-                let (cells, ..) = self.client.cells(layout.columns, layout.rows);
-                if let Some(cell) = cells.get(index as usize) {
-                    event.lines.push(cell.name.clone());
-                    event.lines.push(format!("× {}", full_count(cell.count)));
-                    if cell.craftable {
-                        event.lines.push(tr("nexus.craft.craftable", "Fabricable : clic (Ctrl + clic s'il y en a)"));
-                    }
-                }
-            }
-            Hit::Tab(tab) => event.lines.push(match tab {
-                terminal_client::Tab::Stock => tr("nexus.terminal.tab.stock", "Stock"),
-                terminal_client::Tab::Craft => tr("nexus.terminal.tab.craft", "Craft"),
-                terminal_client::Tab::Programs => tr("nexus.terminal.tab.programs", "Programmes"),
-                terminal_client::Tab::Status => tr("nexus.terminal.tab.status", "État"),
-            }),
-            Hit::Filter => event.lines.push(match self.client.filter() {
-                terminal_client::Filter::All => tr("nexus.terminal.filter.all", "Tout : en stock et fabricable"),
-                terminal_client::Filter::InStock => tr("nexus.terminal.filter.stock", "En stock"),
-                terminal_client::Filter::Craftable => tr("nexus.terminal.filter.craftable", "Fabricable"),
-            }),
-            Hit::DraftCell(index) => {
-                if let Some(stack) = self.client.draft().grid.get(index as usize).cloned().flatten() {
-                    event.lines.push(host.hover_name(&stack));
-                } else {
-                    event.lines.push(tr("nexus.program.cell", "Clic avec un objet : le copier ici"));
-                }
-            }
-            Hit::Result(index) => {
-                let draft = self.client.draft();
-                match draft.outputs.get(index as usize).cloned().flatten() {
-                    Some(stack) => event.lines.push(format!("{} × {}", stack.count(), host.hover_name(&stack))),
-                    None if draft.processing => event.lines.push(tr("nexus.program.output", "Clic avec un objet : un résultat")),
-                    None => {}
-                }
-            }
-            Hit::Mode => event.lines.push(tr("nexus.program.mode_help", "Établi : une recette pour un fabricateur. Machine : un traitement pour un automate")),
-            Hit::Chance => event.lines.push(tr("nexus.program.chance_help", "La chance qu'un essai donne ses résultats")),
-            Hit::ContinueOrder(_) => event.lines.push(tr("nexus.order.continue", "Continuer : autant d'essais que prévu au départ")),
-            Hit::Write => event.lines.push(tr("nexus.program.write_help", "Écrit la recette sur une clé vierge de l'inventaire")),
-            Hit::CancelOrder(_) => event.lines.push(tr("nexus.order.cancel", "Annuler : tout revient au stock")),
-            Hit::Order(index) => {
-                if let Some((id, stack, amount, state, remaining)) = self.client.status().orders.get(index) {
-                    let (key, fallback) = crafting::order_text(*state);
-                    event.lines.push(format!("n°{id} : {} × {}", full_count(*amount), host.hover_name(stack)));
-                    event.lines.push(tr(key, fallback));
-                    event.lines.push(format!("{} : {remaining}", tr("nexus.order.remaining", "Crafts restants")));
-                }
-            }
-            _ => {}
-        }
+        terminal_screen::tooltip(&self.client, host, event.at, event.lines);
     }
 
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
@@ -794,6 +623,36 @@ impl BlockEntityPart for ExchangerPart {
 
     fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
         exchanger::draw(host, event.draw, event.origin, event.data);
+    }
+}
+
+/// Le smartphone (spec 10) : clic droit en l'air, son terminal s'ouvre à portée d'une borne.
+pub struct PhonePart {
+    world: Arc<World>,
+}
+
+#[mod_api::horizon_part]
+impl ItemPart for PhonePart {
+    fn use_item(&self, host: HostSide, event: &mut UseItemEvent<'_>) -> Option<InteractionResult> {
+        if let HostSide::Server(host) = host {
+            self.world.open_phone(host, event.player, event.hand, event.stack);
+        }
+        Some(InteractionResult::Success)
+    }
+
+    fn tooltip(&self, host: &dyn ClientHost, event: &mut TooltipEvent<'_>) {
+        phone::tooltip(host, event.stack, event.lines);
+    }
+}
+
+/// L'écran du smartphone : celui du terminal. Sa case de dépôt ne garde rien (un menu sans
+/// bloc n'a pas de conteneur) : un clic dessus avec une pile la range dans le réseau.
+pub struct PhoneMenu;
+
+#[mod_api::horizon_part]
+impl MenuPart for PhoneMenu {
+    fn menu_screen(&self, host: &dyn ClientHost, _: &mut MenuScreenEvent<'_>) -> Option<Screen> {
+        Some(Layout::of(host).screen())
     }
 }
 

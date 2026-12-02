@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "minecraft:block/diamond_block",
+    "side": "minecraft:block/redstone_lamp_on"
+  }
+}

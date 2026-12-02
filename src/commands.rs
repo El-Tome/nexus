@@ -342,6 +342,7 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                     nexus_engine::DeviceKind::Scheduler => "Planificateur".to_owned(),
                     nexus_engine::DeviceKind::Ups(tier) => format!("Onduleur {}", tier.number()),
                     nexus_engine::DeviceKind::Exchanger => "Échangeur".to_owned(),
+                    nexus_engine::DeviceKind::AccessPoint(tier) => format!("Borne Wi-Fi {}", tier.number()),
                 };
                 if let Some(port) = device.port() {
                     let cells: Vec<String> = port

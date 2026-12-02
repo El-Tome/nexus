@@ -537,6 +537,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::Scheduler => 60,
         DeviceKind::Ups(tier) => 70 + i32::from(tier.number()),
         DeviceKind::Exchanger => 80,
+        DeviceKind::AccessPoint(tier) => 90 + i32::from(tier.number()),
     }
 }
 
@@ -555,6 +556,7 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         60 => Ok(DeviceKind::Scheduler),
         71..=72 => Ok(DeviceKind::Ups(tier_of(code - 70)?)),
         80 => Ok(DeviceKind::Exchanger),
+        91..=93 => Ok(DeviceKind::AccessPoint(tier_of(code - 90)?)),
         _ => Err(AttachmentError::Decode),
     }
 }

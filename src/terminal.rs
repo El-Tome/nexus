@@ -94,6 +94,12 @@ impl Layout {
         }
     }
 
+    /// Le cadre de la case de dépôt (avec sa bordure), relatif à l'écran.
+    pub fn deposit_frame(&self) -> [f32; 4] {
+        let [x, y] = self.deposit_slot();
+        [x - 1.0, y - 1.0, 18.0, 18.0]
+    }
+
     /// La case de dépôt : sous la barre de défilement, à hauteur de la barre d'outils.
     fn deposit_slot(&self) -> [f32; 2] {
         let [x, ..] = self.scrollbar();

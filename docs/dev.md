@@ -216,6 +216,11 @@ Porte : trois modpacks de test jouables de bout en bout. Ordre de travail :
 3. **Chaleur et échangeur** (fait ; spec 3 et 3.4) : chaleur par baie, recalculée chaque seconde (`src/engine/engine/heat.rs`). Une baie en pause compte comme sans énergie, un cas que le moteur gère déjà sans rien perdre. L'échangeur a quatre modules, recopiés depuis le conteneur du bloc. Son écran affiche la chaleur de la baie, et `/nexus info` sur une baie aussi.
 
    Tests : `tests/heat.rs`, et le fuzzing tire une chaleur renforcée au hasard (pauses de surchauffe dans la plupart des graines). Le benchmark autocraft coupe la chaleur : il mesure le moteur, pas l'équilibrage.
-4. **Smartphone et bornes Wi-Fi** (spec 10) : le terminal à distance, à portée d'une borne du réseau.
+4. **Smartphone et bornes Wi-Fi** (fait ; spec 10) :
+   - Moteur : bornes à trois niveaux (32, 64, 128 blocs), `Engine::access_point_for` (la borne alimentée la plus proche d'un réseau qui couvre une position) et `network_id_of`. Tests dans `tests/wifi.rs`.
+   - Jeu : le terminal du PC est extrait dans `src/terminal_screen.rs`, que partagent le PC et le smartphone (`src/phone.rs`).
+   - Le menu du smartphone n'a pas de bloc : il se dessine par les crochets d'écran génériques, et ses clics partent au serveur par un paquet (`nexus:phone_action`), traité au tick du niveau du joueur.
+   - Le serveur ne peut pas renvoyer au client une pile posée sur sa souris dans ce menu. Les prises vont donc dans l'inventaire, et l'on range en cliquant sur une pile de l'inventaire.
+   - Clés de config : `access_point.<niveau>.range` et `access_point.power.*`.
 5. **Partage entre amis** (spec 11.2) : serveur réseau, objets, machines et cœurs partagés.
 6. **Porte**.
