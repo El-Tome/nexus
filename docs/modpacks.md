@@ -9,8 +9,8 @@ Tous les identifiants sont dans l'espace `nexus`.
 | Famille | Identifiants |
 | --- | --- |
 | Câbles | `copper_cable_1..3`, `fiber_1..2`, `bundle` (faisceau), `switch_1..3` |
-| Terminaux | `desktop_drive`, `desktop_pc`, `smartphone`, `access_point_1..3` (bornes Wi-Fi) |
-| Baies et serveurs | `rack`, `large_rack`, `storage_server`, `advanced_storage_server`, `compute_server`, `network_server`, `ups_module_1..2` |
+| Terminaux | `desktop_drive`, `desktop_pc`, `smartphone`, `phone_charger`, `access_point_1..3` (bornes Wi-Fi) |
+| Baies et serveurs | `rack`, `large_rack`, `storage_server`, `advanced_storage_server`, `compute_server`, `network_server`, `ups_module_1..2`, `satellite_antenna` |
 | Supports | `floppy_disk_1..3`, `cd_1..3`, `hard_drive_1..3`, `ssd_1..3`, `upgrade_kit_2`, `upgrade_kit_3` |
 | Calcul | `processor_basic`, `_standard`, `_advanced`, `_pro`, `_server`, `_endgame` ; `ram_512mb`, `ram_2gb`, `ram_8gb`, `ram_32gb` ; `usb_key` |
 | Automatisation | `import_port_1..3`, `export_port_1..3`, `fabricator_1..3`, `automate`, `scheduler` |
@@ -52,7 +52,7 @@ Dans le tableau, `tier_N` va de 1 à 3 (fibre : 1 et 2 ; onduleurs : 1 et 2).
 
 ## Recettes
 
-Les 68 recettes sont des recettes vanilla dans `data/nexus/recipe/<objet>.json` : 59 `crafting_shaped`, 1 `crafting_shapeless` et 8 `crafting_transmute`. Chacune se débloque par un progrès `data/nexus/advancement/recipes/<catégorie>/<objet>.json`. Un data pack qui fournit le même chemin remplace la recette.
+Les 70 recettes sont des recettes vanilla dans `data/nexus/recipe/<objet>.json` : 61 `crafting_shaped`, 1 `crafting_shapeless` et 8 `crafting_transmute`. Chacune se débloque par un progrès `data/nexus/advancement/recipes/<catégorie>/<objet>.json`. Un data pack qui fournit le même chemin remplace la recette.
 
 Les 8 recettes `crafting_transmute` sont les améliorations de supports : avec un kit (`upgrade_kit_2`, `upgrade_kit_3`), le support passe au niveau suivant sans perdre son contenu, car la transmutation garde ses données.
 
@@ -79,4 +79,4 @@ Les 8 recettes `crafting_transmute` sont les améliorations de supports : avec u
 
 - Les textures sont provisoires (des textures vanilla).
 - Le partage entre amis se règle par commandes, sans écran ; les liens entre dimensions attendent l'antenne satellite.
-- Le smartphone ne se recharge que sur un PC (le chargeur n'existe pas encore).
+- Le smartphone ne travaille pas entre dimensions : il lui faut une borne du réseau dans sa dimension.

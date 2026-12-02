@@ -80,6 +80,8 @@ pub enum DeviceKind {
     AccessPoint(Tier),
     /// Antenne satellite (spec 11.1) : relie le réseau à un autre, dans une autre dimension.
     Satellite,
+    /// Chargeur de smartphone (spec 10) : il prend sur la réserve du réseau.
+    Charger,
 }
 
 impl DeviceKind {
@@ -103,7 +105,8 @@ impl DeviceKind {
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
             | DeviceKind::AccessPoint(_)
-            | DeviceKind::Satellite => false,
+            | DeviceKind::Satellite
+            | DeviceKind::Charger => false,
         }
     }
 
@@ -123,7 +126,8 @@ impl DeviceKind {
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
             | DeviceKind::AccessPoint(_)
-            | DeviceKind::Satellite => None,
+            | DeviceKind::Satellite
+            | DeviceKind::Charger => None,
         }
     }
 
@@ -142,6 +146,7 @@ impl DeviceKind {
             | DeviceKind::Exchanger => 3,
             // Le Wi-Fi s'arrête avant le stockage : sans lui, on revient au PC.
             DeviceKind::AccessPoint(_) | DeviceKind::Satellite => 2,
+            DeviceKind::Charger => 1,
             DeviceKind::ImportPort(_) | DeviceKind::ExportPort(_) => 0,
             DeviceKind::Fabricator(_) | DeviceKind::Automate => 1,
         }
@@ -195,7 +200,8 @@ impl Side {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CableKind {
     Copper(Tier),
-    /// Fibre niveau 1 ou 2 : sans longueur max ; seuls les switchs et les baies s'y branchent.
+    /// Fibre niveau 1 ou 2 : sans longueur max ; seuls les switchs, les baies et l'antenne
+    /// satellite s'y branchent.
     Fiber(Tier),
     /// Un bloc de faisceau, et le côté de son bloc précédent (le switch, ou le faisceau d'avant).
     Bundle(Side),
@@ -571,9 +577,9 @@ fn fiber_reach(cables: &HashMap<Pos, CableKind>, devices: &[(DeviceId, DeviceVie
     reached
 }
 
-/// Seuls les switchs et les baies se branchent sur une fibre (spec 1.2).
+/// Seuls les switchs, les baies et l'antenne satellite se branchent sur une fibre (spec 1.2).
 fn takes_fiber(kind: DeviceKind) -> bool {
-    matches!(kind, DeviceKind::Switch(_) | DeviceKind::Rack | DeviceKind::LargeRack)
+    matches!(kind, DeviceKind::Switch(_) | DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::Satellite)
 }
 
 /// Un bloc d'une ligne de faisceau qui transmet.

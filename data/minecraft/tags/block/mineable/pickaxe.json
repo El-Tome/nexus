@@ -31,6 +31,7 @@
     "nexus:access_point_1",
     "nexus:access_point_2",
     "nexus:access_point_3",
-    "nexus:satellite_antenna"
+    "nexus:satellite_antenna",
+    "nexus:phone_charger"
   ]
 }

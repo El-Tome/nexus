@@ -184,7 +184,7 @@ Fermé le 2 décembre 2026 : les huit étapes ci-dessous sont faites, et la port
    
    Vérifié en jeu : « coffres sous 64 → signal » allume le bloc (`powered=true`) ; « planches sous 64 → commander 4 » commande une seule fois.
    
-   Pas encore fait : couper ou activer un port, les déclencheurs d'énergie et de chaleur.
+   Ajouté au jalon 4 : déclencheurs d'énergie (« E ») et de chaleur (« C »), actions sur les ports voisins (« P- », « P+ »).
 7. **Port de sortie qui commande** (fait ; spec 9.1). Bouton « Auto oui / Auto non » de son écran. Quand un objet de ses cases manque dans le réseau et que l'inventaire visé a de la place, le port commande ce qui y tient, une pile au plus, si le réseau sait le fabriquer et qu'aucune commande de cet objet ne tourne. Le plan part sur un worker, la commande à la recherche suivante.
 
    Vérifié en jeu : un port tourné vers un coffre pousse les 4 planches du stock, commande 64 planches (16 bûches) et les pousse aussi ; faute de bûches, il ne recommande pas.
@@ -251,3 +251,8 @@ Contenu : antenne satellite, `nexus-api` 1.0, guide pour les modpacks, publicati
    - Les prises des terminaux se font sur les deux moteurs à la fois (`World::take_remote`).
    - Tests : `tests/satellite.rs` et en jeu, entre l'overworld et le Nether.
 4. **Publication** (préparée, pas faite) : elle attend l'accord de l'auteur, le nom dans le registre et la licence.
+5. **Reprises du jalon 3** (fait) :
+   - planificateur : déclencheurs d'énergie et de chaleur, actions sur les ports voisins (tests dans `tests/scheduler.rs`, dont une baie qui se régule seule) ;
+   - l'antenne satellite se branche sur la fibre ;
+   - chargeur de smartphone, et recharge payée sur la réserve, sur le PC aussi (`Engine::draw_energy`) ;
+   - chaleur de chaque baie dans l'onglet État du PC.

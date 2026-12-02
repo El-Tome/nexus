@@ -30,6 +30,10 @@ pub enum Trigger {
     Every(u32),
     /// Le planificateur reçoit un signal redstone (au front montant).
     Redstone,
+    /// La réserve d'énergie du réseau passe sous ce seuil, en FE.
+    EnergyBelow(u128),
+    /// La baie la plus chaude du réseau passe au-dessus de ce seuil, en °C.
+    HeatAbove(u128),
 }
 
 /// Ce que fait une règle déclenchée.
@@ -40,6 +44,10 @@ pub enum RuleAction {
     /// Émettre un signal redstone tant que la règle est vraie.
     #[default]
     Signal,
+    /// Couper les ports qui touchent le planificateur tant que la règle est vraie.
+    PortsOff,
+    /// Ne faire tourner les ports qui touchent le planificateur que tant que la règle est vraie.
+    PortsOn,
 }
 
 /// Une règle « quand … alors … ».
@@ -109,6 +117,23 @@ fn margin(threshold: u128) -> u128 {
     (threshold / 10).max(1)
 }
 
+/// Un seuil, sous (`below`) ou au-dessus : la règle devient vraie en le franchissant, et ne se
+/// réarme qu'au-delà de l'écart. Vrai quand elle se déclenche.
+fn threshold(entry: &mut RuleState, value: Option<u128>, threshold: u128, below: bool) -> bool {
+    let Some(value) = value else { return false };
+    let crossed = if below { value < threshold } else { value > threshold };
+    if crossed {
+        entry.active = true;
+        return std::mem::replace(&mut entry.armed, false);
+    }
+    let rearmed = if below { value >= threshold + margin(threshold) } else { value + margin(threshold) <= threshold };
+    if rearmed {
+        entry.armed = true;
+        entry.active = false;
+    }
+    false
+}
+
 impl Engine {
     /// Le planificateur de cet appareil.
     pub fn scheduler(&self, id: DeviceId) -> Option<&Scheduler> {
@@ -165,34 +190,10 @@ impl Engine {
                     entry.active = false;
                     false
                 }
-                Trigger::Below(threshold) => match amount(rule.key) {
-                    Some(amount) if amount < threshold => {
-                        entry.active = true;
-                        std::mem::replace(&mut entry.armed, false)
-                    }
-                    Some(amount) => {
-                        if amount >= threshold + margin(threshold) {
-                            entry.armed = true;
-                            entry.active = false;
-                        }
-                        false
-                    }
-                    None => false,
-                },
-                Trigger::Above(threshold) => match amount(rule.key) {
-                    Some(amount) if amount > threshold => {
-                        entry.active = true;
-                        std::mem::replace(&mut entry.armed, false)
-                    }
-                    Some(amount) => {
-                        if amount + margin(threshold) <= threshold {
-                            entry.armed = true;
-                            entry.active = false;
-                        }
-                        false
-                    }
-                    None => false,
-                },
+                Trigger::Below(value) => threshold(entry, amount(rule.key), value, true),
+                Trigger::Above(value) => threshold(entry, amount(rule.key), value, false),
+                Trigger::EnergyBelow(value) => threshold(entry, Some(u128::from(self.power[network].reserve)), value, true),
+                Trigger::HeatAbove(value) => threshold(entry, Some(self.hottest(network)), value, false),
                 Trigger::Every(seconds) => {
                     let fired = now >= entry.next;
                     if fired {
@@ -238,11 +239,36 @@ impl Engine {
             state[index].plan = self.request_plan(id, key, count);
         }
         let output = scheduler.rules.iter().zip(&state).any(|(rule, entry)| rule.action == RuleAction::Signal && entry.active);
+        // Les ports qui le touchent : coupés tant qu'une règle « couper » est vraie, ou qu'aucune
+        // règle « activer » ne l'est.
+        let active = |action: RuleAction| scheduler.rules.iter().zip(&state).any(|(rule, entry)| rule.action == action && entry.active);
+        let has = |action: RuleAction| scheduler.rules.iter().any(|rule| rule.action == action && rule.trigger != Trigger::Off);
+        let controls = has(RuleAction::PortsOff) || has(RuleAction::PortsOn);
+        let paused = powered && (active(RuleAction::PortsOff) || (has(RuleAction::PortsOn) && !active(RuleAction::PortsOn)));
+        if let Some(pos) = self.devices.get(&id).map(|device| device.pos) {
+            for neighbor in pos.neighbors() {
+                let Some(&port) = self.occupied.get(&neighbor) else { continue };
+                if let Some(port) = self.devices.get_mut(&port).and_then(|device| device.port.as_mut()) {
+                    // Sans règle de port, le planificateur rend la main.
+                    port.paused = controls && paused;
+                }
+            }
+        }
         if let Some(scheduler) = self.devices.get_mut(&id).and_then(|device| device.scheduler.as_mut()) {
             scheduler.state = state;
             scheduler.last_input = scheduler.input;
             scheduler.output = output && powered;
         }
+    }
+
+    /// La température de la baie la plus chaude du réseau, en °C.
+    fn hottest(&self, network: usize) -> u128 {
+        self.heat
+            .iter()
+            .filter(|(rack, _)| self.topology.network_index(**rack) == Some(network))
+            .map(|(_, heat)| u128::from(heat.temperature / 10))
+            .max()
+            .unwrap_or(20)
     }
 
     /// Les règles relues d'une sauvegarde.

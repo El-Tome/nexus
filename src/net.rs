@@ -249,16 +249,21 @@ pub struct OrderLine {
     pub remaining: u64,
 }
 
-/// L'onglet état : la réserve d'énergie du réseau et ses commandes.
+/// L'onglet état : la réserve d'énergie du réseau, la chaleur de ses baies et ses commandes.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct StatusUpdate {
     pub energy: u64,
+    /// Chaque baie : sa température en dixièmes de °C, et si elle est en pause.
+    pub racks: Vec<(u16, bool)>,
     pub orders: Vec<OrderLine>,
 }
 
 impl PayloadCodec for StatusUpdate {
     fn encode(&self, out: &mut PayloadWriter) {
         VarLong(i64::try_from(self.energy).unwrap_or(i64::MAX)).encode(out);
+        out.list(&self.racks, MAX_LINES, |out, &(temperature, paused)| {
+            VarInt(i32::from(temperature) * 2 + i32::from(paused)).encode(out);
+        });
         out.list(&self.orders, MAX_LINES, |out, order| {
             VarLong(order.id as i64).encode(out);
             out.bytes(&order.nbt, MAX_NBT);
@@ -270,6 +275,10 @@ impl PayloadCodec for StatusUpdate {
 
     fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
         let energy = VarLong::decode(input)?.0.max(0) as u64;
+        let racks = input.list(MAX_LINES, |input| {
+            let packed = VarInt::decode(input)?.0.max(0);
+            Ok((u16::try_from(packed / 2).unwrap_or(u16::MAX), packed % 2 == 1))
+        })?;
         let orders = input.list(MAX_LINES, |input| {
             let id = VarLong::decode(input)?.0 as u64;
             let nbt = input.bytes(MAX_NBT)?.to_vec();
@@ -278,11 +287,11 @@ impl PayloadCodec for StatusUpdate {
             let remaining = VarLong::decode(input)?.0.max(0) as u64;
             Ok(OrderLine { id, nbt, amount, state, remaining })
         })?;
-        Ok(StatusUpdate { energy, orders })
+        Ok(StatusUpdate { energy, racks, orders })
     }
 
     fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
-        payload_schema_leaf("nexus:status_update/1")
+        payload_schema_leaf("nexus:status_update/2")
     }
 }
 

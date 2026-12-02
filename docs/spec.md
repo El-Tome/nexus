@@ -43,7 +43,7 @@ Le réseau transporte des objets entre appareils ; sa seule limite est la bande 
 - Le cuivre a une **longueur max**, comptée en blocs de câble par le plus court chemin depuis l'origine la plus proche. Une origine est un switch, une baie, un PC de bureau ou un lecteur de bureau. Au-delà, le câble ne transmet plus et affiche un voyant rouge ; rien ne se casse.
 - Le voyant rouge s'allume sur les câbles au-delà de leur longueur max, et sur ceux qui ne sont reliés au réseau que par eux. Un câble qui ne touche aucune origine, même de loin, reste normal : il ne dépasse rien, il n'est relié à rien. Le voyant s'éteint dès que le câble repasse à portée (une origine plus proche, un câble de niveau supérieur).
 - Seuls les blocs de câble comptent dans la longueur. Un appareil qui n'est pas une origine (un port, par exemple) relie les câbles qui le touchent, mais ne relance pas le compte.
-- La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants. Seuls les switchs et les baies (plus tard l'antenne satellite) s'y branchent : un PC, un port ou un lecteur posé contre une fibre ne s'y connecte pas, il passe par un switch ou par du cuivre. La fibre et le cuivre ne se branchent pas l'un sur l'autre : un switch fait le lien. La fibre est l'artère, le cuivre et le faisceau la distribution.
+- La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants. Seuls les switchs, les baies et l'antenne satellite s'y branchent : un PC, un port ou un lecteur posé contre une fibre ne s'y connecte pas, il passe par un switch ou par du cuivre. La fibre et le cuivre ne se branchent pas l'un sur l'autre : un switch fait le lien. La fibre est l'artère, le cuivre et le faisceau la distribution.
 - Un câble ne compte pas des objets : il offre une bande passante que se partagent les machines qui travaillent à travers lui (1.4).
 
 **1.3 Switch et faisceau**
@@ -305,7 +305,8 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 - **Écart** : 10 % du seuil, au moins 1. Une règle « sous 100 » se déclenche sous 100, puis ne se réarme qu'à 110 ; « au-dessus de 100 » se réarme à 90. Une règle « signal » tient son signal jusqu'à son réarmement.
 - Un intervalle émet son signal pendant une seconde. Une règle redstone se déclenche au front montant et émet tant que le signal reçu dure.
 - Le planificateur émet un signal de 15 par toutes ses faces, tant qu'une de ses règles « signal » est vraie.
-- Pas encore codé : activer ou couper un port, les déclencheurs d'énergie et de chaleur.
+- Énergie et chaleur (codé au jalon 4) : « E » se déclenche quand la réserve du réseau passe sous le seuil (en FE, réglé par milliers), « C » quand sa baie la plus chaude passe au-dessus du seuil (en °C).
+- Ports (codé au jalon 4) : « P- » coupe les ports qui touchent le planificateur tant que la règle est vraie ; « P+ » ne les fait tourner que tant qu'elle l'est. Sans règle de port, le planificateur ne touche pas aux ports. Exemple : « C au-dessus de 60 °C → P- » sur le port qui remplit la baie la régule sans jamais la mettre en pause.
 - Les règles sont évaluées sur l'instantané, une fois par seconde, sur un worker.
 
 ## 10. Terminaux
@@ -325,7 +326,8 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
   - Un clic droit en l'air ouvre son terminal, s'il reste de la batterie et qu'une borne alimentée du réseau couvre le joueur. Il travaille par la borne la plus proche, à la cadence d'un PC ; une autre borne prend le relais quand on se déplace.
   - Hors de portée, objet rangé ou batterie vide : le terminal se ferme, avec un message.
   - Son menu n'a pas de bloc, donc la souris n'y porte pas de pile. Ce qu'on prend dans le stock va droit dans l'inventaire. Un clic sur une pile de l'inventaire la range dans le réseau.
-  - Pas encore codé : le chargeur, et le smartphone entre dimensions (antenne satellite).
+  - La recharge se paie : sur le PC, la batterie prend ce qui lui manque sur la réserve du réseau ; un **chargeur** (un bloc à une case, sur le réseau) recharge le smartphone qu'on y pose, jusqu'à 10 000 FE par seconde.
+  - Pas encore codé : le smartphone entre dimensions (antenne satellite).
 
 ## 11. Longue distance et partage entre amis
 

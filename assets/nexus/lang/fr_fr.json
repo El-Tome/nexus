@@ -125,10 +125,10 @@
   "nexus.key.processing": "Traitement : un automate",
   "nexus.key.chance": "Chance",
   "block.nexus.scheduler": "Planificateur",
-  "nexus.scheduler.trigger": "Quand : - éteinte, < sous, > au-dessus, T toutes les N s, R redstone",
+  "nexus.scheduler.trigger": "Quand : - éteinte, < sous, > au-dessus, T toutes les N s, R redstone, E énergie sous, C chaleur au-dessus",
   "nexus.scheduler.item": "Clic avec un objet : l'objet de la règle",
   "nexus.scheduler.value": "Gauche +1, droit −1 ; Maj ×64, Ctrl ×1000",
-  "nexus.scheduler.action": "Alors : Sig émet un signal redstone, Cmd commande la quantité",
+  "nexus.scheduler.action": "Alors : Sig signal redstone, Cmd commande, P- coupe les ports voisins, P+ ne les fait tourner que pendant la règle",
   "nexus.port.order_on": "Auto oui",
   "nexus.port.order_off": "Auto non",
   "nexus.port.order_help": "Auto oui : ce qui manque dans le réseau est commandé, une pile au plus",
@@ -163,5 +163,8 @@
   "nexus.phone.battery": "Batterie",
   "nexus.phone.unlinked": "Non lié : clic droit avec sur un PC",
   "item.nexus.network_server": "Serveur réseau",
-  "block.nexus.satellite_antenna": "Antenne satellite"
+  "block.nexus.satellite_antenna": "Antenne satellite",
+  "block.nexus.phone_charger": "Chargeur de smartphone",
+  "nexus.charger.empty": "Posez un smartphone lié",
+  "nexus.status.racks": "Baies"
 }

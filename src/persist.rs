@@ -388,8 +388,9 @@ impl RuleRecord {
     }
 }
 
-/// Une règle : son déclencheur (0 éteint, 1 sous, 2 au-dessus, 3 intervalle, 4 redstone) et sa
-/// valeur, son objet, son action (0 signal, 1 commande) et sa quantité.
+/// Une règle : son déclencheur (0 éteint, 1 sous, 2 au-dessus, 3 intervalle, 4 redstone,
+/// 5 énergie sous, 6 chaleur au-dessus) et sa valeur, son objet, son action (0 signal,
+/// 1 commande, 2 couper les ports, 3 activer les ports) et sa quantité.
 fn encode_rule(rule: &RuleRecord) -> Compound {
     let (trigger, value) = match rule.trigger {
         Trigger::Off => (0, 0),
@@ -397,10 +398,14 @@ fn encode_rule(rule: &RuleRecord) -> Compound {
         Trigger::Above(threshold) => (2, threshold),
         Trigger::Every(seconds) => (3, u128::from(seconds)),
         Trigger::Redstone => (4, 0),
+        Trigger::EnergyBelow(threshold) => (5, threshold),
+        Trigger::HeatAbove(threshold) => (6, threshold),
     };
     let (action, amount) = match rule.action {
         RuleAction::Signal => (0, 0),
         RuleAction::Craft(amount) => (1, amount),
+        RuleAction::PortsOff => (2, 0),
+        RuleAction::PortsOn => (3, 0),
     };
     let mut entry: Compound = [
         ("trigger".into(), Tag::Int(trigger)),
@@ -423,11 +428,15 @@ fn decode_rule(entry: &Compound) -> Result<RuleRecord, AttachmentError> {
         2 => Trigger::Above(value),
         3 => Trigger::Every(u32::try_from(value).unwrap_or(u32::MAX)),
         4 => Trigger::Redstone,
+        5 => Trigger::EnergyBelow(value),
+        6 => Trigger::HeatAbove(value),
         _ => return Err(AttachmentError::Decode),
     };
     let action = match int(entry, "action")? {
         0 => RuleAction::Signal,
         1 => RuleAction::Craft(tag_u128(get(entry, "amount")?)?),
+        2 => RuleAction::PortsOff,
+        3 => RuleAction::PortsOn,
         _ => return Err(AttachmentError::Decode),
     };
     let item = entry.get(&"item".into()).map(compound_of).transpose()?.cloned();
@@ -727,6 +736,7 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::Exchanger => 80,
         DeviceKind::AccessPoint(tier) => 90 + i32::from(tier.number()),
         DeviceKind::Satellite => 100,
+        DeviceKind::Charger => 110,
     }
 }
 
@@ -747,6 +757,7 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         80 => Ok(DeviceKind::Exchanger),
         91..=93 => Ok(DeviceKind::AccessPoint(tier_of(code - 90)?)),
         100 => Ok(DeviceKind::Satellite),
+        110 => Ok(DeviceKind::Charger),
         _ => Err(AttachmentError::Decode),
     }
 }

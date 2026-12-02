@@ -102,11 +102,18 @@ pub struct Port {
     pub(crate) auto_order: bool,
     /// La commande qu'il a demandée, dont le plan se calcule.
     pub(crate) plan: Option<PlanId>,
+    /// Coupé par un planificateur voisin (spec 9.2) : il ne cherche plus de travail.
+    pub(crate) paused: bool,
 }
 
 impl Port {
     pub fn new(face: Side, filter: PortFilter) -> Self {
-        Port { face, filter, target: None, transfer: None, due: 0, delay: 1, next_export: 0, auto_order: false, plan: None }
+        Port { face, filter, target: None, transfer: None, due: 0, delay: 1, next_export: 0, auto_order: false, plan: None, paused: false }
+    }
+
+    /// Coupé par un planificateur.
+    pub fn paused(&self) -> bool {
+        self.paused
     }
 
     /// Le côté vers l'inventaire visé.

@@ -71,3 +71,16 @@ fn without_a_network_server_there_is_no_satellite_link() {
     engine.tick(&mut Chests::default());
     assert!(!engine.has_satellite(pc));
 }
+
+#[test]
+fn an_antenna_takes_a_fiber() {
+    use nexus_engine::CableKind;
+    let mut engine = engine();
+    let rack = engine.place_device(at(0), DeviceKind::Rack).unwrap();
+    for x in 1..40 {
+        engine.place_cable(at(x), CableKind::Fiber(Tier::One)).unwrap();
+    }
+    let antenna = engine.place_device(at(40), DeviceKind::Satellite).unwrap();
+    engine.tick(&mut Chests::default());
+    assert_eq!(engine.topology().network_index(antenna), engine.topology().network_index(rack));
+}

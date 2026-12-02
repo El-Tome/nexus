@@ -53,6 +53,12 @@ pub fn draw(client: &TerminalClient, host: &dyn ClientHost, draw: &mut dyn DrawC
         pick: tr("nexus.craft.pick", "Choisis un objet « + » dans le stock"),
         plan_lines,
         energy: format!("{} : {} FE", tr("nexus.status.energy", "Énergie"), full_count(status.energy)),
+        heat: if status.racks.is_empty() {
+            String::new()
+        } else {
+            let temperatures: Vec<String> = status.racks.iter().map(|&(temperature, _)| format!("{} °C", temperature / 10)).collect();
+            format!("{} : {}", tr("nexus.status.racks", "Baies"), temperatures.join(", "))
+        },
         orders,
     };
     let icon = |id: &str| mod_api::Identifier::parse(id).ok().and_then(|id| host.item_key(&id)).and_then(|key| ItemStack::new(key, 1));

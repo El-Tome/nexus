@@ -113,3 +113,78 @@ fn rules_survive_a_save_and_reload() {
     assert_eq!(reloaded.scheduler(base.scheduler).unwrap().rules()[7], rule);
     assert_eq!(reloaded.state(), state);
 }
+
+#[test]
+fn an_energy_rule_signals_when_the_reserve_runs_low() {
+    let mut engine = Engine::new(Balance::default());
+    let ups = engine.place_device(at(0), DeviceKind::Ups(Tier::One)).unwrap();
+    engine.place_device(at(1), DeviceKind::Pc).unwrap();
+    let scheduler = engine.place_device(at(2), DeviceKind::Scheduler).unwrap();
+    engine.tick(&mut Chests::default());
+    engine.receive_energy(ups, 30_000);
+    engine.set_rule(scheduler, 0, Rule { trigger: Trigger::EnergyBelow(20_000), key: None, action: RuleAction::Signal });
+    run(&mut engine, &mut Chests::default(), 40);
+    assert!(!engine.scheduler(scheduler).unwrap().output(), "30 000 FE : au-dessus du seuil");
+    engine.set_rule(scheduler, 0, Rule { trigger: Trigger::EnergyBelow(40_000), key: None, action: RuleAction::Signal });
+    run(&mut engine, &mut Chests::default(), 40);
+    assert!(engine.scheduler(scheduler).unwrap().output(), "sous 40 000 FE : le signal part");
+}
+
+/// Un port d'entrée qui chauffe la baie (un disque dur très chaud), contre un planificateur :
+/// « chaleur au-dessus de 60 °C → couper les ports ». La baie se régule sans jamais se mettre
+/// en pause.
+#[test]
+fn a_heat_rule_cuts_the_ports_that_heat_the_rack() {
+    let mut balance = Balance::default();
+    balance.heat_media[MediumFamily::HardDrive.index()] = 1_000;
+    let mut engine = Engine::new(balance);
+    let rack = engine.place_device(at(0), DeviceKind::Rack).unwrap();
+    engine.insert_server(rack, 0, ServerKind::Storage, vec![Some(Medium::new(MediumFamily::HardDrive, Tier::Three))]).unwrap();
+    engine.place_device(at(1), DeviceKind::CreativeUps).unwrap();
+    let scheduler = engine.place_device(at(2), DeviceKind::Scheduler).unwrap();
+    let port = engine.place_port(at(3), DeviceKind::ImportPort(Tier::Three), nexus_engine::Side::Up).unwrap();
+    engine.set_port_target(port, Some(CHEST));
+    engine.set_rule(scheduler, 0, Rule { trigger: Trigger::HeatAbove(60), key: None, action: RuleAction::PortsOff });
+    let mut chests = Chests::with(CHEST, STONE, 1_000_000);
+    let mut cut = false;
+    let mut hottest = 0;
+    for _ in 0..60 {
+        run(&mut engine, &mut chests, 20);
+        cut |= engine.device(port).unwrap().port().unwrap().paused();
+        hottest = hottest.max(engine.rack_heat(rack).unwrap().temperature);
+        assert!(!engine.device(rack).unwrap().overheated(), "la baie ne se met jamais en pause");
+        assert_eq!(stored(&engine) + chests.total(), 1_000_000);
+    }
+    assert!(cut, "le port a été coupé");
+    assert!(hottest >= 600 && hottest < 900, "{hottest}");
+    // Sans règle de port, le planificateur rend la main.
+    engine.set_rule(scheduler, 0, Rule::default());
+    run(&mut engine, &mut chests, 40);
+    assert!(!engine.device(port).unwrap().port().unwrap().paused());
+}
+
+#[test]
+fn a_redstone_rule_runs_the_ports_only_while_powered() {
+    let mut engine = Engine::new(Balance::default());
+    let rack = engine.place_device(at(0), DeviceKind::Rack).unwrap();
+    engine.insert_server(rack, 0, ServerKind::Storage, vec![Some(Medium::new(MediumFamily::HardDrive, Tier::One))]).unwrap();
+    engine.place_device(at(1), DeviceKind::CreativeUps).unwrap();
+    let scheduler = engine.place_device(at(2), DeviceKind::Scheduler).unwrap();
+    let port = engine.place_port(at(3), DeviceKind::ImportPort(Tier::One), nexus_engine::Side::Up).unwrap();
+    engine.set_port_target(port, Some(CHEST));
+    engine.set_rule(scheduler, 0, Rule { trigger: Trigger::Redstone, key: None, action: RuleAction::PortsOn });
+    let mut chests = Chests::with(CHEST, STONE, 10_000);
+    // Les règles s'évaluent une fois par seconde : après la première, le port est coupé.
+    run(&mut engine, &mut chests, 21);
+    let before = stored(&engine);
+    run(&mut engine, &mut chests, 100);
+    assert_eq!(stored(&engine), before, "sans signal, le port ne tourne pas");
+    engine.set_scheduler_input(scheduler, true);
+    run(&mut engine, &mut chests, 100);
+    assert!(stored(&engine) > before);
+    engine.set_scheduler_input(scheduler, false);
+    run(&mut engine, &mut chests, 40);
+    let after = stored(&engine);
+    run(&mut engine, &mut chests, 100);
+    assert_eq!(stored(&engine), after, "signal coupé : le port s'arrête");
+}

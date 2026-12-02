@@ -57,3 +57,19 @@ fn reserves_survive_a_save_and_reload() {
     assert_eq!(reloaded.device(rack).unwrap().energy(), 11_000);
     run(&mut reloaded, &mut Chests::default(), 5);
 }
+
+#[test]
+fn a_charger_draws_on_the_network_reserve() {
+    let mut engine = engine();
+    let ups = engine.place_device(at(0), DeviceKind::Ups(Tier::One)).unwrap();
+    let charger = engine.place_device(at(1), DeviceKind::Charger).unwrap();
+    engine.tick(&mut Chests::default());
+    engine.receive_energy(ups, 10_000);
+    engine.tick(&mut Chests::default());
+    assert_eq!(engine.draw_energy(charger, 3_000), 3_000);
+    assert_eq!(engine.network_energy(charger), 7_000);
+    assert_eq!(engine.device(ups).unwrap().energy(), 7_000, "la réserve suit la somme des tampons");
+    assert_eq!(engine.draw_energy(charger, 50_000), 7_000, "pas plus que la réserve");
+    run(&mut engine, &mut Chests::default(), 5);
+    assert_eq!(engine.draw_energy(charger, 10), 0, "réseau sans énergie : le chargeur est en pause");
+}

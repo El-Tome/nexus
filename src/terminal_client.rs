@@ -70,6 +70,8 @@ pub struct CraftView {
 #[derive(Clone, Debug, Default)]
 pub struct StatusView {
     pub energy: u64,
+    /// Chaque baie : sa température en dixièmes de °C, et si elle est en pause.
+    pub racks: Vec<(u16, bool)>,
     /// (numéro, objet, quantité, état, crafts restants).
     pub orders: Vec<(u64, ItemStack, u64, u8, u64)>,
 }
@@ -219,7 +221,7 @@ impl TerminalClient {
             .iter()
             .filter_map(|order| Some((order.id, decode_stack(host, &order.nbt)?, order.amount, order.state, order.remaining)))
             .collect();
-        self.state().status = StatusView { energy: update.energy, orders };
+        self.state().status = StatusView { energy: update.energy, racks: update.racks, orders };
     }
 
     pub fn craft(&self) -> CraftView {

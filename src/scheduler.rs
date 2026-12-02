@@ -71,7 +71,9 @@ pub fn apply(rule: &mut Rule, op: Op, key: Option<nexus_engine::ResourceKey>) {
                 Trigger::Below(value) => Trigger::Above(value),
                 Trigger::Above(_) => Trigger::Every(10),
                 Trigger::Every(_) => Trigger::Redstone,
-                Trigger::Redstone => Trigger::Off,
+                Trigger::Redstone => Trigger::EnergyBelow(10_000),
+                Trigger::EnergyBelow(_) => Trigger::HeatAbove(70),
+                Trigger::HeatAbove(_) => Trigger::Off,
             }
         }
         Op::Item => rule.key = key,
@@ -80,13 +82,18 @@ pub fn apply(rule: &mut Rule, op: Op, key: Option<nexus_engine::ResourceKey>) {
                 Trigger::Below(value) => Trigger::Below(add(value, step)),
                 Trigger::Above(value) => Trigger::Above(add(value, step)),
                 Trigger::Every(seconds) => Trigger::Every(u32::try_from(add(u128::from(seconds), step).max(1)).unwrap_or(u32::MAX)),
+                // L'énergie se règle par milliers de FE.
+                Trigger::EnergyBelow(value) => Trigger::EnergyBelow(add(value, step * 1_000)),
+                Trigger::HeatAbove(value) => Trigger::HeatAbove(add(value, step).max(21)),
                 other => other,
             }
         }
         Op::CycleAction => {
             rule.action = match rule.action {
                 RuleAction::Signal => RuleAction::Craft(64),
-                RuleAction::Craft(_) => RuleAction::Signal,
+                RuleAction::Craft(_) => RuleAction::PortsOff,
+                RuleAction::PortsOff => RuleAction::PortsOn,
+                RuleAction::PortsOn => RuleAction::Signal,
             }
         }
         Op::Amount(step) => {
@@ -251,10 +258,14 @@ pub fn codes(rule: &Rule) -> (u8, u64, u8, u64) {
         Trigger::Above(value) => (2, value),
         Trigger::Every(seconds) => (3, u128::from(seconds)),
         Trigger::Redstone => (4, 0),
+        Trigger::EnergyBelow(value) => (5, value),
+        Trigger::HeatAbove(value) => (6, value),
     };
     let (action, amount) = match rule.action {
         RuleAction::Signal => (0, 0),
         RuleAction::Craft(amount) => (1, amount),
+        RuleAction::PortsOff => (2, 0),
+        RuleAction::PortsOn => (3, 0),
     };
     (trigger, u64::try_from(value).unwrap_or(u64::MAX), action, u64::try_from(amount).unwrap_or(u64::MAX))
 }
@@ -299,7 +310,7 @@ pub fn draw(client: &SchedulerClient, draw: &mut dyn DrawContext, origin: [f32; 
     for row in 0..ROWS {
         let index = page * ROWS + row;
         let rule = rules.get(index).cloned().unwrap_or_default();
-        let trigger = ["-", "<", ">", "T", "R"].get(usize::from(rule.trigger)).copied().unwrap_or("-");
+        let trigger = ["-", "<", ">", "T", "R", "E", "C"].get(usize::from(rule.trigger)).copied().unwrap_or("-");
         button(draw, shift(trigger_button(row), origin), trigger);
         let cell = shift(item_cell(row), origin);
         slot(draw, cell);
@@ -309,10 +320,12 @@ pub fn draw(client: &SchedulerClient, draw: &mut dyn DrawContext, origin: [f32; 
         let value = match rule.trigger {
             1 | 2 => rule.value.to_string(),
             3 => format!("{} s", rule.value),
+            5 => format!("{} kFE", rule.value / 1_000),
+            6 => format!("{} °C", rule.value),
             _ => String::new(),
         };
         field(draw, shift(value_field(row), origin), &value);
-        let action = if rule.action == 1 { "Cmd" } else { "Sig" };
+        let action = ["Sig", "Cmd", "P-", "P+"].get(usize::from(rule.action)).copied().unwrap_or("Sig");
         button(draw, shift(action_button(row), origin), action);
         let amount = if rule.action == 1 { rule.amount.to_string() } else { String::new() };
         field(draw, shift(amount_field(row), origin), &amount);

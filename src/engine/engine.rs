@@ -1053,6 +1053,36 @@ impl Engine {
             .map(|(_, id)| id)
     }
 
+    /// Prend jusqu'à `amount` FE sur la réserve du réseau de cet appareil (un chargeur, un PC
+    /// qui recharge un smartphone). Rien si l'appareil est sans énergie. Renvoie ce qui est pris.
+    pub fn draw_energy(&mut self, id: DeviceId, amount: u64) -> u64 {
+        if !self.devices.get(&id).is_some_and(|device| device.powered) {
+            return 0;
+        }
+        let Some((network, _)) = self.topology.place_of(id) else { return 0 };
+        let power = &mut self.power[network];
+        let mut bill = amount.min(power.reserve);
+        let drawn = bill;
+        power.reserve -= bill;
+        // Comme la facture du tick : sur les tampons, dans l'ordre des appareils.
+        let members = &self.topology.networks()[network].devices;
+        while bill > 0 && power.cursor < members.len() {
+            match self.devices.get_mut(&members[power.cursor]) {
+                Some(device) if device.energy > 0 => {
+                    let paid = device.energy.min(bill);
+                    device.energy -= paid;
+                    bill -= paid;
+                    if device.energy == 0 {
+                        power.cursor += 1;
+                    }
+                }
+                _ => power.cursor += 1,
+            }
+        }
+        debug_assert_eq!(bill, 0, "la réserve suit la somme des tampons");
+        drawn
+    }
+
     /// Réserve d'énergie du réseau de cet appareil, en FE.
     pub fn network_energy(&mut self, id: DeviceId) -> u64 {
         self.refresh_for_reading();
@@ -1434,6 +1464,15 @@ impl Engine {
             let Some(device) = self.devices.get(&id) else { continue };
             let (kind, powered) = (device.kind, device.powered);
             let Some(port) = device.port.as_deref() else { continue };
+            // Coupé par un planificateur : son transfert s'arrête, rien ne se perd (ce qui n'a
+            // pas bougé reste à sa source).
+            if port.paused {
+                if let Some(transfer) = port.transfer {
+                    self.cancel(transfer);
+                    self.port_mut(id).transfer = None;
+                }
+                continue;
+            }
             let Some(target) = port.target else { continue };
             if let Some(transfer) = port.transfer {
                 match self.transfers.get(&transfer).map(|t| t.blocked) {

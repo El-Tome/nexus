@@ -174,12 +174,13 @@ impl Layout {
 
     // --- Onglet état : la réserve d'énergie, puis une commande par ligne.
 
+    // Deux lignes de texte (énergie, chaleur des baies), puis les commandes.
     fn order_row(&self, index: usize) -> [f32; 4] {
-        [GRID_X, GRID_Y + 12.0 + index as f32 * CELL, self.columns as f32 * CELL, CELL]
+        [GRID_X, GRID_Y + 22.0 + index as f32 * CELL, self.columns as f32 * CELL, CELL]
     }
 
     fn order_rows(&self) -> usize {
-        ((self.rows as f32 * CELL - 12.0) / CELL).max(0.0) as usize
+        ((self.rows as f32 * CELL - 22.0) / CELL).max(0.0) as usize
     }
 
     fn cancel_button(&self, index: usize) -> [f32; 4] {
@@ -461,6 +462,8 @@ pub struct Labels {
     pub plan_lines: Vec<(String, u8)>,
     /// « Énergie : … FE ».
     pub energy: String,
+    /// « Baies : 24 °C, 31 °C » ; vide sans baie.
+    pub heat: String,
     /// Le texte de chaque commande de l'onglet état, déjà traduit.
     pub orders: Vec<String>,
 }
@@ -557,6 +560,17 @@ fn draw_craft(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view
 
 fn draw_status(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
     draw.text(&view.labels.energy, [origin[0] + GRID_X, origin[1] + GRID_Y], LABEL, false);
+    // Rouge si une baie est en pause, orange si une ralentit (au-dessus de 70 °C).
+    let racks = &view.status.racks;
+    let color = if racks.iter().any(|&(_, paused)| paused) {
+        0xFFAA_0000
+    } else if racks.iter().any(|&(temperature, _)| u64::from(temperature) > nexus_engine::SLOW_FROM) {
+        0xFFB0_6000
+    } else {
+        LABEL
+    };
+    let heat = fit(draw, &view.labels.heat, layout.columns as f32 * CELL);
+    draw.text(&heat, [origin[0] + GRID_X, origin[1] + GRID_Y + 10.0], color, false);
     for (index, (_, stack, _, state, _)) in view.status.orders.iter().take(layout.order_rows()).enumerate() {
         let [x, y, ..] = offset(origin, layout.order_row(index));
         draw.gui_draw_item_with(stack, [x + 1.0, y + 1.0], Some(""));

@@ -238,7 +238,12 @@ impl Session {
                 })
             })
             .collect();
-        let update = StatusUpdate { energy: engine.network_energy(device), orders };
+        let racks = engine
+            .network_heat(device)
+            .into_iter()
+            .map(|heat| (u16::try_from(heat.temperature).unwrap_or(u16::MAX), heat.paused))
+            .collect();
+        let update = StatusUpdate { energy: engine.network_energy(device), racks, orders };
         if self.status.as_ref() == Some(&update) {
             return;
         }

@@ -27,6 +27,38 @@ pub const BATTERY: u64 = 50_000;
 /// Ce qu'il consomme ouvert, prélevé chaque seconde : 1 FE par tick.
 pub const DRAIN_PER_SECOND: u64 = 20;
 
+/// Le menu du chargeur, déclaré dans `data/nexus/horizon/menu/phone_charger.json`.
+pub const CHARGER_MENU: &str = "nexus:phone_charger";
+pub const CHARGER: &str = "nexus:phone_charger";
+/// Ce qu'un chargeur met dans la batterie, au plus, par seconde.
+pub const CHARGE_PER_SECOND: u64 = 10_000;
+
+/// L'écran du chargeur : sa case, au milieu.
+pub fn charger_screen() -> mod_api::Screen {
+    mod_api::Screen {
+        width: 176.0,
+        height: 166.0,
+        slots: vec![Some([80.0, 20.0])],
+        inventory_y: 84.0,
+        inventory_x: 8.0,
+        own_labels: false,
+        own_background: false,
+        recipe_book: None,
+        recipe_book_toggle: None,
+    }
+}
+
+/// Sous la case : la batterie du smartphone posé (données du menu : pourcentage, ou -1).
+pub fn draw_charger(host: &dyn ClientHost, draw: &mut dyn mod_api::DrawContext, origin: [f32; 2], data: &[i32]) {
+    let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
+    let text = match data.first().copied().unwrap_or(-1) {
+        -1 => tr("nexus.charger.empty", "Posez un smartphone lié"),
+        percent => format!("{} : {percent} %", tr("nexus.phone.battery", "Batterie")),
+    };
+    let width = draw.text_width(&text);
+    draw.text(&text, [origin[0] + (176.0 - width) / 2.0, origin[1] + 44.0], 0xFF40_4040, false);
+}
+
 /// Le canal des actions du smartphone vers le serveur.
 pub const ACTION_CHANNEL: &str = "nexus:phone_action";
 

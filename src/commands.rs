@@ -394,6 +394,7 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                     nexus_engine::DeviceKind::Ups(tier) => format!("Onduleur {}", tier.number()),
                     nexus_engine::DeviceKind::Exchanger => "Échangeur".to_owned(),
                     nexus_engine::DeviceKind::AccessPoint(tier) => format!("Borne Wi-Fi {}", tier.number()),
+                    nexus_engine::DeviceKind::Charger => "Chargeur".to_owned(),
                     nexus_engine::DeviceKind::Satellite => {
                         if device.linked() { "Antenne satellite (liée)".to_owned() } else { "Antenne satellite".to_owned() }
                     }

@@ -51,6 +51,7 @@ pub enum Element {
     Exchanger,
     AccessPoint(Tier),
     Satellite,
+    Charger,
 }
 
 impl Element {
@@ -105,6 +106,7 @@ impl Element {
             "nexus:access_point_2" => Some(Element::AccessPoint(Tier::Two)),
             "nexus:access_point_3" => Some(Element::AccessPoint(Tier::Three)),
             "nexus:satellite_antenna" => Some(Element::Satellite),
+            "nexus:phone_charger" => Some(Element::Charger),
             _ => Element::port_of(id),
         }
     }
@@ -301,6 +303,9 @@ impl Level {
             Change::Placed(Element::Satellite) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Satellite);
             }
+            Change::Placed(Element::Charger) => {
+                let _ = self.engine.place_device(pos, DeviceKind::Charger);
+            }
             Change::Placed(Element::Scheduler) => {
                 let _ = self.engine.place_device(pos, DeviceKind::Scheduler);
                 self.scheduler_outputs.remove(&pos);
@@ -326,7 +331,8 @@ impl Level {
                 | Element::Ups(_)
                 | Element::Exchanger
                 | Element::AccessPoint(_)
-                | Element::Satellite,
+                | Element::Satellite
+                | Element::Charger,
             ) => {
                 self.fabricator_keys.remove(&pos);
                 self.scheduler_outputs.remove(&pos);
@@ -1213,11 +1219,21 @@ impl World {
             .flatten();
         let message = match network {
             Some(network) => {
-                let data = PhoneData { network: network.0, dimension: dimension.to_owned(), battery: phone::BATTERY };
+                // La recharge se paie sur la réserve du réseau (ce qui manque à la batterie).
+                let before = phone::data(&stack).filter(|data| data.network == network.0).map_or(0, |data| data.battery);
+                let drawn = self
+                    .with_level(dimension, |level| {
+                        let pc = level.engine.device_at(pos)?;
+                        Some(level.engine.draw_energy(pc, phone::BATTERY.saturating_sub(before)))
+                    })
+                    .flatten()
+                    .unwrap_or(0);
+                let battery = (before + drawn).min(phone::BATTERY);
+                let data = PhoneData { network: network.0, dimension: dimension.to_owned(), battery };
                 let place = ItemPlace::PlayerHand { player: click.player, hand: click.hand };
                 let edited = phone::with_data(stack, &data).is_some_and(|linked| set_stack(host, &place, linked));
                 if edited {
-                    format!("Smartphone lié au réseau n°{}, batterie pleine.", network.0)
+                    format!("Smartphone lié au réseau n°{}, batterie {} %.", network.0, battery * 100 / phone::BATTERY)
                 } else {
                     "Le smartphone n'a pas pu être lié.".to_owned()
                 }
@@ -1291,6 +1307,31 @@ impl World {
         if slot >= 1 && (mode == 0 || mode == 1) {
             self.queue_phone(player, PhoneInput::QuickMove(slot as usize));
         }
+    }
+
+    /// Une seconde de chargeur : le smartphone lié posé dans sa case reprend jusqu'à
+    /// `CHARGE_PER_SECOND` FE, pris sur la réserve du réseau. Renvoie la pile rechargée s'il y a
+    /// du changement, et le pourcentage de batterie pour l'écran (-1 sans smartphone lié).
+    pub fn charge_phone(&self, dimension: &str, pos: [i32; 3], stack: Option<&ItemStack>) -> (Option<ItemStack>, i32) {
+        let Some(stack) = stack else { return (None, -1) };
+        let Some(mut data) = phone::data(stack) else { return (None, -1) };
+        let missing = phone::BATTERY.saturating_sub(data.battery);
+        let drawn = if missing == 0 {
+            0
+        } else {
+            self.with_level(dimension, |level| {
+                let id = level.engine.device_at(Pos::new(pos[0], pos[1], pos[2]))?;
+                Some(level.engine.draw_energy(id, missing.min(phone::CHARGE_PER_SECOND)))
+            })
+            .flatten()
+            .unwrap_or(0)
+        };
+        data.battery += drawn;
+        let percent = i32::try_from(data.battery * 100 / phone::BATTERY).unwrap_or(100);
+        if drawn == 0 {
+            return (None, percent);
+        }
+        (phone::with_data(stack.clone(), &data), percent)
     }
 
     /// Une action reçue d'un smartphone : elle attend le tick du niveau de son joueur.

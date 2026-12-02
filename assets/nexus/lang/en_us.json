@@ -125,10 +125,10 @@
   "nexus.key.processing": "Process: an automaton",
   "nexus.key.chance": "Chance",
   "block.nexus.scheduler": "Scheduler",
-  "nexus.scheduler.trigger": "When: - off, < below, > above, T every N s, R redstone",
+  "nexus.scheduler.trigger": "When: - off, < below, > above, T every N s, R redstone, E energy below, C heat above",
   "nexus.scheduler.item": "Click with an item: the rule's item",
   "nexus.scheduler.value": "Left +1, right −1; Shift ×64, Ctrl ×1000",
-  "nexus.scheduler.action": "Then: Sig emits a redstone signal, Cmd orders the amount",
+  "nexus.scheduler.action": "Then: Sig redstone signal, Cmd order, P- stops nearby ports, P+ runs them only while the rule holds",
   "nexus.port.order_on": "Auto on",
   "nexus.port.order_off": "Auto off",
   "nexus.port.order_help": "Auto on: what the network lacks is ordered, one stack at most",
@@ -163,5 +163,8 @@
   "nexus.phone.battery": "Battery",
   "nexus.phone.unlinked": "Not linked: right-click a PC with it",
   "item.nexus.network_server": "Network Server",
-  "block.nexus.satellite_antenna": "Satellite Antenna"
+  "block.nexus.satellite_antenna": "Satellite Antenna",
+  "block.nexus.phone_charger": "Smartphone Charger",
+  "nexus.charger.empty": "Put a linked smartphone here",
+  "nexus.status.racks": "Racks"
 }

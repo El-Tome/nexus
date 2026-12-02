@@ -215,6 +215,8 @@ impl Balance {
             DeviceKind::AccessPoint(_) => self.access_point_power,
             // L'antenne consomme selon sa liaison : voir `Device::idle_power`.
             DeviceKind::Satellite => Power { idle: 0, active: 0 },
+            // Le chargeur ne consomme que ce qu'il met dans la batterie.
+            DeviceKind::Charger => Power { idle: 0, active: 0 },
         }
     }
 
@@ -231,7 +233,7 @@ impl Balance {
             DeviceKind::Automate | DeviceKind::Scheduler | DeviceKind::Ups(_) | DeviceKind::Exchanger => None,
             // Le smartphone travaille par la borne, à la cadence d'un PC (spec 10).
             DeviceKind::AccessPoint(_) => Some(self.pc_machine),
-            DeviceKind::Satellite => None,
+            DeviceKind::Satellite | DeviceKind::Charger => None,
         }
     }
 
@@ -252,7 +254,8 @@ impl Balance {
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
             | DeviceKind::AccessPoint(_)
-            | DeviceKind::Satellite => false,
+            | DeviceKind::Satellite
+            | DeviceKind::Charger => false,
         }
     }
 
@@ -273,7 +276,8 @@ impl Balance {
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
             | DeviceKind::AccessPoint(_)
-            | DeviceKind::Satellite => 0,
+            | DeviceKind::Satellite
+            | DeviceKind::Charger => 0,
         }
     }
 
@@ -293,7 +297,8 @@ impl Balance {
             | DeviceKind::Ups(_)
             | DeviceKind::Exchanger
             | DeviceKind::AccessPoint(_)
-            | DeviceKind::Satellite => 0,
+            | DeviceKind::Satellite
+            | DeviceKind::Charger => 0,
             DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }

@@ -59,6 +59,7 @@ pub fn acts_on_click(id: &str) -> bool {
         || id == AUTOMATE
         || id == scheduler::BLOCK
         || id == exchanger::BLOCK
+        || id == phone::CHARGER
         || id.strip_prefix("nexus:").is_some_and(|name| PORTS.contains(&name) || FABRICATORS.contains(&name))
 }
 
@@ -215,7 +216,16 @@ pub fn register(
     devices.extend(PORTS.iter().chain(&FABRICATORS).chain(&SWITCHES).map(|name| format!("nexus:{name}")));
     devices.extend(ACCESS_POINTS.map(str::to_owned));
     devices.push(SATELLITE.to_owned());
+    devices.push(phone::CHARGER.to_owned());
     crate::api::register(r, world, &devices.iter().map(String::as_str).collect::<Vec<_>>());
+    let charger_type = r.block_entity_type("phone_charger").blocks(&["phone_charger"]).build();
+    r.block_entity_part(&charger_type, ChargerPart { world: world.clone() }).expect("type de block entity du chargeur");
+    r.menu_part(phone::CHARGER_MENU, PhoneSlot);
+    let charger = r.block_key(phone::CHARGER);
+    r.block_container(
+        &charger,
+        ModContainer { slots: 1, faces: Default::default(), inputs: Vec::new(), outputs: Vec::new(), menu: Some(phone::CHARGER_MENU.to_owned()) },
+    );
     let phone_item = r.item_key(phone::ITEM);
     r.item_part(phone_item, PhonePart { world: world.clone() });
     r.menu_part(phone::MENU, PhoneMenu);
@@ -634,6 +644,74 @@ impl BlockEntityPart for ExchangerPart {
     }
 }
 
+/// Le chargeur (spec 10) : une case ; le smartphone lié qu'on y pose se recharge sur la réserve
+/// du réseau, une fois par seconde.
+pub struct ChargerPart {
+    world: Arc<World>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for ChargerPart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_fabricator(host, event.click)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_fabricator(host, event.click)
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for ChargerPart {
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let second = host.level(host.dimension()).and_then(|level| level.game_time(&*host)).is_some_and(|time| time % 20 == 0);
+        if !second {
+            *event.reply = BlockEntityTickReply::Unchanged;
+            return;
+        }
+        let stack = event.entity.items.first().cloned().flatten();
+        let (charged, percent) = self.world.charge_phone(host.dimension(), event.pos, stack.as_ref());
+        let changed = charged.is_some() || event.entity.data.first() != Some(&percent);
+        if let Some(charged) = charged {
+            event.entity.items[0] = Some(charged);
+        }
+        event.entity.data = vec![percent];
+        if !changed {
+            *event.reply = BlockEntityTickReply::Unchanged;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, _: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(phone::charger_screen())
+    }
+
+    fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        phone::draw_charger(host, event.draw, event.origin, event.data);
+    }
+}
+
+/// La case du chargeur ne prend qu'un smartphone.
+pub struct PhoneSlot;
+
+#[mod_api::horizon_part]
+impl MenuPart for PhoneSlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.container != MenuContainer::Main {
+            return;
+        }
+        event.may_place = phone::is_phone(host, event.stack);
+        event.max_stack = 1;
+    }
+}
+
 /// Le smartphone (spec 10) : clic droit en l'air, son terminal s'ouvre à portée d'une borne.
 pub struct PhonePart {
     world: Arc<World>,
@@ -833,7 +911,10 @@ impl BlockEntityPart for SchedulerPart {
     fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
         let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
         let line = match scheduler::hit(event.at, self.client.page()) {
-            Some(scheduler::Hit::Trigger(_)) => tr("nexus.scheduler.trigger", "Quand : - éteinte, < sous, > au-dessus, T toutes les N s, R redstone"),
+            Some(scheduler::Hit::Trigger(_)) => tr(
+                "nexus.scheduler.trigger",
+                "Quand : - éteinte, < sous, > au-dessus, T toutes les N s, R redstone, E énergie sous, C chaleur au-dessus",
+            ),
             Some(scheduler::Hit::Item(rule)) => match self.client.rules().get(rule).and_then(|r| r.item.clone()) {
                 Some(stack) => host.hover_name(&stack),
                 None => tr("nexus.scheduler.item", "Clic avec un objet : l'objet de la règle"),
@@ -841,7 +922,10 @@ impl BlockEntityPart for SchedulerPart {
             Some(scheduler::Hit::Value(_) | scheduler::Hit::Amount(_)) => {
                 tr("nexus.scheduler.value", "Gauche +1, droit −1 ; Maj ×64, Ctrl ×1000")
             }
-            Some(scheduler::Hit::Action(_)) => tr("nexus.scheduler.action", "Alors : Sig émet un signal redstone, Cmd commande la quantité"),
+            Some(scheduler::Hit::Action(_)) => tr(
+                "nexus.scheduler.action",
+                "Alors : Sig signal redstone, Cmd commande, P- coupe les ports voisins, P+ ne les fait tourner que pendant la règle",
+            ),
             Some(scheduler::Hit::Page) | None => return,
         };
         event.lines.push(line);

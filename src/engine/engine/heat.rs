@@ -96,6 +96,12 @@ impl RackHeat {
 }
 
 impl Engine {
+    /// L'état thermique des baies du réseau de cet appareil.
+    pub fn network_heat(&self, id: DeviceId) -> Vec<RackHeat> {
+        let Some(network) = self.topology.network_index(id) else { return Vec::new() };
+        self.heat.iter().filter(|(rack, _)| self.topology.network_index(**rack) == Some(network)).map(|(_, heat)| *heat).collect()
+    }
+
     /// L'état thermique d'une baie.
     pub fn rack_heat(&self, id: DeviceId) -> Option<RackHeat> {
         self.heat.get(&id).copied()
