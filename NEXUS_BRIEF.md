@@ -24,7 +24,9 @@ Version de travail partagée (commentable) : le doc « Nexus — conception d'un
 | Nom | Nexus (vérifier qu'il est libre dans le registre Horizon) |
 | Rapport à AE2 | Nouveau mod inspiré d'AE2 ; **pas de mode « canaux façon AE2 »** |
 | Réseau | Bande passante par câble au lieu de canaux. Cuivre 10 Mo/s → 100 Mo/s → 1 Go/s avec longueur max comptée depuis le switch ; fibre sans limite de longueur. Chaque machine prend une bande passante fixe quand elle travaille ; un câble surchargé les ralentit toutes au prorata |
-| Switch | Entrée en fibre ou en cuivre (on peut chaîner) ; sortie en **faisceau** : un seul bloc de câble, chaque machine branchée prend un brin, le faisceau s'amincit visiblement |
+| Switch | Entrée en fibre ou en cuivre (on peut chaîner) ; sortie en **faisceau** posé en ligne sans ramification : chaque appareil collé prend un brin et le faisceau s'amincit après lui ; chaque brin est un lien dédié (seuls le switch et son câble d'entrée se partagent) ; 64 blocs max |
+| Fibre | Seuls les switchs et les baies s'y branchent ; les autres appareils passent par un switch ou du cuivre |
+| Lecteur de bureau | Disquettes et CD ; disques durs et SSD seulement dans un serveur de stockage |
 | Latence | Aucune, nulle part |
 | Perte d'objets | Jamais de destruction ni de volatilité |
 | Stockage | Supports disquette → CD → disque dur → SSD (3 niveaux chacun, améliorables en gardant le contenu) ; d'autres technos plus tard |

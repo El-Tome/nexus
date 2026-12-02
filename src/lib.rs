@@ -7,27 +7,43 @@ mod blocks;
 mod commands;
 mod indicators;
 mod items;
+mod net;
 mod persist;
+mod sessions;
+mod terminal;
+mod terminal_client;
 mod world;
 
 use std::sync::Arc;
 
 use mod_api::{
-    Flow, HostSide, Hooks, LevelTickPostEvent, LevelUnloadEvent, RegisterCommandsEvent, Registrar,
-    RegistrationContext, RunModCommandEvent, ServerHost,
+    ClientHost, Flow, HostSide, Hooks, LevelTickPostEvent, LevelUnloadEvent,
+    PlayerContainerCloseEvent, RegisterCommandsEvent, Registrar, RegistrationContext,
+    RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseScrolledPreEvent, ScreenView, ServerHost,
 };
 
+use crate::terminal_client::TerminalClient;
 use crate::world::World;
 
 #[derive(Default)]
 struct Nexus {
+    /// L'état du serveur (moteur, sessions).
     world: Arc<World>,
+    /// L'écran du terminal côté client. Une seule instance du mod sert le client et le serveur
+    /// intégré : les deux états restent séparés.
+    terminal: Arc<TerminalClient>,
+}
+
+fn is_terminal(screen: &ScreenView<'_>) -> bool {
+    screen.menu == Some(terminal::MENU)
 }
 
 #[mod_api::horizon_mod]
 impl Hooks for Nexus {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
-        blocks::register(r, &self.world);
+        blocks::register(r, &self.world, &self.terminal);
+        net::register(r, self.terminal.clone());
     }
 
     /// Le moteur avance une fois par tick serveur et par niveau, après les block entities.
@@ -48,4 +64,41 @@ impl Hooks for Nexus {
     fn run_mod_command(&self, host: &mut dyn ServerHost, event: &mut RunModCommandEvent<'_>) -> Flow {
         commands::run(&self.world, host, event)
     }
+
+    fn player_container_close(&self, _: &mut dyn ServerHost, event: &mut PlayerContainerCloseEvent<'_>) {
+        self.world.close_terminal(event.player);
+    }
+
+    /// La molette fait défiler la grille du terminal.
+    fn screen_mouse_scrolled_pre(&self, _: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
+        if !is_terminal(event.screen) || event.scroll[1] == 0.0 {
+            return Flow::Continue;
+        }
+        self.terminal.scroll_by(if event.scroll[1] > 0.0 { -1 } else { 1 });
+        Flow::Cancel
+    }
+
+    /// Quand la recherche a le focus, les caractères tapés y vont.
+    fn screen_char_typed_pre(&self, _: &dyn ClientHost, event: &mut ScreenCharTypedPreEvent<'_>) -> Flow {
+        if !is_terminal(event.screen) || !self.terminal.focused() {
+            return Flow::Continue;
+        }
+        self.terminal.type_char(event.c);
+        Flow::Cancel
+    }
+
+    /// Quand la recherche a le focus, aucune touche ne ferme l'écran ni ne déplace d'objet :
+    /// Retour arrière efface, Échap et Entrée rendent la main.
+    fn screen_key_pressed_pre(&self, _: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+        if !is_terminal(event.screen) || !self.terminal.focused() {
+            return Flow::Continue;
+        }
+        if event.key.ends_with("backspace") {
+            self.terminal.backspace();
+        } else if event.key.ends_with("escape") || event.key.ends_with("enter") {
+            self.terminal.focus(false);
+        }
+        Flow::Cancel
+    }
+
 }

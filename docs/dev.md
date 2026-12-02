@@ -53,6 +53,7 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
 ## En jeu (jalon 0)
 
 - **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. Un câble hors de portée a un cœur rouge (propriété d'état `out_of_range`, tenue à jour par `src/indicators.rs`). **Objets** : `nexus:floppy_disk_1` à `_3`. Pas encore de recettes : on les prend dans l'onglet créatif « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet.
+- **PC de bureau** (`nexus:desktop_pc`) : clic droit pour ouvrir le terminal. Grille du stock du réseau (9 × 6 par défaut, réglable dans Options > Mods > Nexus), recherche (`@mod` pour filtrer par mod), tri, case de dépôt à droite de la barre d'outils. Le serveur envoie le stock à l'ouverture puis ses écarts 5 fois par seconde (`src/sessions.rs`, paquet `nexus:terminal_update`) ; le client filtre et trie (`src/terminal_client.rs`).
 - **Disquettes** : clic droit sur un lecteur avec une disquette en main pour l'insérer, clic droit main vide pour éjecter la dernière. Une disquette éjectée, ou tombée d'un lecteur cassé, garde son contenu.
 - **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur).
 - **Commandes** :
@@ -85,4 +86,18 @@ En mode `Compute::Threads` (celui du jeu), le résultat d'un worker s'applique a
 
 ## Jalon 0 : fermé
 
-Tout le cahier des charges du jalon 0 est fait (voir `NEXUS_BRIEF.md`), et la porte (benchmark ci-dessus) passe. Prochaine étape : le jalon 1 (PC de bureau, switch, baie).
+Tout le cahier des charges du jalon 0 est fait (voir `NEXUS_BRIEF.md`), et la porte (benchmark ci-dessus) passe.
+
+## Jalon 1 : plan
+
+Porte : l'écran du PC reste fluide avec des milliers d'objets. Ordre de travail, du plus risqué au plus sûr :
+
+1. **PC de bureau, onglet stock** (en cours : terminal jouable ; reste la mesure de la porte, qui demande des milliers de types, donc la baie de l'étape 3) : menu déclaré en data (`data/nexus/horizon/menu/`), ouvert au clic droit ; le jeu gère l'inventaire du joueur, Nexus dessine la grille, la recherche et le tri. Le serveur envoie au joueur une table des types puis des écarts (type, quantité) par paquets typés ; le client trie et cherche sur son propre thread. Retrait au clic, dépôt de la pile portée ou en maj-clic. Mesure de la porte : temps d'image avec 10 000 types.
+2. **CD et disques durs** : objets supports ; le lecteur de bureau prend disquettes et CD.
+3. **Baie et serveur de stockage** : menus à vrais emplacements (serveurs dans la baie, supports dans le serveur).
+4. **Ports d'entrée et de sortie** : trois niveaux, filtres (cases dessinées : Horizon n'a pas d'emplacements fantômes), cadence qui ralentit sans travail.
+5. **Switch, faisceau et fibre** (spec 1.2 et 1.3).
+6. **Config** : `config/nexus/balance.toml` et surcharge par data pack.
+7. **Recettes** de tous les objets, pour jouer en survie.
+
+API d'Horizon à utiliser (lue dans la doc du fork) : `block_container` + `menu`, `BlockEntityPart::screen` / `screen_draw` / `screen_click` / `menu_button` / `menu_quick_move`, les hooks globaux `screen_*_pre` pour la grille et le clavier, `payload_handlers()` pour les paquets (pas de codec `ItemStack` : on passe par le NBT réseau).

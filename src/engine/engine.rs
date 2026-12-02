@@ -28,6 +28,18 @@ const PLANS_PER_TICK: usize = 1_024;
 /// supports, de priorité ou de réseau.
 const REPLANS_PER_TICK: usize = 256;
 
+/// Objets qu'un terminal peut déplacer d'un coup, d'avance : une pile.
+const TERMINAL_BURST: u64 = 64;
+/// Ces objets en crédits (un objet coûte une seconde de vitesse, soit 20 ticks).
+const FULL_BURST: u64 = TERMINAL_BURST * TICKS_PER_SECOND;
+
+/// Une position dans le journal du stock (voir [`Engine::stock_changes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StockCursor {
+    epoch: u64,
+    seq: u64,
+}
+
 /// Un inventaire hors du réseau (coffre, machine, joueur), exposé par la couche de jeu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ExternalId(pub u32);
@@ -137,6 +149,9 @@ pub struct Device {
     /// Transferts au travail qui passent par cet appareil (machine ou support) : il est actif
     /// tant qu'il y en a un.
     users: u32,
+    /// Crédits d'avance pour les opérations immédiates d'un terminal, à leur dernier calcul.
+    burst: u64,
+    burst_tick: u64,
 }
 
 impl Device {
@@ -148,7 +163,7 @@ impl Device {
         energy: u64,
         network_id: Option<NetworkId>,
     ) -> Self {
-        Device { kind, pos, priority, slots, energy, network_id, powered: false, users: 0 }
+        Device { kind, pos, priority, slots, energy, network_id, powered: false, users: 0, burst: FULL_BURST, burst_tick: 0 }
     }
 
     pub fn kind(&self) -> DeviceKind {
@@ -257,6 +272,12 @@ pub struct Engine {
     flow_job: Option<Job<FlowResult>>,
     flow_dirty: bool,
     times: WorkerTimes,
+    /// Les types dont la quantité a changé, dans l'ordre : les terminaux n'envoient que ces écarts.
+    journal: Vec<ResourceKey>,
+    /// Le numéro du premier élément du journal.
+    journal_start: u64,
+    /// Change quand les réseaux changent : un terminal relit alors tout son stock.
+    stock_epoch: u64,
     /// Choix de support encore permis ce tick.
     plans_left: usize,
 }
@@ -285,6 +306,9 @@ impl Engine {
             flow_job: None,
             flow_dirty: false,
             times: WorkerTimes::default(),
+            journal: Vec::new(),
+            journal_start: 0,
+            stock_epoch: 0,
             plans_left: 0,
         }
     }
@@ -394,6 +418,8 @@ impl Engine {
             network_id: None,
             powered: false,
             users: 0,
+            burst: FULL_BURST,
+            burst_tick: 0,
         };
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
@@ -417,6 +443,7 @@ impl Engine {
         for (index, medium) in device.slots.iter().enumerate() {
             for (key, _) in medium.iter().flat_map(Medium::contents) {
                 self.holders.remove(key, Slot { device: id, index });
+                self.journal.push(key);
             }
         }
         self.media_changed();
@@ -466,6 +493,7 @@ impl Engine {
             Some(slot @ None) => {
                 for (key, _) in medium.contents() {
                     self.holders.add(key, Slot { device: id, index });
+                    self.journal.push(key);
                 }
                 *slot = Some(medium);
                 self.media_changed();
@@ -480,6 +508,7 @@ impl Engine {
         let medium = self.devices.get_mut(&id)?.slots.get_mut(index)?.take()?;
         for (key, _) in medium.contents() {
             self.holders.remove(key, Slot { device: id, index });
+            self.journal.push(key);
         }
         self.media_changed();
         Some(medium)
@@ -549,6 +578,142 @@ impl Engine {
     pub fn network_energy(&mut self, id: DeviceId) -> u64 {
         self.refresh_for_reading();
         self.topology.place_of(id).map_or(0, |(network, _)| self.power[network].reserve)
+    }
+
+    /// Combien d'objets `key` le réseau de cet appareil contient. Ne parcourt que les supports
+    /// qui ont ce type.
+    pub fn network_amount(&self, id: DeviceId, key: ResourceKey) -> u128 {
+        let Some(network) = self.topology.network_index(id) else { return 0 };
+        self.holders
+            .of(key)
+            .filter(|slot| self.topology.network_index(slot.device) == Some(network))
+            .filter_map(|slot| self.devices.get(&slot.device)?.slots.get(slot.index)?.as_ref())
+            .map(|medium| medium.amount(key))
+            .sum()
+    }
+
+    /// Où en est le journal du stock maintenant.
+    pub fn stock_cursor(&self) -> StockCursor {
+        StockCursor { epoch: self.stock_epoch, seq: self.journal_start + self.journal.len() as u64 }
+    }
+
+    /// Les types dont la quantité a changé depuis `since`, sans doublon. `None` quand l'écart
+    /// est perdu (les réseaux ont changé, ou le journal a été vidé) : il faut relire tout le stock.
+    pub fn stock_changes(&self, since: StockCursor) -> Option<Vec<ResourceKey>> {
+        if since.epoch != self.stock_epoch || since.seq < self.journal_start {
+            return None;
+        }
+        let from = usize::try_from(since.seq - self.journal_start).ok()?;
+        let mut keys: Vec<ResourceKey> = self.journal.get(from..)?.to_vec();
+        keys.sort_unstable();
+        keys.dedup();
+        Some(keys)
+    }
+
+    /// Oublie le journal avant `keep` (le plus ancien curseur encore lu), ou tout s'il n'y a
+    /// plus de lecteur.
+    pub fn trim_stock_journal(&mut self, keep: Option<StockCursor>) {
+        let upto = match keep {
+            Some(cursor) if cursor.epoch == self.stock_epoch => cursor.seq.max(self.journal_start),
+            _ => self.journal_start + self.journal.len() as u64,
+        };
+        let drop = usize::try_from(upto - self.journal_start).unwrap_or(usize::MAX).min(self.journal.len());
+        self.journal.drain(..drop);
+        self.journal_start += drop as u64;
+    }
+
+    // --- Terminal -------------------------------------------------------------------------------
+
+    /// Ce qu'une machine peut encore déplacer tout de suite, en objets : une pile d'avance au
+    /// plus, qui se recharge à sa vitesse (spec 10 : un terminal n'a pas de latence, mais garde
+    /// la cadence de sa machine). `None` si l'appareil n'est pas une machine alimentée et reliée.
+    fn burst_items(&mut self, id: DeviceId) -> Option<(usize, u64)> {
+        let ticks = self.ticks;
+        let network = self.topology.network_index(id)?;
+        let device = self.devices.get_mut(&id)?;
+        let machine = self.balance.machine(device.kind)?;
+        if !device.powered {
+            return None;
+        }
+        let elapsed = ticks.saturating_sub(device.burst_tick);
+        device.burst = (device.burst + elapsed.saturating_mul(machine.speed)).min(FULL_BURST);
+        device.burst_tick = ticks;
+        Some((network, device.burst / TICKS_PER_SECOND))
+    }
+
+    fn spend_burst(&mut self, id: DeviceId, items: u128) {
+        if let Some(device) = self.devices.get_mut(&id) {
+            let cost = u64::try_from(items).unwrap_or(u64::MAX).saturating_mul(TICKS_PER_SECOND);
+            device.burst = device.burst.saturating_sub(cost);
+        }
+    }
+
+    /// Retire tout de suite jusqu'à `max` objets `key` du réseau, par la machine `id` (un PC),
+    /// selon les règles de sortie (spec 5.2). Renvoie ce qui est sorti : l'appelant le remet au
+    /// joueur, et doit donc ne demander que ce que le joueur peut recevoir.
+    pub fn take_now(&mut self, id: DeviceId, key: ResourceKey, max: u128) -> u128 {
+        let Some((network, burst)) = self.burst_items(id) else { return 0 };
+        let mut left = max.min(u128::from(burst));
+        let mut taken = 0;
+        while left > 0 {
+            let Some(slot) = self.export_source(network, key) else { break };
+            let medium = self.devices.get_mut(&slot.device).and_then(|d| d.slots[slot.index].as_mut()).expect("support choisi");
+            let got = medium.extract(key, left);
+            if medium.amount(key) == 0 {
+                self.holders.remove(key, slot);
+            }
+            if got == 0 {
+                break;
+            }
+            left -= got;
+            taken += got;
+        }
+        if taken > 0 {
+            self.journal.push(key);
+            self.spend_burst(id, taken);
+        }
+        taken
+    }
+
+    /// Range tout de suite jusqu'à `amount` objets `key` dans le réseau, par la machine `id`,
+    /// selon les règles d'entrée (spec 5.2). Renvoie ce qui est entré : le reste reste au joueur.
+    pub fn put_now(&mut self, id: DeviceId, key: ResourceKey, amount: u128) -> u128 {
+        let Some((network, burst)) = self.burst_items(id) else { return 0 };
+        let stored = self.store(network, key, amount.min(u128::from(burst)));
+        self.spend_burst(id, stored);
+        stored
+    }
+
+    /// Rend au réseau de la machine `id` des objets sortis par [`take_now`](Self::take_now) que
+    /// le joueur n'a pas pu recevoir, sans compter la cadence. Renvoie ce qui est rentré.
+    pub fn put_back(&mut self, id: DeviceId, key: ResourceKey, amount: u128) -> u128 {
+        let Some(network) = self.topology.network_index(id) else { return 0 };
+        self.store(network, key, amount)
+    }
+
+    /// Range des objets dans un réseau selon les règles d'entrée (spec 5.2).
+    fn store(&mut self, network: usize, key: ResourceKey, amount: u128) -> u128 {
+        let mut left = amount;
+        let mut stored = 0;
+        while left > 0 {
+            let Some(slot) = self.import_target(network, key) else { break };
+            let balance = &self.balance;
+            let medium = self.devices.get_mut(&slot.device).and_then(|d| d.slots[slot.index].as_mut()).expect("support choisi");
+            let held = medium.amount(key) > 0;
+            let got = medium.insert(balance, key, left);
+            if !held && got > 0 {
+                self.holders.add(key, slot);
+            }
+            if got == 0 {
+                break;
+            }
+            left -= got;
+            stored += got;
+        }
+        if stored > 0 {
+            self.journal.push(key);
+        }
+        stored
     }
 
     // --- Transferts ------------------------------------------------------------------------------
@@ -686,6 +851,9 @@ impl Engine {
         self.media_levels = vec![None; topology.networks().len()];
         self.topology = Arc::new(topology);
         self.topology_version += 1;
+        self.stock_epoch += 1;
+        self.journal_start += self.journal.len() as u64;
+        self.journal.clear();
         self.media_gen += 1;
         self.flow_dirty = true;
     }
@@ -1138,6 +1306,9 @@ impl Engine {
             (false, true) => self.holders.add(key, slot),
             (true, false) => self.holders.remove(key, slot),
             _ => {}
+        }
+        if moved > 0 {
+            self.journal.push(key);
         }
         transfer.credit -= u64::try_from(moved).expect("borné par le crédit") * cost;
         transfer.remaining -= moved;

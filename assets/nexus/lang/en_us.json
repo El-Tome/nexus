@@ -5,5 +5,9 @@
   "block.nexus.desktop_drive": "Desktop Drive",
   "item.nexus.floppy_disk_1": "Floppy Disk (512 MB)",
   "item.nexus.floppy_disk_2": "Floppy Disk (1 GB)",
-  "item.nexus.floppy_disk_3": "Floppy Disk (2 GB)"
+  "item.nexus.floppy_disk_3": "Floppy Disk (2 GB)",
+  "block.nexus.desktop_pc": "Desktop PC",
+  "nexus.terminal.search": "Search…",
+  "nexus.setting.terminal_columns": "Terminal columns",
+  "nexus.setting.terminal_rows": "Terminal rows"
 }

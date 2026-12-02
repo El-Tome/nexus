@@ -5,5 +5,9 @@
   "block.nexus.desktop_drive": "Lecteur de bureau",
   "item.nexus.floppy_disk_1": "Disquette (512 Mo)",
   "item.nexus.floppy_disk_2": "Disquette (1 Go)",
-  "item.nexus.floppy_disk_3": "Disquette (2 Go)"
+  "item.nexus.floppy_disk_3": "Disquette (2 Go)",
+  "block.nexus.desktop_pc": "PC de bureau",
+  "nexus.terminal.search": "Rechercher…",
+  "nexus.setting.terminal_columns": "Colonnes du terminal",
+  "nexus.setting.terminal_rows": "Lignes du terminal"
 }

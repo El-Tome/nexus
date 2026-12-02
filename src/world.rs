@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use mod_api::{
-    BlockClick, Capability, Host, HostTransaction, InteractionResult, ItemResource,
+    BlockClick, Capability, Host, HostTransaction, InteractionResult, ItemResource, ItemStack,
     ResourceHandler, ServerHost, ENTITY_ITEMS,
 };
 use nexus_engine::{
@@ -17,6 +17,8 @@ use nexus_engine::{
 };
 
 use crate::indicators::Indicators;
+use crate::sessions::Sessions;
+use crate::terminal::Action;
 use crate::items::{self, ItemTable};
 use crate::persist::{LEVEL, MediumRecord, SavedLevel};
 
@@ -25,6 +27,7 @@ use crate::persist::{LEVEL, MediumRecord, SavedLevel};
 pub enum Element {
     Cable(Tier),
     Drive,
+    Pc,
 }
 
 impl Element {
@@ -34,6 +37,7 @@ impl Element {
             "nexus:copper_cable_2" => Some(Element::Cable(Tier::Two)),
             "nexus:copper_cable_3" => Some(Element::Cable(Tier::Three)),
             "nexus:desktop_drive" => Some(Element::Drive),
+            "nexus:desktop_pc" => Some(Element::Pc),
             _ => None,
         }
     }
@@ -59,6 +63,8 @@ pub struct Level {
     read_only: bool,
     /// Le voyant rouge des câbles hors de portée.
     indicators: Indicators,
+    /// Les terminaux ouverts sur les PC de ce niveau.
+    sessions: Sessions,
 }
 
 impl Level {
@@ -92,6 +98,7 @@ impl Level {
             dirty: false,
             read_only,
             indicators: Indicators::default(),
+            sessions: Sessions::default(),
         }
     }
 
@@ -114,10 +121,13 @@ impl Level {
             Change::Placed(Element::Drive) => {
                 let _ = self.engine.place_device(pos, DeviceKind::DesktopDrive);
             }
+            Change::Placed(Element::Pc) => {
+                let _ = self.engine.place_device(pos, DeviceKind::Pc);
+            }
             Change::Removed(Element::Cable(_)) => {
                 self.engine.remove_cable(pos);
             }
-            Change::Removed(Element::Drive) => {
+            Change::Removed(Element::Drive | Element::Pc) => {
                 if let Some(removed) = self.engine.device_at(pos).and_then(|id| self.engine.remove_device(id)) {
                     self.drops.extend(removed.media.into_iter().map(|medium| (pos, medium)));
                 }
@@ -211,6 +221,7 @@ impl World {
             level.dirty = true;
         }
         level.indicators.sync(host, &mut level.engine);
+        level.sessions.sync(host, &mut level.engine, &level.items);
         if level.dirty {
             level.save(host);
         }
@@ -272,6 +283,129 @@ impl World {
             self.give_back(host, click.player, dimension, medium);
         }
         Some(InteractionResult::Success)
+    }
+
+    /// Clic droit sur un PC : son terminal s'ouvre pour ce joueur.
+    pub fn open_terminal(&self, host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<InteractionResult> {
+        let player = host.player(click.player)?;
+        let level = host.level(host.dimension())?;
+        let entity = host.block_entity(level, click.pos)?;
+        match player.open_menu(host, entity) {
+            Ok(true) => {
+                let pos = Pos::new(click.pos[0], click.pos[1], click.pos[2]);
+                self.with_level(host.dimension(), |level| level.sessions.open(click.player, pos));
+                Some(InteractionResult::Success)
+            }
+            Ok(false) | Err(_) => Some(InteractionResult::Fail),
+        }
+    }
+
+    /// Le joueur a fermé un menu : s'il regardait un terminal, sa session s'arrête.
+    pub fn close_terminal(&self, player: u128) {
+        for level in self.levels.lock().expect("niveaux").values_mut() {
+            level.sessions.close(player);
+        }
+    }
+
+    /// Fait entrer une pile dans le réseau par le PC en `pos`, à sa cadence. Renvoie ce qui n'est
+    /// pas entré.
+    pub fn deposit(&self, host: &mut dyn ServerHost, pos: [i32; 3], mut stack: ItemStack) -> Option<ItemStack> {
+        let dimension = host.dimension();
+        let pos = Pos::new(pos[0], pos[1], pos[2]);
+        let count = stack.count();
+        let resource = ItemResource::of(&stack);
+        let identity = items::identity(host_ref(host), &resource);
+        let accepted = identity
+            .and_then(|identity| {
+                self.with_level(dimension, |level| {
+                    let id = level.engine.device_at(pos)?;
+                    let key = level.items.key(identity, Some(resource));
+                    let accepted = level.engine.put_now(id, key, u128::from(count));
+                    if accepted > 0 {
+                        level.mark_dirty();
+                    }
+                    Some(accepted)
+                })
+            })
+            .flatten()
+            .unwrap_or(0);
+        let left = count - u32::try_from(accepted).expect("au plus la pile");
+        if left == 0 {
+            return None;
+        }
+        let _ = stack.set_count(left);
+        Some(stack)
+    }
+
+    /// Un clic dans la grille du terminal (spec 10). Avec une pile portée par la souris, quel que
+    /// soit le clic, la pile entre dans le réseau ; sinon, le clic prend des objets du type visé.
+    /// Retraits et dépôts sont immédiats, à la cadence du PC (une pile d'avance).
+    pub fn terminal_action(
+        &self,
+        host: &mut dyn ServerHost,
+        player: u128,
+        pos: [i32; 3],
+        action: Action,
+        carried: &mut Option<ItemStack>,
+    ) {
+        if let Some(stack) = carried.take() {
+            *carried = self.deposit(host, pos, stack);
+            return;
+        }
+        let dimension = host.dimension();
+        let pos = Pos::new(pos[0], pos[1], pos[2]);
+        let (key, half) = match action {
+            Action::Deposit => return,
+            Action::TakeStack(key) | Action::TakeToInventory(key) => (ResourceKey(key), false),
+            Action::TakeHalf(key) => (ResourceKey(key), true),
+        };
+        let Some(resource) = self.with_level(dimension, |level| level.items.resource(key).cloned()).flatten() else {
+            return;
+        };
+        let max = host.max_stack_size(resource.as_stack().item()).unwrap_or(64).max(1);
+        // La pile se prépare avant de prendre quoi que ce soit : rien ne sort sans place où aller.
+        let Some(mut stack) = resource.to_stack(max) else { return };
+        let taken = self
+            .with_level(dimension, |level| {
+                let id = level.engine.device_at(pos)?;
+                let want = if half {
+                    (level.engine.network_amount(id, key).min(u128::from(max)) + 1) / 2
+                } else {
+                    u128::from(max)
+                };
+                let taken = level.engine.take_now(id, key, want);
+                level.mark_dirty();
+                Some(taken)
+            })
+            .flatten()
+            .unwrap_or(0);
+        let Ok(taken) = u32::try_from(taken) else { return };
+        if taken == 0 || stack.set_count(taken).is_err() {
+            return;
+        }
+        if let Action::TakeToInventory(_) = action {
+            let given = host.player(player).is_some_and(|target| target.give_stack(host, stack.clone()).is_ok());
+            if !given {
+                // Le joueur ne peut rien recevoir : la pile retourne dans le réseau, et ce que le
+                // réseau ne reprend pas tombe devant le PC. Rien ne se perd.
+                let back = self
+                    .with_level(dimension, |level| {
+                        let id = level.engine.device_at(pos)?;
+                        Some(level.engine.put_back(id, key, u128::from(taken)))
+                    })
+                    .flatten()
+                    .unwrap_or(0);
+                let left = taken - u32::try_from(back).expect("au plus la pile");
+                if left > 0 && stack.set_count(left).is_ok() {
+                    let (x, y, z) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 1.2, f64::from(pos.z) + 0.5);
+                    if let Some(level) = host.level(dimension) {
+                        let _ = level.spawn_item(host, x, y, z, stack, 10);
+                    }
+                }
+            }
+        } else {
+            *carried = Some(stack);
+        }
     }
 
     /// Clic droit main vide sur un lecteur : le dernier support occupé revient au joueur.

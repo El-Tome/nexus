@@ -22,7 +22,7 @@ mod worker;
 pub use balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND, Tier};
 pub use engine::{
     Bandwidth, Blocked, Device, Direction, Engine, ExternalId, Externals, PlaceError, RemovedDevice,
-    Slot, TickReport, Transfer, TransferId,
+    Slot, StockCursor, TickReport, Transfer, TransferId,
 };
 pub use medium::{Medium, MediumFamily};
 pub use resource::{Interner, ResourceKey};

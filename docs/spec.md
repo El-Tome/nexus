@@ -43,14 +43,16 @@ Le réseau transporte des objets entre appareils ; sa seule limite est la bande 
 - Le cuivre a une **longueur max**, comptée en blocs de câble par le plus court chemin depuis l'origine la plus proche. Une origine est un switch, une baie, un PC de bureau ou un lecteur de bureau. Au-delà, le câble ne transmet plus et affiche un voyant rouge ; rien ne se casse.
 - Le voyant rouge s'allume sur les câbles au-delà de leur longueur max, et sur ceux qui ne sont reliés au réseau que par eux. Un câble qui ne touche aucune origine, même de loin, reste normal : il ne dépasse rien, il n'est relié à rien. Le voyant s'éteint dès que le câble repasse à portée (une origine plus proche, un câble de niveau supérieur).
 - Seuls les blocs de câble comptent dans la longueur. Un appareil qui n'est pas une origine (un port, par exemple) relie les câbles qui le touchent, mais ne relance pas le compte.
-- La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants.
+- La fibre n'a pas de longueur max. Elle relie switchs, baies et sites distants. Seuls les switchs et les baies (plus tard l'antenne satellite) s'y branchent : un PC, un port ou un lecteur posé contre une fibre ne s'y connecte pas, il passe par un switch ou par du cuivre. La fibre est l'artère, le cuivre et le faisceau la distribution.
 - Un câble ne compte pas des objets : il offre une bande passante que se partagent les machines qui travaillent à travers lui (1.4).
 
 **1.3 Switch et faisceau**
 
 - Un switch accepte en entrée une fibre ou un câble cuivre ; on peut donc chaîner des switchs.
-- En sortie, on tire un **faisceau** depuis le switch : un seul bloc de câble qui contient autant de brins que le switch a de ports (8, 24 ou 48).
-- Chaque appareil branché sur le faisceau prend un brin ; le modèle du faisceau s'amincit à chaque brin pris. Quand tous les brins sont pris, le faisceau ne peut plus alimenter de nouvel appareil.
+- En sortie, on tire un **faisceau** depuis le switch : on le pose comme un câble, en une seule ligne, sans ramification. Il contient autant de brins que le switch a de ports (8, 24 ou 48).
+- Chaque appareil collé au faisceau prend un brin, et le faisceau s'amincit après lui. Les brins se donnent dans l'ordre de la ligne, du switch vers le bout. Quand tous les brins sont pris, un nouvel appareil collé au faisceau ne s'y connecte pas.
+- Chaque brin est un lien dédié : les appareils d'un même faisceau ne se partagent pas sa bande passante, seulement celle du switch et de son câble d'entrée.
+- Un faisceau mesure au plus 64 blocs, comptés depuis le switch. Un câble cuivre ne se branche pas sur un faisceau.
 - Le switch a une bande passante interne max (section 13) : la somme de ce que prennent les machines qui passent par lui ne peut pas la dépasser.
 
 **1.4 Bande passante**
@@ -155,7 +157,7 @@ Le stockage du réseau est la somme de tous les supports insérés (lecteurs, se
 
 La baie est le cœur d'une installation ; les serveurs arrivent pré-assemblés et fonctionnent dès qu'on les y glisse.
 
-- **Lecteur de bureau** : avant la baie, un petit bloc avec 2 emplacements de support. Il suffit pour démarrer.
+- **Lecteur de bureau** : avant la baie, un petit bloc avec 2 emplacements de support, pour des disquettes ou des CD. Il suffit pour démarrer. Les disques durs et les SSD demandent un serveur de stockage.
 - **Baie** : un bloc de 2 de haut avec 4 emplacements (baie simple) ou 8 (grande baie). Plusieurs baies sur un même réseau additionnent leurs serveurs.
 - **Serveurs** : chacun occupe un emplacement.
 
@@ -262,6 +264,11 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 ## 10. Terminaux
 
 - **PC de bureau** : un seul bloc pour tout. Onglets : stock (recherche, tri, dépôt et retrait), craft (grille 3×3 qui se recharge depuis le réseau, demandes de fabrication), programmes (écriture sur clé USB), état (énergie, chaleur par baie, bande passante, commandes en cours).
+- **Disposition de l'onglet stock** : réglable par chaque joueur (nombre de colonnes et de lignes de la grille, réglage gardé côté client) ; par défaut, celle d'un double coffre : une grille de 9 × 6 au-dessus de l'inventaire du joueur. La recherche et les boutons de tri sont au-dessus de la grille, la barre de défilement à sa droite.
+- **Clics dans la grille** : avec une pile en main, n'importe quel clic la range dans le réseau. Main vide, un clic gauche prend une pile du type visé, un clic droit une demi-pile, maj + clic une pile vers l'inventaire.
+- **Case de dépôt**, à droite de la barre d'outils : ce qu'on y pose (à la main, ou par maj + clic depuis l'inventaire) entre dans le réseau ; ce qui ne rentre pas y reste, visible et reprenable.
+- **Cadence** : retraits et dépôts sont immédiats, sans latence, mais suivent la vitesse du PC (section 13) : une pile d'avance, puis 64 objets par seconde. Sans énergie, le terminal ne déplace rien ; le stock reste lisible.
+- **Tri** : par quantité (par défaut), par nom ou par mod, d'un bouton à gauche de la recherche.
 - **Recherche** : texte libre tolérant aux fautes, `#` pour un tag, `@` pour un mod ; tri par nom, quantité ou mod ; filtre « en stock » ou « fabricable ». Le tri et la recherche tournent côté client, sur ses propres threads.
 - **Smartphone** : les mêmes onglets, sur soi. Fonctionne à portée d'une borne Wi-Fi du réseau. Batterie rechargeable sur le PC ou un chargeur.
 - **Borne Wi-Fi** : portée en blocs autour d'elle (section 13), trois niveaux. Plusieurs bornes étendent la couverture. Pas d'atténuation par les murs.
