@@ -1,0 +1,7 @@
+{
+  "parent": "minecraft:block/cube_column",
+  "textures": {
+    "end": "minecraft:block/structure_block",
+    "side": "minecraft:block/copper_bulb_lit"
+  }
+}

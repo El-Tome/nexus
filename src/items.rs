@@ -1,9 +1,9 @@
-//! Identité durable des objets, et disquettes en tant qu'objets du jeu.
+//! Identité durable des objets, et supports (disquettes, CD…) en tant qu'objets du jeu.
 
 use mod_api::{Compound, Host, Identifier, ItemResource, ItemStack, Tag};
-use nexus_engine::{Interner, ResourceKey, Tier};
+use nexus_engine::{Interner, MediumFamily, ResourceKey, ServerKind, Tier};
 
-use crate::persist::{self, MediumRecord};
+use crate::persist::{self, DropRecord, MediumRecord};
 
 /// Les types d'objets que le réseau a vus : une clé de session et l'objet sérialisé, qui est
 /// son identité durable (objet + composants).
@@ -44,12 +44,35 @@ impl ItemTable {
         self.keys.resolve(key)
     }
 
-    /// Nom lisible : l'identifiant de l'objet (`minecraft:stone`).
+    /// Nom lisible : l'identifiant de l'objet (`minecraft:stone`), suivi de son nom personnalisé
+    /// (`minecraft:diamond « Test 00012 »`) ou d'une marque s'il a d'autres composants : deux
+    /// lignes au même identifiant sont alors deux types différents.
     pub fn name(&self, key: ResourceKey) -> String {
-        match self.identity(key).and_then(|nbt| nbt.get(&"id".into())) {
+        let Some(nbt) = self.identity(key) else { return format!("objet #{}", key.0) };
+        let id = match nbt.get(&"id".into()) {
             Some(Tag::String(id)) => id.to_string_lossy(),
             _ => format!("objet #{}", key.0),
+        };
+        let Some(Tag::Compound(components)) = nbt.get(&"components".into()) else { return id };
+        if components.is_empty() {
+            return id;
         }
+        match components.get(&"minecraft:custom_name".into()).and_then(plain_text) {
+            Some(name) => format!("{id} « {name} »"),
+            None => format!("{id} (+ composants)"),
+        }
+    }
+}
+
+/// Le texte d'un composant de texte simple : une chaîne, ou `{text: "…"}`.
+fn plain_text(tag: &Tag) -> Option<String> {
+    match tag {
+        Tag::String(text) => Some(text.to_string_lossy()),
+        Tag::Compound(text) => match text.get(&"text".into()) {
+            Some(Tag::String(text)) => Some(text.to_string_lossy()),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -58,22 +81,32 @@ pub fn identity(host: &dyn Host, resource: &ItemResource) -> Option<Compound> {
     resource.as_stack().to_nbt(host)
 }
 
-fn floppy_id(tier: Tier) -> String {
-    format!("nexus:floppy_disk_{}", tier.number())
+/// L'identifiant de l'objet d'un support : `nexus:floppy_disk_1`, `nexus:cd_2`…
+fn medium_id(family: MediumFamily, tier: Tier) -> String {
+    let name = match family {
+        MediumFamily::Floppy => "floppy_disk",
+        MediumFamily::Cd => "cd",
+        MediumFamily::HardDrive => "hard_drive",
+        MediumFamily::Ssd => "ssd",
+    };
+    format!("nexus:{name}_{}", tier.number())
 }
 
-/// Le niveau de disquette de cette pile, si c'en est une.
-pub fn floppy_tier(host: &dyn Host, stack: &ItemStack) -> Option<Tier> {
-    Tier::ALL.into_iter().find(|&tier| {
-        Identifier::parse(&floppy_id(tier))
-            .ok()
-            .and_then(|id| host.item_key(&id))
-            .is_some_and(|key| key == stack.item())
-    })
+/// La famille et le niveau du support que cette pile représente, si c'en est un.
+pub fn medium_kind(host: &dyn Host, stack: &ItemStack) -> Option<(MediumFamily, Tier)> {
+    MediumFamily::ALL
+        .into_iter()
+        .flat_map(|family| Tier::ALL.into_iter().map(move |tier| (family, tier)))
+        .find(|&(family, tier)| {
+            Identifier::parse(&medium_id(family, tier))
+                .ok()
+                .and_then(|id| host.item_key(&id))
+                .is_some_and(|key| key == stack.item())
+        })
 }
 
-/// Le contenu enregistré sur une disquette (vide si elle est neuve).
-pub fn floppy_contents(stack: &ItemStack) -> Vec<(Compound, u128)> {
+/// Le contenu enregistré sur un support (vide s'il est neuf).
+pub fn medium_contents(stack: &ItemStack) -> Vec<(Compound, u128)> {
     let Some(patch) = stack.components().map(|components| components.as_nbt()) else {
         return Vec::new();
     };
@@ -86,9 +119,9 @@ pub fn floppy_contents(stack: &ItemStack) -> Vec<(Compound, u128)> {
     }
 }
 
-/// Une disquette du jeu qui porte ce contenu.
-pub fn floppy_stack(host: &dyn Host, record: &MediumRecord) -> Option<ItemStack> {
-    let id = Identifier::parse(&floppy_id(record.tier)).ok()?;
+/// L'objet du jeu qui porte ce support et son contenu.
+pub fn medium_stack(host: &dyn Host, record: &MediumRecord) -> Option<ItemStack> {
+    let id = Identifier::parse(&medium_id(record.family, record.tier)).ok()?;
     let mut stack = ItemStack::new(host.item_key(&id)?, 1)?;
     if !record.contents.is_empty() {
         let data: Compound = [("nexus_medium".into(), Tag::Compound(persist::encode_medium(record)))].into();
@@ -96,4 +129,47 @@ pub fn floppy_stack(host: &dyn Host, record: &MediumRecord) -> Option<ItemStack>
         stack.apply_components(&patch).ok()?;
     }
     Some(stack)
+}
+
+fn server_id(kind: ServerKind) -> &'static str {
+    match kind {
+        ServerKind::Storage => "nexus:storage_server",
+        ServerKind::AdvancedStorage => "nexus:advanced_storage_server",
+    }
+}
+
+/// Le serveur que cette pile représente, si c'en est un.
+pub fn server_kind(host: &dyn Host, stack: &ItemStack) -> Option<ServerKind> {
+    ServerKind::ALL.into_iter().find(|&kind| {
+        Identifier::parse(server_id(kind)).ok().and_then(|id| host.item_key(&id)).is_some_and(|key| key == stack.item())
+    })
+}
+
+/// Les supports qu'un serveur porte, à leur place (vide pour un serveur neuf).
+pub fn server_media(stack: &ItemStack) -> Vec<Option<MediumRecord>> {
+    let Some(patch) = stack.components().map(|components| components.as_nbt()) else {
+        return Vec::new();
+    };
+    let Some(Tag::Compound(data)) = patch.get(&"minecraft:custom_data".into()) else { return Vec::new() };
+    data.get(&"nexus_server".into()).and_then(|media| persist::decode_server_media(media).ok()).unwrap_or_default()
+}
+
+/// L'objet du jeu d'un serveur qui porte ces supports.
+pub fn server_stack(host: &dyn Host, kind: ServerKind, media: &[Option<MediumRecord>]) -> Option<ItemStack> {
+    let id = Identifier::parse(server_id(kind)).ok()?;
+    let mut stack = ItemStack::new(host.item_key(&id)?, 1)?;
+    if media.iter().any(Option::is_some) {
+        let data: Compound = [("nexus_server".into(), persist::encode_server_media(media))].into();
+        let patch: Compound = [("minecraft:custom_data".into(), Tag::Compound(data))].into();
+        stack.apply_components(&patch).ok()?;
+    }
+    Some(stack)
+}
+
+/// L'objet du jeu de ce qu'un appareil cassé rend.
+pub fn drop_stack(host: &dyn Host, record: &DropRecord) -> Option<ItemStack> {
+    match record {
+        DropRecord::Medium(record) => medium_stack(host, record),
+        DropRecord::Server(kind, media) => server_stack(host, *kind, media),
+    }
 }

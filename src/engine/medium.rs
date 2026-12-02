@@ -13,6 +13,32 @@ pub enum MediumFamily {
     Ssd,
 }
 
+/// Un serveur de baie (spec 6). Au jalon 1, seuls les serveurs de stockage existent : ils rendent
+/// leurs supports disponibles au réseau.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ServerKind {
+    /// Serveur de stockage : 4 supports.
+    Storage,
+    /// Serveur de stockage avancé : 8 supports.
+    AdvancedStorage,
+}
+
+impl ServerKind {
+    pub const ALL: [ServerKind; 2] = [ServerKind::Storage, ServerKind::AdvancedStorage];
+
+    /// Ses emplacements de support.
+    pub const fn media(self) -> usize {
+        match self {
+            ServerKind::Storage => 4,
+            ServerKind::AdvancedStorage => 8,
+        }
+    }
+}
+
+/// Emplacements de support réservés à chaque emplacement de serveur d'une baie : ceux du plus
+/// grand serveur. Le support `j` du serveur `i` est l'emplacement `i × SERVER_SLOT_MEDIA + j`.
+pub const SERVER_SLOT_MEDIA: usize = 8;
+
 impl MediumFamily {
     pub const ALL: [MediumFamily; 4] =
         [MediumFamily::Floppy, MediumFamily::Cd, MediumFamily::HardDrive, MediumFamily::Ssd];

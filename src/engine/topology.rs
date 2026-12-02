@@ -49,24 +49,30 @@ pub enum DeviceKind {
     DesktopDrive,
     /// PC de bureau (terminal, jalon 1). Ancre le réseau.
     Pc,
-    /// Baie (serveurs, jalon 1). Ancre le réseau avant le PC.
+    /// Baie : 4 emplacements de serveur. Ancre le réseau avant le PC.
     Rack,
+    /// Grande baie : 8 emplacements de serveur.
+    LargeRack,
+    /// Onduleur créatif : une réserve sans fond, pour les tests. Ne consomme rien, ne déplace
+    /// rien, n'allonge pas la portée du cuivre.
+    CreativeUps,
 }
 
 impl DeviceKind {
     /// Les longueurs de cuivre se comptent depuis ces appareils (spec 1.2).
     pub const fn is_copper_origin(self) -> bool {
         match self {
-            DeviceKind::DesktopDrive | DeviceKind::Pc | DeviceKind::Rack => true,
+            DeviceKind::DesktopDrive | DeviceKind::Pc | DeviceKind::Rack | DeviceKind::LargeRack => true,
+            DeviceKind::CreativeUps => false,
         }
     }
 
     /// Rang d'ancrage : l'appareil porte l'identifiant du réseau. Le plus petit rang l'emporte.
     pub const fn anchor_rank(self) -> Option<u8> {
         match self {
-            DeviceKind::Rack => Some(0),
+            DeviceKind::Rack | DeviceKind::LargeRack => Some(0),
             DeviceKind::Pc => Some(1),
-            DeviceKind::DesktopDrive => None,
+            DeviceKind::DesktopDrive | DeviceKind::CreativeUps => None,
         }
     }
 
@@ -74,7 +80,11 @@ impl DeviceKind {
     /// 3 en dernier (le reste).
     pub const fn pause_order(self) -> u8 {
         match self {
-            DeviceKind::DesktopDrive | DeviceKind::Pc | DeviceKind::Rack => 3,
+            DeviceKind::DesktopDrive
+            | DeviceKind::Pc
+            | DeviceKind::Rack
+            | DeviceKind::LargeRack
+            | DeviceKind::CreativeUps => 3,
         }
     }
 }

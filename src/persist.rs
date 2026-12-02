@@ -7,7 +7,7 @@
 use mod_api::{AttachmentCodec, AttachmentError, AttachmentType, Compound, Host, Tag};
 use nexus_engine::{
     CableKind, DeviceId, DeviceKind, EngineState, Medium, MediumFamily, NetworkId, Pos, SavedDevice,
-    SavedMedium, Tier,
+    SavedMedium, ServerKind, Tier,
 };
 
 use crate::items::ItemTable;
@@ -28,8 +28,43 @@ pub struct SavedLevel {
     pub devices: Vec<DeviceRecord>,
     pub next_device: u64,
     pub next_network: u64,
-    /// Supports sortis d'un lecteur cassé, pas encore tombés au sol.
-    pub drops: Vec<(Pos, MediumRecord)>,
+    /// Supports et serveurs sortis d'un appareil cassé, pas encore tombés au sol.
+    pub drops: Vec<(Pos, DropRecord)>,
+}
+
+/// Ce qui attend de tomber au sol : un support, ou un serveur avec ses supports.
+#[derive(Clone, Debug)]
+pub enum DropRecord {
+    Medium(MediumRecord),
+    Server(ServerKind, Vec<Option<MediumRecord>>),
+}
+
+/// Ce qu'un appareil cassé rend, côté moteur.
+#[derive(Clone, Debug)]
+pub enum Drop {
+    Medium(Medium),
+    Server(ServerKind, Vec<Option<Medium>>),
+}
+
+impl DropRecord {
+    pub fn of(drop: &Drop, items: &ItemTable) -> Self {
+        match drop {
+            Drop::Medium(medium) => DropRecord::Medium(MediumRecord::of(medium, items)),
+            Drop::Server(kind, media) => DropRecord::Server(
+                *kind,
+                media.iter().map(|medium| medium.as_ref().map(|medium| MediumRecord::of(medium, items))).collect(),
+            ),
+        }
+    }
+
+    pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> Drop {
+        match self {
+            DropRecord::Medium(record) => Drop::Medium(record.restore(host, items)),
+            DropRecord::Server(kind, media) => {
+                Drop::Server(kind, media.into_iter().map(|record| record.map(|record| record.restore(host, items))).collect())
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -41,6 +76,7 @@ pub struct DeviceRecord {
     pub energy: u64,
     pub network: Option<u64>,
     pub slots: Vec<Option<MediumRecord>>,
+    pub servers: Vec<Option<ServerKind>>,
 }
 
 #[derive(Clone, Debug)]
@@ -70,7 +106,7 @@ impl MediumRecord {
 }
 
 impl SavedLevel {
-    pub fn of(state: &EngineState, drops: &[(Pos, Medium)], items: &ItemTable) -> Self {
+    pub fn of(state: &EngineState, drops: &[(Pos, Drop)], items: &ItemTable) -> Self {
         let record = |saved: &SavedMedium| MediumRecord::of(&saved.restore(), items);
         SavedLevel {
             cables: state.cables.iter().map(|&(pos, CableKind::Copper(tier))| (pos, tier)).collect(),
@@ -85,15 +121,16 @@ impl SavedLevel {
                     energy: device.energy,
                     network: device.network_id.map(|id| id.0),
                     slots: device.slots.iter().map(|slot| slot.as_ref().map(record)).collect(),
+                    servers: device.servers.clone(),
                 })
                 .collect(),
             next_device: state.next_device,
             next_network: state.next_network,
-            drops: drops.iter().map(|(pos, medium)| (*pos, MediumRecord::of(medium, items))).collect(),
+            drops: drops.iter().map(|(pos, drop)| (*pos, DropRecord::of(drop, items))).collect(),
         }
     }
 
-    pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> (EngineState, Vec<(Pos, Medium)>) {
+    pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> (EngineState, Vec<(Pos, Drop)>) {
         let mut saved = |record: MediumRecord| SavedMedium::of(&record.restore(host, items));
         let devices = self
             .devices
@@ -106,6 +143,7 @@ impl SavedLevel {
                 energy: device.energy,
                 network_id: device.network.map(NetworkId),
                 slots: device.slots.into_iter().map(|slot| slot.map(&mut saved)).collect(),
+                servers: device.servers,
             })
             .collect();
         let state = EngineState {
@@ -185,6 +223,8 @@ fn kind_code(kind: DeviceKind) -> i32 {
         DeviceKind::DesktopDrive => 0,
         DeviceKind::Pc => 1,
         DeviceKind::Rack => 2,
+        DeviceKind::LargeRack => 3,
+        DeviceKind::CreativeUps => 4,
     }
 }
 
@@ -193,6 +233,8 @@ fn kind_of(code: i32) -> Result<DeviceKind, AttachmentError> {
         0 => Ok(DeviceKind::DesktopDrive),
         1 => Ok(DeviceKind::Pc),
         2 => Ok(DeviceKind::Rack),
+        3 => Ok(DeviceKind::LargeRack),
+        4 => Ok(DeviceKind::CreativeUps),
         _ => Err(AttachmentError::Decode),
     }
 }
@@ -223,7 +265,39 @@ pub fn decode_contents(compound: &Compound) -> Result<Vec<(Compound, u128)>, Att
         .collect()
 }
 
-fn decode_medium(compound: &Compound) -> Result<MediumRecord, AttachmentError> {
+/// Code d'un serveur : 0 = serveur de stockage, 1 = avancé.
+pub fn server_code(kind: ServerKind) -> i32 {
+    match kind {
+        ServerKind::Storage => 0,
+        ServerKind::AdvancedStorage => 1,
+    }
+}
+
+pub fn server_of(code: i32) -> Option<ServerKind> {
+    match code {
+        0 => Some(ServerKind::Storage),
+        1 => Some(ServerKind::AdvancedStorage),
+        _ => None,
+    }
+}
+
+/// Les supports d'un serveur, à leur place (un compound vide pour une place libre).
+pub fn encode_server_media(media: &[Option<MediumRecord>]) -> Tag {
+    Tag::List(media.iter().map(|medium| Tag::Compound(medium.as_ref().map(encode_medium).unwrap_or_default())).collect())
+}
+
+pub fn decode_server_media(tag: &Tag) -> Result<Vec<Option<MediumRecord>>, AttachmentError> {
+    let Tag::List(entries) = tag else { return Err(AttachmentError::Decode) };
+    entries
+        .iter()
+        .map(|entry| {
+            let entry = compound_of(entry)?;
+            if entry.is_empty() { Ok(None) } else { decode_medium(entry).map(Some) }
+        })
+        .collect()
+}
+
+pub fn decode_medium(compound: &Compound) -> Result<MediumRecord, AttachmentError> {
     let family = usize::try_from(int(compound, "family")?)
         .ok()
         .and_then(|index| MediumFamily::ALL.get(index).copied())
@@ -258,16 +332,29 @@ fn encode_level(level: &SavedLevel) -> Result<Compound, AttachmentError> {
             if let Some(network) = device.network {
                 entry.insert("network".into(), Tag::Long(network as i64));
             }
+            if !device.servers.is_empty() {
+                let codes = device.servers.iter().map(|server| server.map_or(-1, server_code)).collect();
+                entry.insert("servers".into(), Tag::IntArray(codes));
+            }
             Tag::Compound(entry)
         })
         .collect();
     let drops = level
         .drops
         .iter()
-        .map(|(pos, record)| Tag::Compound([("pos".into(), pos_tag(*pos)), ("medium".into(), Tag::Compound(encode_medium(record)))].into()))
+        .map(|(pos, drop)| {
+            let what = match drop {
+                DropRecord::Medium(record) => ("medium".into(), Tag::Compound(encode_medium(record))),
+                DropRecord::Server(kind, media) => {
+                    let server: Compound = [("kind".into(), Tag::Int(server_code(*kind))), ("media".into(), encode_server_media(media))].into();
+                    ("server".into(), Tag::Compound(server))
+                }
+            };
+            Tag::Compound([("pos".into(), pos_tag(*pos)), what].into())
+        })
         .collect();
     Ok([
-        ("version".into(), Tag::Int(1)),
+        ("version".into(), Tag::Int(2)),
         ("cables".into(), Tag::List(cables)),
         ("devices".into(), Tag::List(devices)),
         ("next_device".into(), Tag::Long(level.next_device as i64)),
@@ -281,7 +368,8 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
     if compound.is_empty() {
         return Ok(SavedLevel::default());
     }
-    if int(compound, "version")? != 1 {
+    // Version 1 : sans baies ni serveurs ; elle se relit telle quelle.
+    if !matches!(int(compound, "version")?, 1 | 2) {
         return Err(AttachmentError::Decode);
     }
     let cables = list(compound, "cables")?
@@ -310,6 +398,11 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
                 energy: long(entry, "energy")? as u64,
                 network: entry.get(&"network".into()).map(|_| long(entry, "network").map(|v| v as u64)).transpose()?,
                 slots,
+                servers: match entry.get(&"servers".into()) {
+                    Some(Tag::IntArray(codes)) => codes.iter().map(|&code| server_of(code)).collect(),
+                    None => Vec::new(),
+                    Some(_) => return Err(AttachmentError::Decode),
+                },
             })
         })
         .collect::<Result<_, _>>()?;
@@ -317,7 +410,15 @@ fn decode_level(compound: &Compound) -> Result<SavedLevel, AttachmentError> {
         .iter()
         .map(|tag| {
             let entry = compound_of(tag)?;
-            Ok((tag_pos(get(entry, "pos")?)?, decode_medium(compound_of(get(entry, "medium")?)?)?))
+            let drop = match entry.get(&"server".into()) {
+                Some(server) => {
+                    let server = compound_of(server)?;
+                    let kind = server_of(int(server, "kind")?).ok_or(AttachmentError::Decode)?;
+                    DropRecord::Server(kind, decode_server_media(get(server, "media")?)?)
+                }
+                None => DropRecord::Medium(decode_medium(compound_of(get(entry, "medium")?)?)?),
+            };
+            Ok((tag_pos(get(entry, "pos")?)?, drop))
         })
         .collect::<Result<_, _>>()?;
     Ok(SavedLevel {

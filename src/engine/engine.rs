@@ -9,14 +9,14 @@
 //! types. Un transfert garde son support tant qu'il reste valable, et le choix d'un support passe
 //! par l'index des types.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND};
 use crate::flow::{self, FlowRequest};
 use crate::index::Holders;
-use crate::medium::Medium;
+use crate::medium::{Medium, ServerKind, SERVER_SLOT_MEDIA};
 use crate::resource::ResourceKey;
 use crate::topology::{CableKind, DeviceId, DeviceKind, DeviceView, NetworkId, Pos, Topology};
 use crate::worker::{Compute, Job, WorkerTimes};
@@ -32,6 +32,10 @@ const REPLANS_PER_TICK: usize = 256;
 const TERMINAL_BURST: u64 = 64;
 /// Ces objets en crédits (un objet coûte une seconde de vitesse, soit 20 ticks).
 const FULL_BURST: u64 = TERMINAL_BURST * TICKS_PER_SECOND;
+
+/// Le tampon d'un onduleur créatif, remis à plein à chaque tick : un milliard de FE, sans fond
+/// en pratique.
+pub const CREATIVE_ENERGY: u64 = 1_000_000_000;
 
 /// Une position dans le journal du stock (voir [`Engine::stock_changes`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -143,6 +147,8 @@ pub struct Device {
     pos: Pos,
     priority: i32,
     slots: Vec<Option<Medium>>,
+    /// Les serveurs d'une baie, par emplacement ; vide pour les autres appareils.
+    servers: Vec<Option<ServerKind>>,
     energy: u64,
     network_id: Option<NetworkId>,
     powered: bool,
@@ -155,15 +161,47 @@ pub struct Device {
 }
 
 impl Device {
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn restored(
         kind: DeviceKind,
         pos: Pos,
         priority: i32,
         slots: Vec<Option<Medium>>,
+        servers: Vec<Option<ServerKind>>,
         energy: u64,
         network_id: Option<NetworkId>,
     ) -> Self {
-        Device { kind, pos, priority, slots, energy, network_id, powered: false, users: 0, burst: FULL_BURST, burst_tick: 0 }
+        Device {
+            kind,
+            pos,
+            priority,
+            slots,
+            servers,
+            energy,
+            network_id,
+            powered: false,
+            users: 0,
+            burst: FULL_BURST,
+            burst_tick: 0,
+        }
+    }
+
+    /// Le support `index` peut-il exister ? Toujours pour un lecteur ; dans une baie, seulement
+    /// dans un serveur posé, et dans la limite de ses supports.
+    pub fn slot_usable(&self, index: usize) -> bool {
+        if index >= self.slots.len() {
+            return false;
+        }
+        if self.servers.is_empty() {
+            return true;
+        }
+        let (server, media) = (index / SERVER_SLOT_MEDIA, index % SERVER_SLOT_MEDIA);
+        self.servers.get(server).copied().flatten().is_some_and(|kind| media < kind.media())
+    }
+
+    /// Les serveurs d'une baie, par emplacement.
+    pub fn servers(&self) -> &[Option<ServerKind>] {
+        &self.servers
     }
 
     pub fn kind(&self) -> DeviceKind {
@@ -210,7 +248,10 @@ pub enum PlaceError {
 #[derive(Clone, Debug)]
 pub struct RemovedDevice {
     pub kind: DeviceKind,
+    /// Les supports d'un lecteur.
     pub media: Vec<Medium>,
+    /// Les serveurs d'une baie, chacun avec ses supports à leur place.
+    pub servers: Vec<(ServerKind, Vec<Option<Medium>>)>,
     /// Les transferts qui passaient par cet appareil. Les objets non déplacés sont restés dans
     /// leur inventaire.
     pub cancelled: Vec<(TransferId, Transfer)>,
@@ -280,6 +321,8 @@ pub struct Engine {
     stock_epoch: u64,
     /// Choix de support encore permis ce tick.
     plans_left: usize,
+    /// Les onduleurs créatifs : leur tampon est remis à plein à chaque tick.
+    creative: BTreeSet<DeviceId>,
 }
 
 impl Engine {
@@ -310,6 +353,7 @@ impl Engine {
             journal_start: 0,
             stock_epoch: 0,
             plans_left: 0,
+            creative: BTreeSet::new(),
         }
     }
 
@@ -329,10 +373,12 @@ impl Engine {
                 }
             }
         }
+        let creative = devices.iter().filter(|(_, d)| d.kind == DeviceKind::CreativeUps).map(|(&id, _)| id).collect();
         Engine {
             cables,
             devices,
             occupied,
+            creative,
             topology_dirty: true,
             next_device,
             next_network,
@@ -414,6 +460,7 @@ impl Engine {
             pos,
             priority: 0,
             slots: vec![None; self.balance.slots(kind)],
+            servers: vec![None; self.balance.rack_servers(kind)],
             energy: 0,
             network_id: None,
             powered: false,
@@ -423,6 +470,9 @@ impl Engine {
         };
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
+        if kind == DeviceKind::CreativeUps {
+            self.creative.insert(id);
+        }
         self.topology_dirty = true;
         Ok(id)
     }
@@ -432,6 +482,7 @@ impl Engine {
     pub fn remove_device(&mut self, id: DeviceId) -> Option<RemovedDevice> {
         let device = self.devices.remove(&id)?;
         self.occupied.remove(&device.pos);
+        self.creative.remove(&id);
         self.topology_dirty = true;
         if let Some((network, _)) = self.topology.place_of(id) {
             let reserve = &mut self.power[network].reserve;
@@ -459,11 +510,21 @@ impl Engine {
             }
         }
         self.flow_dirty |= !cancelled.is_empty();
-        Some(RemovedDevice {
-            kind: device.kind,
-            media: device.slots.into_iter().flatten().collect(),
-            cancelled,
-        })
+        let (media, servers) = if device.servers.is_empty() {
+            (device.slots.into_iter().flatten().collect(), Vec::new())
+        } else {
+            let mut slots = device.slots.into_iter();
+            let servers = device
+                .servers
+                .iter()
+                .map(|server| {
+                    let media: Vec<Option<Medium>> = slots.by_ref().take(SERVER_SLOT_MEDIA).collect();
+                    server.map(|kind| (kind, media[..kind.media()].to_vec()))
+                })
+                .collect::<Vec<_>>();
+            (Vec::new(), servers.into_iter().flatten().collect())
+        };
+        Some(RemovedDevice { kind: device.kind, media, servers, cancelled })
     }
 
     pub fn device(&self, id: DeviceId) -> Option<&Device> {
@@ -487,9 +548,15 @@ impl Engine {
         true
     }
 
-    /// Met un support dans un emplacement libre. Le rend s'il ne peut pas y aller.
+    /// Met un support dans un emplacement libre. Le rend s'il ne peut pas y aller : emplacement
+    /// pris ou absent, ou support que l'appareil n'accepte pas.
     pub fn insert_medium(&mut self, id: DeviceId, index: usize, medium: Medium) -> Result<(), Medium> {
-        match self.devices.get_mut(&id).and_then(|device| device.slots.get_mut(index)) {
+        let balance = &self.balance;
+        let device = self
+            .devices
+            .get_mut(&id)
+            .filter(|device| balance.accepts(device.kind, medium.family()) && device.slot_usable(index));
+        match device.and_then(|device| device.slots.get_mut(index)) {
             Some(slot @ None) => {
                 for (key, _) in medium.contents() {
                     self.holders.add(key, Slot { device: id, index });
@@ -501,6 +568,56 @@ impl Engine {
             }
             _ => Err(medium),
         }
+    }
+
+    /// Glisse un serveur dans l'emplacement `index` d'une baie, avec ses supports à leur place.
+    /// Le rend s'il ne peut pas y aller (pas une baie, emplacement pris, trop de supports, support
+    /// refusé).
+    pub fn insert_server(
+        &mut self,
+        id: DeviceId,
+        index: usize,
+        kind: ServerKind,
+        media: Vec<Option<Medium>>,
+    ) -> Result<(), (ServerKind, Vec<Option<Medium>>)> {
+        let balance = &self.balance;
+        let fits = self.devices.get(&id).is_some_and(|device| {
+            device.servers.get(index).is_some_and(Option::is_none)
+                && media.len() <= kind.media()
+                && media.iter().flatten().all(|medium| balance.accepts(device.kind, medium.family()))
+        });
+        if !fits {
+            return Err((kind, media));
+        }
+        let device = self.devices.get_mut(&id).expect("vérifié");
+        device.servers[index] = Some(kind);
+        for (offset, medium) in media.into_iter().enumerate() {
+            let Some(medium) = medium else { continue };
+            let slot = index * SERVER_SLOT_MEDIA + offset;
+            for (key, _) in medium.contents() {
+                self.holders.add(key, Slot { device: id, index: slot });
+                self.journal.push(key);
+            }
+            device.slots[slot] = Some(medium);
+        }
+        self.media_changed();
+        Ok(())
+    }
+
+    /// Sort le serveur de l'emplacement `index` d'une baie, avec ses supports à leur place.
+    pub fn take_server(&mut self, id: DeviceId, index: usize) -> Option<(ServerKind, Vec<Option<Medium>>)> {
+        let device = self.devices.get_mut(&id)?;
+        let kind = device.servers.get_mut(index)?.take()?;
+        let start = index * SERVER_SLOT_MEDIA;
+        let media: Vec<Option<Medium>> = device.slots[start..start + kind.media()].iter_mut().map(Option::take).collect();
+        for (offset, medium) in media.iter().enumerate() {
+            for (key, _) in medium.iter().flat_map(Medium::contents) {
+                self.holders.remove(key, Slot { device: id, index: start + offset });
+                self.journal.push(key);
+            }
+        }
+        self.media_changed();
+        Some((kind, media))
     }
 
     /// Retire un support, avec son contenu.
@@ -783,6 +900,7 @@ impl Engine {
         self.ticks += 1;
         self.plans_left = PLANS_PER_TICK;
         self.refresh_topology();
+        self.fill_creative();
         self.update_power();
         self.plan_waiting(externals);
         self.refresh_flow();
@@ -861,6 +979,24 @@ impl Engine {
     /// Chaque réseau paie la consommation de ses appareils sur sa réserve commune. Si elle ne
     /// suffit pas, les appareils se mettent en pause par classe, ports d'abord (spec 2). Un
     /// appareil est actif s'il a servi un transfert au tick précédent.
+    /// Les onduleurs créatifs remettent leur tampon à plein : la réserve de leur réseau ne
+    /// baisse jamais. Hors réseau (topologie pas encore calculée), le tampon compte au calcul.
+    fn fill_creative(&mut self) {
+        for &id in &self.creative {
+            let Some(device) = self.devices.get_mut(&id) else { continue };
+            let added = CREATIVE_ENERGY.saturating_sub(device.energy);
+            if added == 0 {
+                continue;
+            }
+            device.energy += added;
+            if let Some((network, rank)) = self.topology.place_of(id) {
+                let power = &mut self.power[network];
+                power.reserve += added;
+                power.cursor = power.cursor.min(rank);
+            }
+        }
+    }
+
     fn update_power(&mut self) {
         debug_assert!(self.extras_match(), "surcoûts actifs tenus à jour");
         let topology = &self.topology;

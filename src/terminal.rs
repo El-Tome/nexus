@@ -6,7 +6,8 @@
 //! emplacement du menu est la case de dépôt, à droite de la barre d'outils : ce qu'on y met (à la
 //! main ou par maj + clic) entre dans le réseau à la cadence du PC.
 
-use mod_api::{DrawContext, Host, Screen};
+use mod_api::client::hud_layout::PoseOp;
+use mod_api::{DrawContext, GuiDraw, Host, Screen, Text};
 
 use crate::terminal_client::{short_count, Cell, Sort};
 
@@ -197,6 +198,18 @@ fn slot_frame(draw: &mut dyn DrawContext, at: [f32; 2]) {
     draw.fill([x + CELL - 1.0, y + 1.0, 1.0, CELL - 1.0], SLOT_LIGHT);
 }
 
+/// Une quantité à demi-taille, calée sur le coin bas-droit `corner` : 4 caractères tiennent dans
+/// une case sans déborder sur la voisine.
+fn small_count(draw: &mut dyn DrawContext, text: &str, corner: [f32; 2]) {
+    let width = draw.text_width(text) / 2.0;
+    let commands = [
+        GuiDraw::Push(vec![PoseOp::Translate(corner[0] - width, corner[1] - 4.0), PoseOp::Scale(0.5, 0.5)]),
+        GuiDraw::Text { text: Text::literal(text), x: 0, y: 0, color: 0xFFFF_FFFF, shadow: true },
+        GuiDraw::Pop,
+    ];
+    let _ = draw.gui_paint(&commands);
+}
+
 /// Ce que l'écran montre : la recherche, le tri, les cases visibles et le défilement.
 pub struct View<'a> {
     pub search: &'a str,
@@ -236,8 +249,8 @@ pub fn draw(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: 
         let at = [origin[0] + cx, origin[1] + cy];
         slot_frame(draw, at);
         if let Some(cell) = view.cells.get(index as usize) {
-            let text = short_count(cell.count);
-            draw.gui_draw_item_with(&cell.stack, [at[0] + 1.0, at[1] + 1.0], Some(&text));
+            draw.gui_draw_item_with(&cell.stack, [at[0] + 1.0, at[1] + 1.0], Some(""));
+            small_count(draw, &short_count(cell.count), [at[0] + CELL - 1.0, at[1] + CELL - 1.0]);
         }
     }
 

@@ -67,3 +67,47 @@ fn an_unpowered_terminal_does_nothing_but_the_stock_stays_readable() {
     assert_eq!(engine.take_now(pc, STONE, 7), 0);
     assert_eq!(engine.network_amount(pc, STONE), 7);
 }
+
+/// Un même objet éparpillé sur 128 disquettes (deux grandes baies) reste un seul type : une
+/// seule ligne de stock, une seule quantité, et un retrait puise dans plusieurs supports.
+#[test]
+fn one_type_spread_over_many_media_is_one_stock_line() {
+    use nexus_engine::{Medium, MediumFamily, Pos, ServerKind};
+    let mut engine = engine();
+    let pc = engine.place_device(at(0), DeviceKind::Pc).unwrap();
+    engine.receive_energy(pc, 1_000);
+    copper(&mut engine, 1, 3, Tier::One);
+    let racks: Vec<_> = [2, 3]
+        .into_iter()
+        .map(|x| {
+            let rack = engine.place_device(Pos::new(x, 1, 0), DeviceKind::LargeRack).unwrap();
+            engine.receive_energy(rack, 1_000);
+            for server in 0..8 {
+                let media = (0..8)
+                    .map(|_| {
+                        let mut floppy = Medium::new(MediumFamily::Floppy, Tier::One);
+                        floppy.insert(engine.balance(), STONE, 10);
+                        Some(floppy)
+                    })
+                    .collect();
+                engine.insert_server(rack, server, ServerKind::AdvancedStorage, media).unwrap();
+            }
+            rack
+        })
+        .collect();
+    engine.tick(&mut Chests::default());
+
+    let holding = |engine: &Engine| {
+        engine.devices().flat_map(|(_, device)| device.slots().iter().flatten()).filter(|m| m.amount(STONE) > 0).count()
+    };
+    assert_eq!(holding(&engine), 128);
+    let stock = engine.network_stock(pc);
+    assert_eq!(stock.len(), 1, "un seul type, quel que soit le nombre de supports");
+    assert_eq!(stock[&STONE], 1_280);
+    assert_eq!(engine.network_amount(racks[1], STONE), 1_280);
+
+    // 64 objets d'un coup : il faut vider 6 disquettes et entamer une 7e.
+    assert_eq!(engine.take_now(pc, STONE, 64), 64);
+    assert_eq!(engine.network_amount(pc, STONE), 1_216);
+    assert_eq!(holding(&engine), 122);
+}

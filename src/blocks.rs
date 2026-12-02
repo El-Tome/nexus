@@ -1,16 +1,18 @@
-//! Les blocs de Nexus : câbles cuivre, lecteur de bureau et PC de bureau.
+//! Les blocs de Nexus : câbles cuivre, lecteur de bureau, PC de bureau et baies.
 
 use std::sync::Arc;
 
 use mod_api::{
     BlockEntityPart, BlockEntityTickEvent, BlockEntityTickReply, BlockEntityTicksEvent, BlockPart,
     ClientHost, Host, InteractionResult, LevelSide, ModContainer, ModEnergyBuffer,
-    MenuButtonEvent, OnBlockStateChangeEvent, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent,
+    MenuButtonEvent, MenuContainer, MenuPart, MenuSlotRulesEvent, OnBlockStateChangeEvent, Registrar, Screen, ScreenClickEvent, ScreenDrawEvent,
     ScreenEvent, ScreenTooltipEvent, ServerHost,
     SettingSpec, Tag, UseItemOnEvent, UseWithoutItemEvent,
 };
 use nexus_engine::Pos;
 
+use crate::items;
+use crate::rack::{self, RackAction};
 use crate::terminal::{self, Action, Hit, Layout, View};
 use crate::terminal_client::{full_count, TerminalClient};
 use crate::world::{Element, World};
@@ -18,6 +20,8 @@ use crate::world::{Element, World};
 pub const DRIVE: &str = "nexus:desktop_drive";
 pub const PC: &str = "nexus:desktop_pc";
 pub const CABLES: [&str; 3] = ["nexus:copper_cable_1", "nexus:copper_cable_2", "nexus:copper_cable_3"];
+/// Débogage : un onduleur à la réserve sans fond.
+pub const CREATIVE_UPS: &str = "nexus:creative_ups";
 
 pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<TerminalClient>) {
     let drive_type = r.block_entity_type("desktop_drive").blocks(&["desktop_drive"]).build();
@@ -51,9 +55,27 @@ pub fn register(r: &mut dyn Registrar, world: &Arc<World>, client: &Arc<Terminal
             eprintln!("[nexus] réglage {key} refusé : {error:?}");
         }
     }
-    for cable in CABLES {
-        let key = r.block_key(cable);
-        r.block_part(key, CablePart { world: world.clone() });
+    let rack_type = r.block_entity_type("rack").blocks(&["rack", "large_rack"]).build();
+    r.block_entity_part(&rack_type, RackPart { world: world.clone() })
+        .expect("type de block entity de la baie");
+    r.menu_part(rack::MENU, RackSlot);
+    for id in [rack::RACK, rack::LARGE_RACK] {
+        let block = r.block_key(id);
+        r.block_energy(&block, energy_buffer());
+        r.block_container(
+            &block,
+            ModContainer {
+                slots: 1,
+                faces: Default::default(),
+                inputs: Vec::new(),
+                outputs: Vec::new(),
+                menu: Some(rack::MENU.to_owned()),
+            },
+        );
+    }
+    for id in CABLES.into_iter().chain([CREATIVE_UPS]) {
+        let key = r.block_key(id);
+        r.block_part(key, PassivePart { world: world.clone() });
     }
 }
 
@@ -94,12 +116,13 @@ fn notice(world: &World, level: LevelSide<'_>, event: &OnBlockStateChangeEvent) 
     world.block_changed(event.dimension.key().id(), pos, old, new);
 }
 
-pub struct CablePart {
+/// Un bloc sans écran ni tampon d'énergie : les câbles et l'onduleur créatif.
+pub struct PassivePart {
     world: Arc<World>,
 }
 
 #[mod_api::horizon_part]
-impl BlockPart for CablePart {
+impl BlockPart for PassivePart {
     fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
         notice(&self.world, level, event);
     }
@@ -116,11 +139,11 @@ impl BlockPart for DrivePart {
     }
 
     fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
-        self.world.insert_floppy(host, event.click)
+        self.world.insert_medium(host, event.click)
     }
 
     fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
-        self.world.eject_floppy(host, event.click)
+        self.world.eject_medium(host, event.click)
     }
 }
 
@@ -238,5 +261,92 @@ impl BlockEntityPart for PcPart {
     fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
         let Some(action) = Action::from_id(event.context.id) else { return };
         self.world.terminal_action(host, event.context.player, event.context.pos, action, event.carried);
+    }
+}
+
+/// La baie (et la grande baie) : ses serveurs et leurs supports, dans un écran.
+pub struct RackPart {
+    world: Arc<World>,
+}
+
+#[mod_api::horizon_part]
+impl BlockPart for RackPart {
+    fn on_block_state_change(&self, level: LevelSide, event: &mut OnBlockStateChangeEvent) {
+        notice(&self.world, level, event);
+    }
+
+    fn use_item_on(&self, host: &mut dyn ServerHost, event: &mut UseItemOnEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_rack(host, event.click)
+    }
+
+    fn use_without_item(&self, host: &mut dyn ServerHost, event: &mut UseWithoutItemEvent<'_>) -> Option<InteractionResult> {
+        self.world.open_rack(host, event.click)
+    }
+}
+
+#[mod_api::horizon_part]
+impl BlockEntityPart for RackPart {
+    fn block_entity_ticks(&self, _: &dyn Host, event: &mut BlockEntityTicksEvent<'_>) {
+        event.ticks = true;
+    }
+
+    /// L'énergie, la case d'insertion (ce qui y est posé va à la première place libre qui
+    /// convient), puis l'état publié pour l'écran.
+    fn block_entity_tick(&self, host: &mut dyn ServerHost, event: &mut BlockEntityTickEvent<'_>) {
+        let mut changed = feed_from_buffer(&self.world, host, event);
+        let dimension = host.dimension();
+        if let Some(stack) = event.entity.items.first().cloned().flatten() {
+            let [x, y, z] = event.pos;
+            if self.world.place_in_rack(host, dimension, Pos::new(x, y, z), None, &stack) {
+                event.entity.items[0] = None;
+                changed = true;
+            }
+        }
+        if let Some(data) = self.world.rack_data(dimension, event.pos, &event.entity.data) {
+            event.entity.data = data;
+            changed = true;
+        }
+        if !changed {
+            *event.reply = BlockEntityTickReply::Unchanged;
+        }
+    }
+
+    fn screen(&self, _: &dyn Host, event: &mut ScreenEvent<'_>) -> Option<Screen> {
+        Some(rack::Layout::of(event.block).screen())
+    }
+
+    fn screen_draw(&self, host: &dyn ClientHost, event: &mut ScreenDrawEvent<'_>) {
+        rack::draw(rack::Layout::of(event.block), host, event.draw, event.origin, event.data);
+    }
+
+    fn screen_click(&self, _: &dyn ClientHost, event: &mut ScreenClickEvent<'_>) -> Option<i32> {
+        rack::Layout::of(event.block).hit(event.at).map(RackAction::id)
+    }
+
+    fn screen_tooltip(&self, host: &dyn ClientHost, event: &mut ScreenTooltipEvent<'_>) {
+        let layout = rack::Layout::of(event.block);
+        let lines = rack::tooltip(layout, event.data, event.at, |stack| host.hover_name(stack), host);
+        event.lines.extend(lines);
+    }
+
+    fn menu_button(&self, host: &mut dyn ServerHost, event: &mut MenuButtonEvent<'_>) {
+        let Some(action) = RackAction::from_id(event.context.id) else { return };
+        self.world.rack_action(host, event.context.pos, action, event.carried);
+    }
+}
+
+/// La case d'insertion d'une baie ne prend que des serveurs et des supports, un à la fois : le
+/// reste n'aurait nulle part où aller. Vaut côté serveur et dans la prédiction du client.
+pub struct RackSlot;
+
+#[mod_api::horizon_part]
+impl MenuPart for RackSlot {
+    fn menu_slot_rules(&self, host: &dyn Host, event: &mut MenuSlotRulesEvent<'_>) {
+        if event.container != MenuContainer::Main {
+            return;
+        }
+        let fits = items::server_kind(host, event.stack).is_some() || items::medium_kind(host, event.stack).is_some();
+        event.may_place = fits;
+        event.max_stack = 1;
     }
 }

@@ -21,10 +21,10 @@ mod worker;
 
 pub use balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND, Tier};
 pub use engine::{
-    Bandwidth, Blocked, Device, Direction, Engine, ExternalId, Externals, PlaceError, RemovedDevice,
+    Bandwidth, Blocked, CREATIVE_ENERGY, Device, Direction, Engine, ExternalId, Externals, PlaceError, RemovedDevice,
     Slot, StockCursor, TickReport, Transfer, TransferId,
 };
-pub use medium::{Medium, MediumFamily};
+pub use medium::{Medium, MediumFamily, ServerKind, SERVER_SLOT_MEDIA};
 pub use resource::{Interner, ResourceKey};
 pub use state::{EngineState, SavedDevice, SavedMedium, StateError};
 pub use topology::{CableKind, DeviceId, DeviceKind, Network, NetworkId, Node, Pos, Topology};

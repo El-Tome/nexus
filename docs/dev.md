@@ -54,13 +54,19 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
 
 - **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. Un câble hors de portée a un cœur rouge (propriété d'état `out_of_range`, tenue à jour par `src/indicators.rs`). **Objets** : `nexus:floppy_disk_1` à `_3`. Pas encore de recettes : on les prend dans l'onglet créatif « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet.
 - **PC de bureau** (`nexus:desktop_pc`) : clic droit pour ouvrir le terminal. Grille du stock du réseau (9 × 6 par défaut, réglable dans Options > Mods > Nexus), recherche (`@mod` pour filtrer par mod), tri, case de dépôt à droite de la barre d'outils. Le serveur envoie le stock à l'ouverture puis ses écarts 5 fois par seconde (`src/sessions.rs`, paquet `nexus:terminal_update`) ; le client filtre et trie (`src/terminal_client.rs`).
+- **Baies** (`nexus:rack`, 4 serveurs ; `nexus:large_rack`, 8) et **serveurs de stockage** (`nexus:storage_server`, 4 supports ; `nexus:advanced_storage_server`, 8) : clic droit pour ouvrir l'écran de la baie (`src/rack.rs`). L'état passe au client par les données du menu `nexus:rack` (72 valeurs).
+- **Supports** : disquettes, CD (`nexus:cd_1` à `_3`) et disques durs (`nexus:hard_drive_1` à `_3`). Le lecteur prend disquettes et CD ; les baies prennent tout.
 - **Disquettes** : clic droit sur un lecteur avec une disquette en main pour l'insérer, clic droit main vide pour éjecter la dernière. Une disquette éjectée, ou tombée d'un lecteur cassé, garde son contenu.
-- **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur).
+- **Énergie** : le lecteur accepte l'énergie de n'importe quel mod (capacité `ENERGY`). Sans mod d'énergie, `/nexus energy <pos> <FE>` remplit la réserve (opérateur), ou un **onduleur créatif** (`nexus:creative_ups`, onglet créatif) branché sur le réseau la garde pleine en permanence.
 - **Commandes** :
   - `/nexus stock <pos>` : le stock du réseau ;
   - `/nexus info <pos>` : le réseau, l'énergie, les supports, les transferts avec leur vitesse et leur bande passante ; la longueur de cuivre sur un câble ;
   - `/nexus insert <pos> <objet> <quantité>` : de l'inventaire du joueur vers le réseau ;
-  - `/nexus extract <pos> <objet> <quantité>` : du réseau vers l'inventaire du joueur.
+  - `/nexus extract <pos> <objet> <quantité>` : du réseau vers l'inventaire du joueur ;
+  - `/nexus fill <pos> <types>` (opérateur) : garnit la baie visée de serveurs avancés pleins de disques durs, puis y range `types` objets de test tous différents, pour mesurer l'écran du PC.
+  - `/nexus spread <pos> <objet>` (opérateur) : garnit les emplacements libres de la baie visée de serveurs avancés à disquettes, chacune remplie aux trois quarts de cet objet. Un même objet se retrouve sur des dizaines de supports ; le terminal n'en montre qu'une case, avec la somme.
+
+Les objets de `/nexus fill` sont renommés « Test 00000 », « Test 00001 »… : ce sont des types différents, chacun dans sa propre case, même quand l'icône est la même. Le terminal regroupe par type sur tous les supports du réseau : 300 diamants ordinaires répartis sur 100 disques font une seule case « 300 ».
 
 ## Benchmark de la porte du jalon 0
 
@@ -92,9 +98,9 @@ Tout le cahier des charges du jalon 0 est fait (voir `NEXUS_BRIEF.md`), et la po
 
 Porte : l'écran du PC reste fluide avec des milliers d'objets. Ordre de travail, du plus risqué au plus sûr :
 
-1. **PC de bureau, onglet stock** (en cours : terminal jouable ; reste la mesure de la porte, qui demande des milliers de types, donc la baie de l'étape 3) : menu déclaré en data (`data/nexus/horizon/menu/`), ouvert au clic droit ; le jeu gère l'inventaire du joueur, Nexus dessine la grille, la recherche et le tri. Le serveur envoie au joueur une table des types puis des écarts (type, quantité) par paquets typés ; le client trie et cherche sur son propre thread. Retrait au clic, dépôt de la pile portée ou en maj-clic. Mesure de la porte : temps d'image avec 10 000 types.
-2. **CD et disques durs** : objets supports ; le lecteur de bureau prend disquettes et CD.
-3. **Baie et serveur de stockage** : menus à vrais emplacements (serveurs dans la baie, supports dans le serveur).
+1. **PC de bureau, onglet stock** (fait ; porte mesurée le 2 décembre 2026 : avec 4 000 types, l'écran reste à 120 images/s, 99e centile 8,5 ms, comme sans écran, en défilant comme en tapant une recherche) : menu déclaré en data (`data/nexus/horizon/menu/`), ouvert au clic droit ; le jeu gère l'inventaire du joueur, Nexus dessine la grille, la recherche et le tri. Le serveur envoie au joueur une table des types puis des écarts (type, quantité) par paquets typés ; le client trie et cherche sur son propre thread. Retrait au clic, dépôt de la pile portée ou en maj-clic. Mesure de la porte : temps d'image avec 10 000 types.
+2. **CD et disques durs** (fait) : objets supports ; le lecteur de bureau prend disquettes et CD.
+3. **Baie et serveur de stockage** (fait, en un bloc de haut) : écran dessiné, clics par boutons du menu, case d'insertion ; casser une baie rend ses serveurs pleins.
 4. **Ports d'entrée et de sortie** : trois niveaux, filtres (cases dessinées : Horizon n'a pas d'emplacements fantômes), cadence qui ralentit sans travail.
 5. **Switch, faisceau et fibre** (spec 1.2 et 1.3).
 6. **Config** : `config/nexus/balance.toml` et surcharge par data pack.

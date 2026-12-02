@@ -9,5 +9,16 @@
   "block.nexus.desktop_pc": "Desktop PC",
   "nexus.terminal.search": "Search…",
   "nexus.setting.terminal_columns": "Terminal columns",
-  "nexus.setting.terminal_rows": "Terminal rows"
+  "nexus.setting.terminal_rows": "Terminal rows",
+  "item.nexus.cd_1": "CD (4 GB)",
+  "item.nexus.cd_2": "CD (8 GB)",
+  "item.nexus.cd_3": "CD (16 GB)",
+  "item.nexus.hard_drive_1": "Hard Drive (64 GB)",
+  "item.nexus.hard_drive_2": "Hard Drive (256 GB)",
+  "item.nexus.hard_drive_3": "Hard Drive (1 TB)",
+  "block.nexus.rack": "Rack",
+  "block.nexus.large_rack": "Large Rack",
+  "block.nexus.creative_ups": "Creative UPS",
+  "item.nexus.storage_server": "Storage Server (4 media)",
+  "item.nexus.advanced_storage_server": "Advanced Storage Server (8 media)"
 }

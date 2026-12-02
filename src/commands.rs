@@ -16,6 +16,10 @@ pub fn register(event: &mut RegisterCommandsEvent<'_>) {
         Command::new("nexus extract <pos:block_pos> <item:item> <count:integer>"),
         // Débogage : remplir la réserve sans mod d'énergie installé.
         Command::op("nexus energy <pos:block_pos> <amount:integer>", 2),
+        // Mesure de la porte du jalon 1 : garnir une baie et y ranger des milliers de types.
+        Command::op("nexus fill <pos:block_pos> <types:integer>", 2),
+        // Un même objet sur des dizaines de disquettes : le terminal n'en montre qu'une case.
+        Command::op("nexus spread <pos:block_pos> <item:item>", 2),
     ]);
 }
 
@@ -38,6 +42,14 @@ pub fn run(world: &World, host: &mut dyn ServerHost, event: &mut RunModCommandEv
                 format!("{accepted} FE acceptés par le réseau.")
             }
             _ => "Quantité invalide.".to_owned(),
+        },
+        Some("fill") => match event.command.argument("types") {
+            Some(CommandArgumentValue::Integer(types)) => fill(world, host, dimension, pos, usize::try_from(*types).unwrap_or(0)),
+            _ => "Nombre de types invalide.".to_owned(),
+        },
+        Some("spread") => match event.command.argument("item") {
+            Some(CommandArgumentValue::Item(stack)) => spread(world, host, dimension, pos, ItemResource::of(stack)),
+            _ => "Objet invalide.".to_owned(),
         },
         Some(verb @ ("insert" | "extract")) => {
             let player = match &event.source {
@@ -136,10 +148,14 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                 lines.push("Pas de réseau ici.".to_owned());
                 return lines.join("\n");
             };
-            let energy = engine.network_energy(anchor);
+            let energy = match engine.network_energy(anchor) {
+                // Un onduleur créatif : la réserve est sans fond.
+                energy if energy >= nexus_engine::CREATIVE_ENERGY / 2 => "illimitée".to_owned(),
+                energy => format!("{energy} FE"),
+            };
             let network = engine.topology().network_of(anchor).cloned().expect("appareil du moteur");
             lines.push(format!(
-                "Réseau {} : {} appareil(s), {} câble(s), réserve {energy} FE",
+                "Réseau {} : {} appareil(s), {} câble(s), réserve {energy}",
                 network.id.map_or("sans identifiant".to_owned(), |id| format!("n°{}", id.0)),
                 network.devices.len(),
                 network.cables.len(),
@@ -154,10 +170,24 @@ fn info(world: &World, dimension: &str, pos: Pos) -> String {
                         None => "vide".to_owned(),
                     })
                     .collect();
+                let label = match device.kind() {
+                    nexus_engine::DeviceKind::DesktopDrive => "Lecteur",
+                    nexus_engine::DeviceKind::Pc => "PC",
+                    nexus_engine::DeviceKind::Rack => "Baie",
+                    nexus_engine::DeviceKind::LargeRack => "Grande baie",
+                    nexus_engine::DeviceKind::CreativeUps => "Onduleur créatif",
+                };
+                let servers: Vec<String> = device
+                    .servers()
+                    .iter()
+                    .map(|server| server.map_or("vide".to_owned(), |kind| format!("{kind:?}")))
+                    .collect();
+                let servers = if servers.is_empty() { String::new() } else { format!(", serveurs [{}]", servers.join(" | ")) };
+                let media: Vec<&String> = media.iter().filter(|text| *text != "vide").collect();
                 lines.push(format!(
-                    "Lecteur : {}, supports [{}]",
+                    "{label} : {}{servers}, supports [{}]",
                     if device.powered() { "alimenté" } else { "en pause (énergie)" },
-                    media.join(" | ")
+                    media.iter().map(|text| text.as_str()).collect::<Vec<_>>().join(" | ")
                 ));
             }
             for (id, transfer) in engine.transfers().filter(|(_, t)| network.devices.contains(&t.device)) {
@@ -208,6 +238,106 @@ fn transfer(
                 Some(id) => format!("Transfert {} lancé : {count} × {}.", id.0, level.items.name(key)),
                 None => "Transfert refusé.".to_owned(),
             }
+        })
+        .unwrap_or_else(|| "Niveau pas encore chargé.".to_owned())
+}
+
+/// Débogage : remplit les emplacements libres de la baie en `pos` de serveurs avancés pleins de
+/// disques durs niveau 3, puis y range `types` objets de test tous différents (un objet du jeu
+/// renommé « Test n »), en quantités variées. Sans cadence : c'est un outil de mesure.
+fn fill(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos, types: usize) -> String {
+    const BASES: [&str; 12] = [
+        "minecraft:paper", "minecraft:stone", "minecraft:diamond", "minecraft:iron_ingot",
+        "minecraft:oak_log", "minecraft:redstone", "minecraft:emerald", "minecraft:apple",
+        "minecraft:book", "minecraft:brick", "minecraft:clay_ball", "minecraft:feather",
+    ];
+    let host_view: &dyn mod_api::Host = host;
+    let keys: Vec<mod_api::ItemKey> =
+        BASES.iter().filter_map(|id| mod_api::Identifier::parse(id).ok().and_then(|id| host_view.item_key(&id))).collect();
+    if keys.is_empty() {
+        return "Objets de base introuvables.".to_owned();
+    }
+    let mut stacks = Vec::with_capacity(types);
+    for index in 0..types {
+        let Some(mut stack) = mod_api::ItemStack::new(keys[index % keys.len()], 1) else { continue };
+        let name = Text::literal(format!("Test {index:05}"));
+        if stack.set_display(host_view, Some(&name), &[]).is_ok() {
+            stacks.push(stack);
+        }
+    }
+    let identities: Vec<(mod_api::Compound, ItemResource)> = stacks
+        .iter()
+        .filter_map(|stack| {
+            let resource = ItemResource::of(stack);
+            crate::items::identity(host_view, &resource).map(|identity| (identity, resource))
+        })
+        .collect();
+    world
+        .with_level(dimension, |level| {
+            let Some(rack) = level.engine.device_at(pos) else {
+                return "Aucun appareil Nexus à cette position.".to_owned();
+            };
+            let free: Vec<usize> = match level.engine.device(rack) {
+                Some(device) => device.servers().iter().enumerate().filter(|(_, s)| s.is_none()).map(|(i, _)| i).collect(),
+                None => Vec::new(),
+            };
+            for index in &free {
+                let media = (0..8)
+                    .map(|_| Some(nexus_engine::Medium::new(nexus_engine::MediumFamily::HardDrive, nexus_engine::Tier::Three)))
+                    .collect();
+                let _ = level.engine.insert_server(rack, *index, nexus_engine::ServerKind::AdvancedStorage, media);
+            }
+            let mut stored = 0;
+            for (index, (identity, resource)) in identities.into_iter().enumerate() {
+                let key = level.items.key(identity, Some(resource));
+                let amount = (index as u128 * 37) % 5_000 + 1;
+                if level.engine.put_back(rack, key, amount) > 0 {
+                    stored += 1;
+                }
+            }
+            level.mark_dirty();
+            format!("{} serveurs ajoutés, {stored} types rangés sur {types}.", free.len())
+        })
+        .unwrap_or_else(|| "Niveau pas encore chargé.".to_owned())
+}
+
+/// Débogage : garnit les emplacements libres de la baie en `pos` de serveurs avancés à
+/// disquettes niveau 1, chacune remplie aux trois quarts de cet objet. Un même type se retrouve
+/// sur des dizaines de supports : le terminal doit n'en montrer qu'une case.
+fn spread(world: &World, host: &mut dyn ServerHost, dimension: &str, pos: Pos, resource: ItemResource) -> String {
+    use nexus_engine::{Medium, MediumFamily, ServerKind, Tier};
+    let Some(identity) = crate::items::identity(host, &resource) else {
+        return "Objet sans identité lisible.".to_owned();
+    };
+    world
+        .with_level(dimension, |level| {
+            let Some(rack) = level.engine.device_at(pos) else {
+                return "Aucun appareil Nexus à cette position.".to_owned();
+            };
+            let free: Vec<usize> = match level.engine.device(rack) {
+                Some(device) => device.servers().iter().enumerate().filter(|(_, s)| s.is_none()).map(|(i, _)| i).collect(),
+                None => Vec::new(),
+            };
+            let key = level.items.key(identity, Some(resource));
+            let mut media = 0;
+            let mut items = 0;
+            for index in &free {
+                let balance = level.engine.balance();
+                let floppies: Vec<Option<Medium>> = (0..ServerKind::AdvancedStorage.media())
+                    .map(|_| {
+                        let mut floppy = Medium::new(MediumFamily::Floppy, Tier::One);
+                        let amount = floppy.capacity(balance) * 3 / 4;
+                        items += floppy.insert(balance, key, amount);
+                        media += 1;
+                        Some(floppy)
+                    })
+                    .collect();
+                if level.engine.insert_server(rack, *index, ServerKind::AdvancedStorage, floppies).is_err() {
+                    return "Cet appareil n'est pas une baie.".to_owned();
+                }
+            }
+            level.mark_dirty();
+            format!("{} serveurs ajoutés : {items} objets répartis sur {media} disquettes.", free.len())
         })
         .unwrap_or_else(|| "Niveau pas encore chargé.".to_owned())
 }

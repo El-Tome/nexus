@@ -4,11 +4,22 @@
   "items": [
     "nexus:desktop_drive",
     "nexus:desktop_pc",
+    "nexus:rack",
+    "nexus:large_rack",
+    "nexus:creative_ups",
+    "nexus:storage_server",
+    "nexus:advanced_storage_server",
     "nexus:copper_cable_1",
     "nexus:copper_cable_2",
     "nexus:copper_cable_3",
     "nexus:floppy_disk_1",
     "nexus:floppy_disk_2",
-    "nexus:floppy_disk_3"
+    "nexus:floppy_disk_3",
+    "nexus:cd_1",
+    "nexus:cd_2",
+    "nexus:cd_3",
+    "nexus:hard_drive_1",
+    "nexus:hard_drive_2",
+    "nexus:hard_drive_3"
   ]
 }

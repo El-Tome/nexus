@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::balance::{Balance, Tier};
 use crate::engine::{Device, Engine};
-use crate::medium::{Medium, MediumFamily};
+use crate::medium::{Medium, MediumFamily, ServerKind};
 use crate::resource::ResourceKey;
 use crate::topology::{CableKind, DeviceId, DeviceKind, NetworkId, Pos};
 
@@ -31,6 +31,8 @@ pub struct SavedDevice {
     pub energy: u64,
     pub network_id: Option<NetworkId>,
     pub slots: Vec<Option<SavedMedium>>,
+    /// Les serveurs d'une baie, par emplacement ; vide pour les autres appareils.
+    pub servers: Vec<Option<ServerKind>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -82,6 +84,7 @@ impl Engine {
                     energy: device.energy(),
                     network_id: device.network_id(),
                     slots: device.slots().iter().map(|slot| slot.as_ref().map(SavedMedium::of)).collect(),
+                    servers: device.servers().to_vec(),
                 })
                 .collect(),
             next_device,
@@ -108,13 +111,22 @@ impl Engine {
                 return Err(StateError::DuplicateDevice(saved.id));
             }
             let capacity = balance.slots(saved.kind);
-            let mut slots: Vec<Option<Medium>> = vec![None; capacity];
+            let mut servers = vec![None; balance.rack_servers(saved.kind)];
             let mut extra = Vec::new();
+            for (index, server) in saved.servers.into_iter().enumerate() {
+                if let (Some(server), Some(place)) = (server, servers.get_mut(index)) {
+                    *place = Some(server);
+                }
+            }
+            // Un support à une place qui n'existe pas (plus de serveur, plus d'emplacement) est
+            // rendu plutôt que perdu.
+            let shape = Device::restored(saved.kind, saved.pos, 0, vec![None; capacity], servers.clone(), 0, None);
+            let mut slots: Vec<Option<Medium>> = vec![None; capacity];
             for (index, medium) in saved.slots.into_iter().enumerate() {
-                match (medium, slots.get_mut(index)) {
-                    (Some(medium), Some(slot)) => *slot = Some(medium.restore()),
-                    (Some(medium), None) => extra.push(medium),
-                    (None, _) => {}
+                match medium {
+                    Some(medium) if shape.slot_usable(index) => slots[index] = Some(medium.restore()),
+                    Some(medium) => extra.push(medium),
+                    None => {}
                 }
             }
             if !extra.is_empty() {
@@ -125,7 +137,7 @@ impl Engine {
             let energy = saved.energy.min(balance.energy_buffer);
             devices.insert(
                 saved.id,
-                Device::restored(saved.kind, saved.pos, saved.priority, slots, energy, saved.network_id),
+                Device::restored(saved.kind, saved.pos, saved.priority, slots, servers, energy, saved.network_id),
             );
         }
         let cables: HashMap<Pos, CableKind> = state.cables.into_iter().collect();

@@ -175,6 +175,28 @@ fn the_reserve_drains_and_the_network_pauses_when_empty() {
 }
 
 #[test]
+fn a_creative_ups_keeps_the_network_powered_forever() {
+    let mut engine = engine();
+    let entry = engine.place_device(at(0), DeviceKind::DesktopDrive).unwrap();
+    engine.insert_medium(entry, 0, Medium::new(MediumFamily::Floppy, Tier::One)).unwrap();
+    copper(&mut engine, 1, 1, Tier::One);
+    let ups = engine.place_device(at(2), DeviceKind::CreativeUps).unwrap();
+    let mut chests = Chests::with(CHEST, STONE, 50);
+    engine.import(entry, CHEST, STONE, 50).unwrap();
+    run(&mut engine, &mut chests, 200);
+    assert_eq!(chests.amount(CHEST, STONE), 0, "50 objets à 10/s, sans autre source d'énergie");
+    assert!(engine.device(entry).unwrap().powered());
+    let reserve = engine.network_energy(entry);
+    assert!(reserve + 10 >= nexus_engine::CREATIVE_ENERGY, "pleine, à la consommation d'un tick près : {reserve}");
+
+    // Cassé, il emporte sa réserve : le réseau retombe à zéro et s'arrête.
+    engine.remove_device(ups);
+    run(&mut engine, &mut Chests::default(), 2);
+    assert_eq!(engine.network_energy(entry), 0);
+    assert!(!engine.device(entry).unwrap().powered());
+}
+
+#[test]
 fn energy_is_capped_by_the_buffer() {
     let mut engine = engine();
     let entry = engine.place_device(at(0), nexus_engine::DeviceKind::DesktopDrive).unwrap();
@@ -235,4 +257,14 @@ fn an_export_stops_when_the_chest_is_full() {
     assert_eq!(chests.amount(target, STONE), 20);
     assert_eq!(stored(&engine), 30);
     assert_eq!(engine.transfer(transfer).unwrap().blocked, Some(Blocked::NoRoom));
+}
+
+#[test]
+fn a_desktop_drive_takes_floppies_and_cds_but_not_hard_drives() {
+    let mut engine = engine();
+    let drive = drive(&mut engine, at(0), 0);
+    let hard_drive = Medium::new(MediumFamily::HardDrive, Tier::One);
+    assert_eq!(engine.insert_medium(drive, 0, hard_drive.clone()), Err(hard_drive));
+    assert!(engine.insert_medium(drive, 0, Medium::new(MediumFamily::Cd, Tier::Two)).is_ok());
+    assert!(engine.insert_medium(drive, 1, Medium::new(MediumFamily::Floppy, Tier::Three)).is_ok());
 }

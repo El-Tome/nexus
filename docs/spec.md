@@ -78,6 +78,7 @@ Nexus n'a pas d'unité à lui : il consomme l'énergie commune aux mods d'Horizo
 - **Entrée** : n'importe quel câble d'énergie d'un autre mod branché sur une baie, un onduleur, un switch, un PC de bureau ou un lecteur de bureau alimente tout le réseau. On peut ainsi démarrer avec un seul lecteur de bureau, sans baie.
 - **Tampon** : chaque appareil qui reçoit l'énergie garde un petit tampon (section 13). Les tampons d'un réseau s'additionnent à ses onduleurs pour former sa réserve.
 - **Onduleur** : existe en bloc posé n'importe où sur le réseau, et en module qui occupe un emplacement de baie. Les capacités s'additionnent en une seule réserve par réseau.
+- **Onduleur créatif** : un bloc du mode créatif, sans recette, pour les tests. Branché sur un réseau, il remet chaque tick sa réserve à plein (un milliard de FE) : le réseau ne manque jamais d'énergie. Il ne consomme rien et n'allonge pas la portée du cuivre. Cassé, il emporte sa réserve.
 - **Consommation** : chaque appareil a une consommation de veille et une consommation en activité (section 13). Un câble ne consomme rien.
 - **Manque d'énergie** : quand la réserve est vide, les appareils se mettent en pause dans cet ordre : ports d'entrée et de sortie, fabricateurs et automates, serveurs de calcul, puis le reste. Le stockage reste toujours lisible depuis le PC. Rien n'est perdu ; tout reprend quand l'énergie revient.
 - Le PC affiche l'énergie entrante, consommée et en réserve, avec une estimation du temps restant.
@@ -158,7 +159,7 @@ Le stockage du réseau est la somme de tous les supports insérés (lecteurs, se
 La baie est le cœur d'une installation ; les serveurs arrivent pré-assemblés et fonctionnent dès qu'on les y glisse.
 
 - **Lecteur de bureau** : avant la baie, un petit bloc avec 2 emplacements de support, pour des disquettes ou des CD. Il suffit pour démarrer. Les disques durs et les SSD demandent un serveur de stockage.
-- **Baie** : un bloc de 2 de haut avec 4 emplacements (baie simple) ou 8 (grande baie). Plusieurs baies sur un même réseau additionnent leurs serveurs.
+- **Baie** : un bloc de 2 de haut avec 4 emplacements (baie simple) ou 8 (grande baie). Plusieurs baies sur un même réseau additionnent leurs serveurs. (Au jalon 1, la baie n'a qu'un bloc de haut ; la forme à deux étages viendra avec ses vrais modèles.)
 - **Serveurs** : chacun occupe un emplacement.
 
 | Serveur | Emplacements internes | Rôle |
@@ -168,6 +169,8 @@ La baie est le cœur d'une installation ; les serveurs arrivent pré-assemblés 
 | Serveur réseau | aucun | Liaisons longue distance et partage entre amis |
 | Module onduleur | aucun | Stocke de l'énergie |
 
+- **Écran de la baie** : une ligne par emplacement de serveur, avec les places de support du serveur posé. Un clic avec un serveur ou un support en main le pose à la place visée ; main vide, il sort dans la main avec tout son contenu. La case d'insertion, à droite de la barre d'outils, ne prend que des serveurs et des supports : ce qu'on y pose (à la main ou par maj + clic) va à la première place libre qui convient.
+- Un serveur sorti de sa baie garde ses supports, à leur place, et chaque support son contenu.
 - L'échangeur se colle à la baie (section 3). Une baie sans échangeur fonctionne normalement tant qu'elle ne chauffe pas.
 - Casser une baie rend ses serveurs avec leur contenu intact.
 

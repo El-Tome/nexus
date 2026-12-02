@@ -2,7 +2,7 @@
 //!
 //! Chaque champ deviendra une clé de `config/nexus/balance.toml` (voir `docs/conception.md`).
 
-use crate::medium::MediumFamily;
+use crate::medium::{MediumFamily, SERVER_SLOT_MEDIA};
 use crate::topology::DeviceKind;
 
 /// Ticks serveur par seconde.
@@ -105,6 +105,7 @@ pub struct Balance {
     pub desktop_drive_power: Power,
     pub pc_power: Power,
     pub rack_power: Power,
+    pub large_rack_power: Power,
 }
 
 impl Balance {
@@ -121,6 +122,8 @@ impl Balance {
             DeviceKind::DesktopDrive => self.desktop_drive_power,
             DeviceKind::Pc => self.pc_power,
             DeviceKind::Rack => self.rack_power,
+            DeviceKind::LargeRack => self.large_rack_power,
+            DeviceKind::CreativeUps => Power { idle: 0, active: 0 },
         }
     }
 
@@ -130,16 +133,36 @@ impl Balance {
         match kind {
             DeviceKind::DesktopDrive => Some(self.desktop_drive_machine),
             DeviceKind::Pc => Some(self.pc_machine),
-            DeviceKind::Rack => None,
+            DeviceKind::Rack | DeviceKind::LargeRack | DeviceKind::CreativeUps => None,
         }
     }
 
-    /// Emplacements de support d'un appareil. La baie reçoit des serveurs au jalon 1 ; d'ici
-    /// là, elle n'a pas de support.
+    /// Les supports qu'un appareil accepte : le lecteur de bureau prend disquettes et CD (spec 6) ;
+    /// disques durs et SSD demandent un serveur de stockage, dans une baie.
+    pub fn accepts(&self, kind: DeviceKind, family: MediumFamily) -> bool {
+        match kind {
+            DeviceKind::DesktopDrive => matches!(family, MediumFamily::Floppy | MediumFamily::Cd),
+            DeviceKind::Rack | DeviceKind::LargeRack => true,
+            DeviceKind::Pc | DeviceKind::CreativeUps => false,
+        }
+    }
+
+    /// Emplacements de serveur d'une baie (spec 6).
+    pub fn rack_servers(&self, kind: DeviceKind) -> usize {
+        match kind {
+            DeviceKind::Rack => 4,
+            DeviceKind::LargeRack => 8,
+            DeviceKind::DesktopDrive | DeviceKind::Pc | DeviceKind::CreativeUps => 0,
+        }
+    }
+
+    /// Emplacements de support d'un appareil. Ceux d'une baie appartiennent à ses serveurs :
+    /// [`SERVER_SLOT_MEDIA`] par emplacement de serveur, utilisables selon le serveur posé.
     pub fn slots(&self, kind: DeviceKind) -> usize {
         match kind {
             DeviceKind::DesktopDrive => self.desktop_drive_slots,
-            DeviceKind::Pc | DeviceKind::Rack => 0,
+            DeviceKind::Pc | DeviceKind::CreativeUps => 0,
+            DeviceKind::Rack | DeviceKind::LargeRack => self.rack_servers(kind) * SERVER_SLOT_MEDIA,
         }
     }
 }
@@ -167,6 +190,7 @@ impl Default for Balance {
             desktop_drive_power: Power { idle: 1, active: 2 },
             pc_power: Power { idle: 1, active: 2 },
             rack_power: Power { idle: 2, active: 2 },
+            large_rack_power: Power { idle: 3, active: 3 },
         }
     }
 }

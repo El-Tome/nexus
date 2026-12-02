@@ -4,6 +4,9 @@
     "nexus:copper_cable_1",
     "nexus:copper_cable_2",
     "nexus:copper_cable_3",
-    "nexus:desktop_pc"
+    "nexus:desktop_pc",
+    "nexus:rack",
+    "nexus:large_rack",
+    "nexus:creative_ups"
   ]
 }

@@ -9,6 +9,7 @@ mod indicators;
 mod items;
 mod net;
 mod persist;
+mod rack;
 mod sessions;
 mod terminal;
 mod terminal_client;
