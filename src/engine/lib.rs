@@ -12,10 +12,12 @@
 pub mod balance;
 pub mod engine;
 pub mod flow;
+mod index;
 pub mod medium;
 pub mod resource;
 pub mod state;
 pub mod topology;
+mod worker;
 
 pub use balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND, Tier};
 pub use engine::{
@@ -25,4 +27,5 @@ pub use engine::{
 pub use medium::{Medium, MediumFamily};
 pub use resource::{Interner, ResourceKey};
 pub use state::{EngineState, SavedDevice, SavedMedium, StateError};
-pub use topology::{CableKind, DeviceId, DeviceKind, Network, NetworkId, Pos, Topology};
+pub use topology::{CableKind, DeviceId, DeviceKind, Network, NetworkId, Node, Pos, Topology};
+pub use worker::{Compute, WorkerTimes};

@@ -1,11 +1,12 @@
-//! Formation du réseau : composantes connexes, longueur de cuivre et identifiants (spec 1.1, 1.2).
+//! Formation du réseau : composantes connexes, longueur de cuivre, identifiants et arbre de
+//! routage (spec 1.1, 1.2, 1.4).
 //!
 //! Le calcul part d'une vue figée des câbles et des appareils et ne touche à rien d'autre : il
 //! peut tourner sur un worker (conception, « Topologie »).
 
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
-use crate::balance::{Balance, Tier};
+use crate::balance::{Balance, KO_PER_MO, Tier};
 
 /// Position d'un bloc dans un niveau.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -117,56 +118,80 @@ pub struct Network {
     pub cables: Vec<Pos>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Node {
-    Cable,
-    Device(DeviceId),
+/// Indice dense d'un nœud (câble qui transmet ou appareil) dans une topologie.
+pub type Node = u32;
+
+const NO_PARENT: Node = Node::MAX;
+
+/// Un nœud de l'arbre d'un réseau. L'arbre part du plus ancien appareil du réseau et suit un
+/// parcours en largeur dans l'ordre fixe des voisins : il est déterministe.
+#[derive(Clone, Copy, Debug)]
+struct TreeNode {
+    pos: Pos,
+    parent: Node,
+    depth: u32,
+    /// Bande passante en Ko/s si c'est un câble, `None` si c'est un appareil.
+    capacity: Option<u64>,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Topology {
     networks: Vec<Network>,
-    device_network: HashMap<DeviceId, usize>,
+    /// Pour chaque appareil : son réseau et son rang dans `Network::devices`.
+    device_network: HashMap<DeviceId, (usize, usize)>,
+    device_node: HashMap<DeviceId, Node>,
     distance: HashMap<Pos, u32>,
-    nodes: HashMap<Pos, Node>,
+    tree: Vec<TreeNode>,
 }
 
 impl Topology {
-    /// Calcule les réseaux. `next_id` fournit les nouveaux identifiants de réseau.
+    /// Calcule les réseaux. `devices` est trié par identifiant ; `next_id` fournit les nouveaux
+    /// identifiants de réseau.
     pub fn compute(
         cables: &HashMap<Pos, CableKind>,
-        devices: &BTreeMap<DeviceId, DeviceView>,
+        devices: &[(DeviceId, DeviceView)],
         balance: &Balance,
         next_id: &mut u64,
     ) -> Topology {
         let distance = copper_distances(cables, devices, balance);
-        let mut nodes = HashMap::with_capacity(devices.len() + distance.len());
-        for &pos in distance.keys() {
-            nodes.insert(pos, Node::Cable);
-        }
-        for (&id, device) in devices {
-            nodes.insert(device.pos, Node::Device(id));
-        }
+        let occupied: HashMap<Pos, DeviceId> = devices.iter().map(|&(id, device)| (device.pos, id)).collect();
+        let mut index: HashMap<Pos, Node> = HashMap::with_capacity(devices.len() + distance.len());
+        let mut tree: Vec<TreeNode> = Vec::with_capacity(devices.len() + distance.len());
+        let mut device_node = HashMap::with_capacity(devices.len());
 
-        // Les composantes, dans l'ordre des appareils : chacune contient au moins un appareil,
-        // puisqu'un câble ne transmet que s'il est à portée d'une origine.
+        // Les composantes, dans l'ordre des appareils : chacune part de son plus ancien appareil
+        // et contient au moins un appareil, puisqu'un câble ne transmet que s'il est à portée
+        // d'une origine. Le parcours en largeur trace en même temps l'arbre du réseau.
         let mut parts: Vec<(Vec<DeviceId>, Vec<Pos>)> = Vec::new();
-        let mut seen = HashSet::new();
-        for device in devices.values() {
-            if !seen.insert(device.pos) {
+        for &(root, view) in devices {
+            if index.contains_key(&view.pos) {
                 continue;
             }
             let (mut members, mut links) = (Vec::new(), Vec::new());
-            let mut queue = VecDeque::from([device.pos]);
-            while let Some(pos) = queue.pop_front() {
-                match nodes[&pos] {
-                    Node::Device(id) => members.push(id),
-                    Node::Cable => links.push(pos),
-                }
+            index.insert(view.pos, tree.len() as Node);
+            tree.push(TreeNode { pos: view.pos, parent: NO_PARENT, depth: 0, capacity: None });
+            device_node.insert(root, (tree.len() - 1) as Node);
+            members.push(root);
+            let mut queue = VecDeque::from([(tree.len() - 1) as Node]);
+            while let Some(node) = queue.pop_front() {
+                let TreeNode { pos, depth, .. } = tree[node as usize];
                 for next in pos.neighbors() {
-                    if nodes.contains_key(&next) && seen.insert(next) {
-                        queue.push_back(next);
+                    if index.contains_key(&next) {
+                        continue;
                     }
+                    let capacity = if let Some(&id) = occupied.get(&next) {
+                        device_node.insert(id, tree.len() as Node);
+                        members.push(id);
+                        None
+                    } else if distance.contains_key(&next) {
+                        links.push(next);
+                        Some(cables[&next].bandwidth(balance) * KO_PER_MO)
+                    } else {
+                        continue;
+                    };
+                    index.insert(next, tree.len() as Node);
+                    tree.push(TreeNode { pos: next, parent: node, depth: depth + 1, capacity });
+                    queue.push_back((tree.len() - 1) as Node);
                 }
             }
             members.sort_unstable();
@@ -174,20 +199,21 @@ impl Topology {
             parts.push((members, links));
         }
 
-        let ids = network_ids(&parts, devices, next_id);
+        let views: HashMap<DeviceId, DeviceView> = devices.iter().copied().collect();
+        let ids = network_ids(&parts, &views, next_id);
         let mut device_network = HashMap::with_capacity(devices.len());
         let networks = parts
             .into_iter()
             .zip(ids)
             .enumerate()
             .map(|(index, ((members, links), id))| {
-                for &member in &members {
-                    device_network.insert(member, index);
+                for (rank, &member) in members.iter().enumerate() {
+                    device_network.insert(member, (index, rank));
                 }
                 Network { id, devices: members, cables: links }
             })
             .collect();
-        Topology { networks, device_network, distance, nodes }
+        Topology { networks, device_network, device_node, distance, tree }
     }
 
     pub fn networks(&self) -> &[Network] {
@@ -196,6 +222,11 @@ impl Topology {
 
     /// L'indice dans [`networks`](Self::networks) du réseau de cet appareil.
     pub fn network_index(&self, device: DeviceId) -> Option<usize> {
+        self.device_network.get(&device).map(|&(network, _)| network)
+    }
+
+    /// Le réseau de cet appareil et son rang dans la liste des appareils de ce réseau.
+    pub(crate) fn place_of(&self, device: DeviceId) -> Option<(usize, usize)> {
         self.device_network.get(&device).copied()
     }
 
@@ -209,38 +240,56 @@ impl Topology {
         self.distance.get(&pos).copied()
     }
 
-    /// Les câbles traversés par le plus court chemin entre deux appareils. `Some(vec![])`
-    /// quand c'est le même appareil ou qu'ils se touchent ; `None` sans chemin.
-    pub fn path(&self, from: Pos, to: Pos) -> Option<Vec<Pos>> {
-        if from == to {
-            return Some(Vec::new());
-        }
-        if !self.nodes.contains_key(&from) || !self.nodes.contains_key(&to) {
+    /// Les câbles qu'emprunte le trafic entre deux appareils : le chemin qui les relie dans
+    /// l'arbre du réseau (spec 1.4). `Some(vec![])` quand c'est le même appareil ou qu'ils se
+    /// touchent ; `None` s'ils ne sont pas dans le même réseau.
+    pub fn route(&self, from: DeviceId, to: DeviceId) -> Option<Vec<Node>> {
+        if self.network_index(from)? != self.network_index(to)? {
             return None;
         }
-        let mut parent = HashMap::from([(from, from)]);
-        let mut queue = VecDeque::from([from]);
-        while let Some(pos) = queue.pop_front() {
-            if pos == to {
-                break;
-            }
-            for next in pos.neighbors() {
-                if self.nodes.contains_key(&next) && !parent.contains_key(&next) {
-                    parent.insert(next, pos);
-                    queue.push_back(next);
-                }
-            }
+        let (mut a, mut b) = (self.device_node[&from], self.device_node[&to]);
+        let (pos_a, pos_b) = (self.tree[a as usize].pos, self.tree[b as usize].pos);
+        if a == b || pos_a.neighbors().contains(&pos_b) {
+            return Some(Vec::new());
         }
-        let mut step = *parent.get(&to)?;
-        let mut links = Vec::new();
-        while step != from {
-            if self.nodes[&step] == Node::Cable {
-                links.push(step);
+        let (mut up, mut down) = (Vec::new(), Vec::new());
+        let climb = |node: &mut Node, links: &mut Vec<Node>| {
+            let entry = self.tree[*node as usize];
+            if entry.capacity.is_some() {
+                links.push(*node);
             }
-            step = parent[&step];
+            *node = entry.parent;
+        };
+        while self.tree[a as usize].depth > self.tree[b as usize].depth {
+            climb(&mut a, &mut up);
         }
-        links.reverse();
-        Some(links)
+        while self.tree[b as usize].depth > self.tree[a as usize].depth {
+            climb(&mut b, &mut down);
+        }
+        while a != b {
+            climb(&mut a, &mut up);
+            climb(&mut b, &mut down);
+        }
+        if self.tree[a as usize].capacity.is_some() {
+            up.push(a);
+        }
+        up.extend(down.into_iter().rev());
+        Some(up)
+    }
+
+    /// Comme [`route`](Self::route), en positions de blocs.
+    pub fn path(&self, from: DeviceId, to: DeviceId) -> Option<Vec<Pos>> {
+        Some(self.route(from, to)?.into_iter().map(|node| self.tree[node as usize].pos).collect())
+    }
+
+    /// Bande passante d'un câble de l'arbre, en Ko/s (0 pour un appareil).
+    pub fn capacity(&self, node: Node) -> u64 {
+        self.tree[node as usize].capacity.unwrap_or(0)
+    }
+
+    /// Nombre de nœuds (câbles qui transmettent et appareils).
+    pub fn node_count(&self) -> usize {
+        self.tree.len()
     }
 }
 
@@ -250,7 +299,7 @@ impl Topology {
 /// origine ne relaie pas la longueur.
 fn copper_distances(
     cables: &HashMap<Pos, CableKind>,
-    devices: &BTreeMap<DeviceId, DeviceView>,
+    devices: &[(DeviceId, DeviceView)],
     balance: &Balance,
 ) -> HashMap<Pos, u32> {
     let reachable = |pos: Pos, length: u32| {
@@ -260,7 +309,7 @@ fn copper_distances(
     };
     let mut distance = HashMap::new();
     let mut queue = VecDeque::new();
-    for device in devices.values().filter(|device| device.kind.is_copper_origin()) {
+    for (_, device) in devices.iter().filter(|(_, device)| device.kind.is_copper_origin()) {
         for next in device.pos.neighbors() {
             if !distance.contains_key(&next) && reachable(next, 1) {
                 distance.insert(next, 1);
@@ -286,7 +335,7 @@ fn copper_distances(
 /// autres morceaux ancrés en reçoivent un nouveau ; un morceau sans ancrage n'en a pas.
 fn network_ids(
     parts: &[(Vec<DeviceId>, Vec<Pos>)],
-    devices: &BTreeMap<DeviceId, DeviceView>,
+    devices: &HashMap<DeviceId, DeviceView>,
     next_id: &mut u64,
 ) -> Vec<Option<NetworkId>> {
     let claims: Vec<Option<((u8, DeviceId), NetworkId)>> = parts

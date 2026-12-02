@@ -12,7 +12,7 @@ use mod_api::{
     ResourceHandler, ServerHost, ENTITY_ITEMS,
 };
 use nexus_engine::{
-    Balance, CableKind, DeviceKind, Engine, ExternalId, Externals, Medium, MediumFamily,
+    Balance, CableKind, Compute, DeviceKind, Engine, ExternalId, Externals, Medium, MediumFamily,
     Pos, ResourceKey, Tier,
 };
 
@@ -63,7 +63,7 @@ impl Level {
         let mut items = ItemTable::default();
         let saved = LEVEL.get(host, mod_api::Holder::Level);
         let empty = || Engine::new(Balance::default());
-        let (engine, drops, read_only) = match saved {
+        let (mut engine, drops, read_only) = match saved {
             Ok(saved) => {
                 let (state, drops) = saved.restore(host_ref(host), &mut items);
                 match Engine::from_state(Balance::default(), state) {
@@ -79,6 +79,8 @@ impl Level {
                 (empty(), Vec::new(), true)
             }
         };
+        // Topologie et partage sur des workers dès que le réseau est gros (conception).
+        engine.set_compute(Compute::threads());
         Level { engine, items, players: HashMap::new(), drops, dirty: false, read_only }
     }
 

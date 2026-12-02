@@ -1,17 +1,32 @@
 //! L'état d'un niveau (appareils, câbles, transferts) et le tick qui le fait avancer.
 //!
 //! Le tick suit la conception : la topologie et le partage de la bande passante se calculent sur
-//! une vue figée, puis les déplacements s'appliquent un par un, dans l'ordre des transferts.
-//! Chaque déplacement retire et dépose la même quantité dans le même appel : c'est la file de
-//! transactions, seul endroit où des objets changent de place.
+//! une vue figée, sur un worker en mode [`Compute::Threads`] ; le thread de tick n'applique que
+//! des résultats déjà calculés. Chaque déplacement retire et dépose la même quantité dans le
+//! même appel : c'est la file de transactions, seul endroit où des objets changent de place.
+//!
+//! Coût d'un tick : proportionnel aux transferts et aux réseaux, pas au nombre d'appareils ni de
+//! types. Un transfert garde son support tant qu'il reste valable, et le choix d'un support passe
+//! par l'index des types.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use crate::balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND};
 use crate::flow::{self, FlowRequest};
+use crate::index::Holders;
 use crate::medium::Medium;
 use crate::resource::ResourceKey;
 use crate::topology::{CableKind, DeviceId, DeviceKind, DeviceView, NetworkId, Pos, Topology};
+use crate::worker::{Compute, Job, WorkerTimes};
+
+/// Choix de support par tick, au plus : un tick où des milliers de transferts démarrent ou
+/// perdent leur support étale le travail sur les ticks suivants au lieu de dépasser son budget.
+const PLANS_PER_TICK: usize = 1_024;
+/// Dont, au plus, les transferts qui revoient un choix encore valable après un changement de
+/// supports, de priorité ou de réseau.
+const REPLANS_PER_TICK: usize = 256;
 
 /// Un inventaire hors du réseau (coffre, machine, joueur), exposé par la couche de jeu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -48,11 +63,11 @@ pub enum Blocked {
     NoRoom,
     /// L'inventaire source n'a plus l'objet, ou le réseau n'en a plus.
     NothingToMove,
-    /// L'appareil d'entrée, ou tout appareil qui pourrait servir, est en pause faute d'énergie.
+    /// La machine est en pause faute d'énergie, ou pas encore reliée à un réseau.
     Unpowered,
 }
 
-/// La bande passante d'un transfert au dernier tick, en Ko/s (1 Mo/s = 1 024 Ko/s).
+/// La bande passante d'un transfert au dernier partage, en Ko/s (1 Mo/s = 1 024 Ko/s).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Bandwidth {
     /// Ce que la machine prend quand elle travaille.
@@ -82,10 +97,25 @@ pub struct Transfer {
     pub remaining: u128,
     pub moved: u128,
     pub blocked: Option<Blocked>,
-    /// Bande passante au dernier tick ; `None` quand le transfert était bloqué.
+    /// Bande passante obtenue ; `None` quand le transfert est bloqué ou attend encore sa part.
     pub bandwidth: Option<Bandwidth>,
+    machine: Machine,
     credit: u64,
-    peer: Option<DeviceId>,
+    /// Le support que le transfert lit ou écrit, gardé tant qu'il reste valable.
+    peer: Option<Slot>,
+    /// La génération des supports au moment de ce choix.
+    planned: u64,
+}
+
+impl Transfer {
+    /// Il a un support et rien ne le bloque : il prend sa part de bande passante.
+    fn working(&self) -> bool {
+        self.peer.is_some() && self.blocked.is_none()
+    }
+
+    fn demand(&self) -> u64 {
+        self.machine.bandwidth.max(1) * KO_PER_MO
+    }
 }
 
 /// Un emplacement de support.
@@ -104,6 +134,9 @@ pub struct Device {
     energy: u64,
     network_id: Option<NetworkId>,
     powered: bool,
+    /// Transferts au travail qui passent par cet appareil (machine ou support) : il est actif
+    /// tant qu'il y en a un.
+    users: u32,
 }
 
 impl Device {
@@ -115,7 +148,7 @@ impl Device {
         energy: u64,
         network_id: Option<NetworkId>,
     ) -> Self {
-        Device { kind, pos, priority, slots, energy, network_id, powered: false }
+        Device { kind, pos, priority, slots, energy, network_id, powered: false, users: 0 }
     }
 
     pub fn kind(&self) -> DeviceKind {
@@ -176,28 +209,54 @@ pub struct TickReport {
     pub finished: Vec<TransferId>,
 }
 
-/// Ce qu'un transfert fera ce tick : quel support, à travers quels câbles.
-struct Plan {
-    id: TransferId,
-    slot: Slot,
-    links: Vec<Pos>,
-    machine: Machine,
+/// L'énergie d'un réseau (spec 2), tenue à jour au fil des ticks pour ne pas reparcourir ses
+/// appareils.
+#[derive(Clone, Debug, Default)]
+struct NetworkPower {
+    /// Somme des tampons de ses appareils, en FE.
+    reserve: u64,
+    /// Premier rang de `Network::devices` qui peut encore avoir de l'énergie : la facture se
+    /// paie dans l'ordre des appareils.
+    cursor: usize,
+    /// Les classes de pause présentes, de la dernière à s'arrêter à la première, avec la
+    /// consommation en veille de chacune.
+    classes: Vec<(u8, u64)>,
+    /// Pour chaque classe, le surcoût de ses appareils actifs (actif moins veille).
+    extra: Vec<u64>,
+    /// La classe coupée au dernier tick ; `None` tant que ce n'est pas calculé.
+    cutoff: Option<Option<u8>>,
 }
 
+type TopologyResult = (Topology, u64, Duration);
+type FlowResult = (Vec<(TransferId, u64)>, Duration);
+
 /// L'état de Nexus dans un niveau.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Engine {
     balance: Balance,
     cables: HashMap<Pos, CableKind>,
     devices: BTreeMap<DeviceId, Device>,
     occupied: HashMap<Pos, DeviceId>,
     transfers: BTreeMap<TransferId, Transfer>,
-    topology: Topology,
+    topology: Arc<Topology>,
     topology_dirty: bool,
     next_device: u64,
     next_network: u64,
     next_transfer: u64,
     ticks: u64,
+    holders: Holders,
+    /// Change avec les supports, les priorités et les réseaux.
+    media_gen: u64,
+    /// Les supports de chaque réseau par priorité décroissante, calculés à la demande.
+    media_levels: Vec<Option<Vec<(i32, Vec<Slot>)>>>,
+    power: Vec<NetworkPower>,
+    compute: Compute,
+    topology_job: Option<Job<TopologyResult>>,
+    flow_job: Option<Job<FlowResult>>,
+    flow_dirty: bool,
+    times: WorkerTimes,
+    /// Choix de support encore permis ce tick.
+    plans_left: usize,
 }
 
 impl Engine {
@@ -208,12 +267,22 @@ impl Engine {
             devices: BTreeMap::new(),
             occupied: HashMap::new(),
             transfers: BTreeMap::new(),
-            topology: Topology::default(),
+            topology: Arc::new(Topology::default()),
             topology_dirty: false,
             next_device: 1,
             next_network: 1,
             next_transfer: 1,
             ticks: 0,
+            holders: Holders::default(),
+            media_gen: 1,
+            media_levels: Vec::new(),
+            power: Vec::new(),
+            compute: Compute::Inline,
+            topology_job: None,
+            flow_job: None,
+            flow_dirty: false,
+            times: WorkerTimes::default(),
+            plans_left: 0,
         }
     }
 
@@ -225,6 +294,14 @@ impl Engine {
         next_device: u64,
         next_network: u64,
     ) -> Self {
+        let mut holders = Holders::default();
+        for (&id, device) in &devices {
+            for (index, medium) in device.slots.iter().enumerate() {
+                for (key, _) in medium.iter().flat_map(Medium::contents) {
+                    holders.add(key, Slot { device: id, index });
+                }
+            }
+        }
         Engine {
             cables,
             devices,
@@ -232,6 +309,7 @@ impl Engine {
             topology_dirty: true,
             next_device,
             next_network,
+            holders,
             ..Engine::new(balance)
         }
     }
@@ -246,6 +324,31 @@ impl Engine {
 
     pub fn ticks(&self) -> u64 {
         self.ticks
+    }
+
+    /// Choisit où tournent les calculs lourds. Par défaut [`Compute::Inline`].
+    pub fn set_compute(&mut self, compute: Compute) {
+        self.compute = compute;
+    }
+
+    /// Durée des derniers calculs de topologie et de partage.
+    pub fn worker_times(&self) -> WorkerTimes {
+        self.times
+    }
+
+    /// Un calcul lourd est-il en cours sur un worker ?
+    pub fn workers_busy(&self) -> bool {
+        self.topology_job.is_some() || self.flow_job.is_some()
+    }
+
+    /// Attend la fin des calculs en cours et applique leurs résultats.
+    pub fn wait_for_workers(&mut self) {
+        if let Some(job) = self.topology_job.take() {
+            self.install_topology(job.wait());
+        }
+        if let Some(job) = self.flow_job.take() {
+            self.install_flow(job.wait(), true);
+        }
     }
 
     // --- Monde : câbles et appareils -----------------------------------------------------------
@@ -287,6 +390,7 @@ impl Engine {
             energy: 0,
             network_id: None,
             powered: false,
+            users: 0,
         };
         self.devices.insert(id, device);
         self.occupied.insert(pos, id);
@@ -300,12 +404,31 @@ impl Engine {
         let device = self.devices.remove(&id)?;
         self.occupied.remove(&device.pos);
         self.topology_dirty = true;
+        if let Some((network, _)) = self.topology.place_of(id) {
+            let reserve = &mut self.power[network].reserve;
+            *reserve = reserve.saturating_sub(device.energy);
+            if device.users > 0 {
+                self.add_extra(network, device.kind, false);
+            }
+        }
+        for (index, medium) in device.slots.iter().enumerate() {
+            for (key, _) in medium.iter().flat_map(Medium::contents) {
+                self.holders.remove(key, Slot { device: id, index });
+            }
+        }
+        self.media_changed();
         let ids: Vec<TransferId> =
             self.transfers.iter().filter(|(_, t)| t.device == id).map(|(&tid, _)| tid).collect();
-        let cancelled = ids
+        let cancelled: Vec<(TransferId, Transfer)> = ids
             .into_iter()
             .filter_map(|tid| self.transfers.remove(&tid).map(|t| (tid, t)))
             .collect();
+        for (_, transfer) in &cancelled {
+            if let Some(peer) = transfer.peer.filter(|_| transfer.working()) {
+                self.track(peer.device, false);
+            }
+        }
+        self.flow_dirty |= !cancelled.is_empty();
         Some(RemovedDevice {
             kind: device.kind,
             media: device.slots.into_iter().flatten().collect(),
@@ -326,14 +449,23 @@ impl Engine {
     }
 
     pub fn set_priority(&mut self, id: DeviceId, priority: i32) -> bool {
-        self.devices.get_mut(&id).map(|device| device.priority = priority).is_some()
+        let Some(device) = self.devices.get_mut(&id) else {
+            return false;
+        };
+        device.priority = priority;
+        self.media_changed();
+        true
     }
 
     /// Met un support dans un emplacement libre. Le rend s'il ne peut pas y aller.
     pub fn insert_medium(&mut self, id: DeviceId, index: usize, medium: Medium) -> Result<(), Medium> {
         match self.devices.get_mut(&id).and_then(|device| device.slots.get_mut(index)) {
             Some(slot @ None) => {
+                for (key, _) in medium.contents() {
+                    self.holders.add(key, Slot { device: id, index });
+                }
                 *slot = Some(medium);
+                self.media_changed();
                 Ok(())
             }
             _ => Err(medium),
@@ -342,7 +474,12 @@ impl Engine {
 
     /// Retire un support, avec son contenu.
     pub fn take_medium(&mut self, id: DeviceId, index: usize) -> Option<Medium> {
-        self.devices.get_mut(&id)?.slots.get_mut(index)?.take()
+        let medium = self.devices.get_mut(&id)?.slots.get_mut(index)?.take()?;
+        for (key, _) in medium.contents() {
+            self.holders.remove(key, Slot { device: id, index });
+        }
+        self.media_changed();
+        Some(medium)
     }
 
     /// L'énergie qu'un autre mod pousse dans un appareil. Renvoie ce qui a été accepté.
@@ -353,27 +490,44 @@ impl Engine {
         };
         let accepted = amount.min(capacity.saturating_sub(device.energy));
         device.energy += accepted;
+        if let Some((network, rank)) = self.topology.place_of(id) {
+            let power = &mut self.power[network];
+            power.reserve += accepted;
+            power.cursor = power.cursor.min(rank);
+        }
         accepted
+    }
+
+    fn media_changed(&mut self) {
+        self.media_gen += 1;
+        self.media_levels.iter_mut().for_each(|levels| *levels = None);
     }
 
     // --- Lecture --------------------------------------------------------------------------------
 
-    /// Les réseaux, recalculés si le monde a changé.
+    /// Les réseaux. En mode [`Compute::Inline`], recalculés si le monde a changé ; en mode
+    /// [`Compute::Threads`], ceux du dernier tick : l'état ne change qu'au tick.
     pub fn topology(&mut self) -> &Topology {
-        self.refresh_topology();
+        self.refresh_for_reading();
         &self.topology
+    }
+
+    fn refresh_for_reading(&mut self) {
+        if self.compute == Compute::Inline {
+            self.refresh_topology();
+        }
     }
 
     /// Le stock du réseau de cet appareil : la somme de ses supports. Toujours lisible, même
     /// sans énergie (spec 2).
     pub fn network_stock(&mut self, id: DeviceId) -> BTreeMap<ResourceKey, u128> {
-        self.refresh_topology();
+        self.refresh_for_reading();
         let mut stock = BTreeMap::new();
         let Some(network) = self.topology.network_of(id) else {
             return stock;
         };
-        for member in &network.devices {
-            for medium in self.devices[member].slots.iter().flatten() {
+        for device in network.devices.iter().filter_map(|member| self.devices.get(member)) {
+            for medium in device.slots.iter().flatten() {
                 for (key, amount) in medium.contents() {
                     *stock.entry(key).or_insert(0) += amount;
                 }
@@ -384,10 +538,8 @@ impl Engine {
 
     /// Réserve d'énergie du réseau de cet appareil, en FE.
     pub fn network_energy(&mut self, id: DeviceId) -> u64 {
-        self.refresh_topology();
-        self.topology
-            .network_of(id)
-            .map_or(0, |network| network.devices.iter().map(|member| self.devices[member].energy).sum())
+        self.refresh_for_reading();
+        self.topology.place_of(id).map_or(0, |(network, _)| self.power[network].reserve)
     }
 
     // --- Transferts ------------------------------------------------------------------------------
@@ -407,7 +559,13 @@ impl Engine {
     /// Annule un transfert. Ce qui a déjà bougé reste à destination ; le reste n'a pas quitté sa
     /// source.
     pub fn cancel(&mut self, id: TransferId) -> Option<Transfer> {
-        self.transfers.remove(&id)
+        let transfer = self.transfers.remove(&id)?;
+        if let Some(peer) = transfer.peer.filter(|_| transfer.working()) {
+            self.track(transfer.device, false);
+            self.track(peer.device, false);
+            self.flow_dirty = true;
+        }
+        Some(transfer)
     }
 
     pub fn transfer(&self, id: TransferId) -> Option<&Transfer> {
@@ -419,8 +577,8 @@ impl Engine {
     }
 
     fn start(&mut self, direction: Direction, device: DeviceId, external: ExternalId, key: ResourceKey, amount: u128) -> Option<TransferId> {
-        let kind = self.devices.get(&device)?.kind;
-        if amount == 0 || self.balance.machine(kind).is_none() {
+        let machine = self.balance.machine(self.devices.get(&device)?.kind)?;
+        if amount == 0 {
             return None;
         }
         let id = TransferId(self.next_transfer);
@@ -434,8 +592,10 @@ impl Engine {
             moved: 0,
             blocked: None,
             bandwidth: None,
+            machine,
             credit: 0,
             peer: None,
+            planned: 0,
         };
         self.transfers.insert(id, transfer);
         Some(id)
@@ -447,258 +607,528 @@ impl Engine {
     /// puis déplacements dans l'ordre des transferts.
     pub fn tick(&mut self, externals: &mut dyn Externals) -> TickReport {
         self.ticks += 1;
+        self.plans_left = PLANS_PER_TICK;
         self.refresh_topology();
         self.update_power();
-
-        let mut plans = Vec::new();
-        let ids: Vec<TransferId> = self.transfers.keys().copied().collect();
-        for id in ids {
-            let plan = self.plan(id, externals);
-            let transfer = self.transfers.get_mut(&id).expect("transfert listé à l'instant");
-            match plan {
-                Ok(plan) => {
-                    transfer.blocked = None;
-                    transfer.peer = Some(plan.slot.device);
-                    plans.push(plan);
-                }
-                Err(blocked) => {
-                    transfer.blocked = Some(blocked);
-                    transfer.bandwidth = None;
-                    transfer.peer = None;
-                }
-            }
-        }
-
-        let requests: Vec<FlowRequest> = plans
-            .iter()
-            .map(|plan| FlowRequest { links: plan.links.clone(), demand: demand(plan.machine) })
-            .collect();
-        let granted = flow::allocate(&requests, |pos| {
-            self.cables.get(&pos).map_or(0, |cable| cable.bandwidth(&self.balance) * KO_PER_MO)
-        });
-
-        let mut report = TickReport::default();
-        for (plan, granted) in plans.into_iter().zip(granted) {
-            let bandwidth = Bandwidth { demand: demand(plan.machine), granted, speed: plan.machine.speed };
-            self.transfers.get_mut(&plan.id).expect("transfert planifié").bandwidth = Some(bandwidth);
-            let moved = self.apply(&plan, bandwidth, externals);
-            if moved > 0 {
-                report.moved.push((plan.id, moved));
-            }
-            if self.transfers[&plan.id].remaining == 0 {
-                self.transfers.remove(&plan.id);
-                report.finished.push(plan.id);
-            }
-        }
-        report
+        self.plan_waiting(externals);
+        self.refresh_flow();
+        self.move_items(externals)
     }
 
+    /// Applique une topologie calculée, et en lance une nouvelle si le monde a changé.
     fn refresh_topology(&mut self) {
-        if !self.topology_dirty {
+        if self.topology_job.as_ref().is_some_and(Job::is_ready) {
+            let job = self.topology_job.take().expect("vérifié à l'instant");
+            self.install_topology(job.wait());
+        }
+        if !self.topology_dirty || self.topology_job.is_some() {
             return;
         }
-        let views: BTreeMap<DeviceId, DeviceView> = self
+        self.topology_dirty = false;
+        self.times.topology_runs += 1;
+        let views: Vec<(DeviceId, DeviceView)> = self
             .devices
             .iter()
-            .map(|(&id, device)| {
-                (id, DeviceView { pos: device.pos, kind: device.kind, network_id: device.network_id })
-            })
+            .map(|(&id, device)| (id, DeviceView { pos: device.pos, kind: device.kind, network_id: device.network_id }))
             .collect();
-        self.topology = Topology::compute(&self.cables, &views, &self.balance, &mut self.next_network);
-        for network in self.topology.networks() {
-            for member in &network.devices {
-                let device = self.devices.get_mut(member).expect("appareil de la topologie");
-                if device.kind.anchor_rank().is_some() {
-                    device.network_id = network.id;
-                }
+        let mut next_network = self.next_network;
+        if self.compute.threads_topology(views.len() + self.cables.len()) {
+            let (cables, balance) = (self.cables.clone(), self.balance.clone());
+            self.topology_job = Some(Job::spawn(move || {
+                let clock = Instant::now();
+                let topology = Topology::compute(&cables, &views, &balance, &mut next_network);
+                (topology, next_network, clock.elapsed())
+            }));
+        } else {
+            let clock = Instant::now();
+            let topology = Topology::compute(&self.cables, &views, &self.balance, &mut next_network);
+            self.install_topology((topology, next_network, clock.elapsed()));
+        }
+    }
+
+    fn install_topology(&mut self, (topology, next_network, time): TopologyResult) {
+        self.times.topology = time;
+        self.next_network = next_network;
+        // Un seul parcours des appareils : identifiants des ancrages, réserves, consommations.
+        let mut sums: Vec<(u64, BTreeMap<u8, (u64, u64)>)> = vec![(0, BTreeMap::new()); topology.networks().len()];
+        for (&id, device) in self.devices.iter_mut() {
+            let Some((network, _)) = topology.place_of(id) else { continue };
+            if device.kind.anchor_rank().is_some() {
+                device.network_id = topology.networks()[network].id;
+            }
+            let (reserve, classes) = &mut sums[network];
+            *reserve += device.energy;
+            let use_of = self.balance.power(device.kind);
+            let class = classes.entry(device.kind.pause_order()).or_insert((0, 0));
+            class.0 += use_of.idle;
+            if device.users > 0 {
+                class.1 += use_of.active.saturating_sub(use_of.idle);
             }
         }
-        self.topology_dirty = false;
+        self.power = sums
+            .into_iter()
+            .map(|(reserve, classes)| {
+                let mut power = NetworkPower { reserve, ..NetworkPower::default() };
+                (power.classes, power.extra) =
+                    classes.into_iter().rev().map(|(order, (idle, extra))| ((order, idle), extra)).unzip();
+                power
+            })
+            .collect();
+        self.media_levels = vec![None; topology.networks().len()];
+        self.topology = Arc::new(topology);
+        self.media_gen += 1;
+        self.flow_dirty = true;
     }
 
     /// Chaque réseau paie la consommation de ses appareils sur sa réserve commune. Si elle ne
     /// suffit pas, les appareils se mettent en pause par classe, ports d'abord (spec 2). Un
-    /// appareil est actif s'il a servi un transfert au tick précédent, ou s'il vient d'en recevoir un.
+    /// appareil est actif s'il a servi un transfert au tick précédent.
     fn update_power(&mut self) {
-        let mut active = HashSet::new();
-        for transfer in self.transfers.values().filter(|t| t.blocked.is_none()) {
-            active.insert(transfer.device);
-            active.extend(transfer.peer);
-        }
-        for network in self.topology.networks() {
-            let demand = |id: &DeviceId| {
-                let device = &self.devices[id];
-                let power = self.balance.power(device.kind);
-                if active.contains(id) { power.active } else { power.idle }
-            };
-            let mut reserve: u64 = network.devices.iter().map(|id| self.devices[id].energy).sum();
-            let mut orders: Vec<u8> = network.devices.iter().map(|id| self.devices[id].kind.pause_order()).collect();
-            orders.sort_unstable_by(|a, b| b.cmp(a));
-            orders.dedup();
+        debug_assert!(self.extras_match(), "surcoûts actifs tenus à jour");
+        let topology = &self.topology;
+        let devices = &mut self.devices;
+        // Réseaux dont la classe coupée a changé : (réseau, classe coupée).
+        let mut switched: Vec<(usize, Option<u8>)> = Vec::new();
+        for (index, power) in self.power.iter_mut().enumerate() {
             // Sert d'abord les classes qui se mettent en pause en dernier.
+            let mut reserve = power.reserve;
+            let mut bill = 0;
             let mut cutoff = None;
-            for order in orders {
-                let need: u64 = network
-                    .devices
-                    .iter()
-                    .filter(|id| self.devices[id].kind.pause_order() == order)
-                    .map(demand)
-                    .sum();
+            for (&(order, idle), &extra) in power.classes.iter().zip(&power.extra) {
+                let need = idle + extra;
                 if need <= reserve {
                     reserve -= need;
+                    bill += need;
                 } else {
                     cutoff = Some(order);
                     break;
                 }
             }
-            let powered: Vec<(DeviceId, bool)> = network
-                .devices
-                .iter()
-                .map(|&id| (id, cutoff.is_none_or(|cut| self.devices[&id].kind.pause_order() > cut)))
-                .collect();
-            let mut bill: u64 = powered.iter().filter(|(_, on)| *on).map(|(id, _)| demand(id)).sum();
-            for (id, on) in powered {
-                let device = self.devices.get_mut(&id).expect("appareil du réseau");
-                device.powered = on;
-                let paid = device.energy.min(bill);
-                device.energy -= paid;
-                bill -= paid;
+            let members = &topology.networks()[index].devices;
+            power.reserve -= bill;
+            while bill > 0 && power.cursor < members.len() {
+                match devices.get_mut(&members[power.cursor]) {
+                    Some(device) if device.energy > 0 => {
+                        let paid = device.energy.min(bill);
+                        device.energy -= paid;
+                        bill -= paid;
+                        if device.energy == 0 {
+                            power.cursor += 1;
+                        }
+                    }
+                    _ => power.cursor += 1,
+                }
+            }
+            debug_assert_eq!(bill, 0, "la réserve suit la somme des tampons");
+            if power.cutoff != Some(cutoff) {
+                power.cutoff = Some(cutoff);
+                switched.push((index, cutoff));
+            }
+        }
+        // Peu d'appareils concernés : un par un ; beaucoup (après un recalcul de topologie) : un
+        // seul parcours de tous les appareils.
+        let concerned: usize = switched.iter().map(|&(index, _)| topology.networks()[index].devices.len()).sum();
+        let powered = |kind: DeviceKind, cutoff: Option<u8>| cutoff.is_none_or(|cut| kind.pause_order() > cut);
+        if concerned > 1_024 {
+            let mut cutoffs: Vec<Option<Option<u8>>> = vec![None; topology.networks().len()];
+            for &(index, cutoff) in &switched {
+                cutoffs[index] = Some(cutoff);
+            }
+            for (&id, device) in devices.iter_mut() {
+                if let Some(cutoff) = topology.place_of(id).and_then(|(index, _)| cutoffs[index]) {
+                    device.powered = powered(device.kind, cutoff);
+                }
+            }
+        } else {
+            for (index, cutoff) in switched {
+                for member in &topology.networks()[index].devices {
+                    if let Some(device) = devices.get_mut(member) {
+                        device.powered = powered(device.kind, cutoff);
+                    }
+                }
             }
         }
     }
 
-    fn plan(&self, id: TransferId, externals: &mut dyn Externals) -> Result<Plan, Blocked> {
-        let transfer = &self.transfers[&id];
-        let entry = &self.devices[&transfer.device];
-        if !entry.powered {
-            return Err(Blocked::Unpowered);
+    /// Choisit un support pour les transferts qui n'en ont pas ou plus (nouveaux, bloqués), et
+    /// revoit le choix de quelques autres après un changement de supports.
+    fn plan_waiting(&mut self, externals: &mut dyn Externals) {
+        let mut replans = 0;
+        let media_gen = self.media_gen;
+        let waiting: Vec<TransferId> = self
+            .transfers
+            .iter()
+            .filter(|(_, t)| {
+                if !t.working() {
+                    return true;
+                }
+                let stale = t.planned != media_gen && replans < REPLANS_PER_TICK;
+                replans += usize::from(stale);
+                stale
+            })
+            .map(|(&id, _)| id)
+            .take(self.plans_left)
+            .collect();
+        for id in waiting {
+            self.replan(id, externals);
         }
-        let machine = self.balance.machine(entry.kind).expect("seule une machine reçoit un transfert");
-        let network = self.topology.network_index(transfer.device).ok_or(Blocked::Unpowered)?;
-        let slot = match transfer.direction {
-            Direction::Import => {
-                if externals.available(transfer.external, transfer.key, 1) == 0 {
-                    return Err(Blocked::NothingToMove);
+    }
+
+    /// Choisit le support d'un transfert et note s'il travaille ou pourquoi il est bloqué.
+    ///
+    /// Compte dans le budget du tick : sans budget, le transfert garde son état et réessaie au
+    /// tick suivant. Renvoie vrai s'il a un support valable.
+    fn replan(&mut self, id: TransferId, externals: &mut dyn Externals) -> bool {
+        if self.plans_left == 0 {
+            return false;
+        }
+        self.plans_left -= 1;
+        let choice = self.choose(id, externals);
+        let media_gen = self.media_gen;
+        let transfer = self.transfers.get_mut(&id).expect("transfert listé");
+        let machine = transfer.device;
+        let old = transfer.peer.filter(|_| transfer.working()).map(|peer| peer.device);
+        let new = match choice {
+            Ok(slot) => {
+                if old.is_none() {
+                    transfer.bandwidth = None;
                 }
-                self.import_target(network, transfer.key).ok_or(Blocked::NoRoom)?
+                transfer.peer = Some(slot);
+                transfer.blocked = None;
+                transfer.planned = media_gen;
+                Some(slot.device)
             }
-            Direction::Export => {
-                if externals.space(transfer.external, transfer.key, 1) == 0 {
-                    return Err(Blocked::NoRoom);
-                }
-                self.export_source(network, transfer.key).ok_or(Blocked::NothingToMove)?
+            Err(blocked) => {
+                transfer.peer = None;
+                transfer.blocked = Some(blocked);
+                transfer.bandwidth = None;
+                None
             }
         };
-        let links = self
-            .topology
-            .path(entry.pos, self.devices[&slot.device].pos)
-            .expect("un support du même réseau est toujours joignable");
-        Ok(Plan { id, slot, links, machine })
+        if old != new {
+            self.flow_dirty = true;
+            match (old, new) {
+                (None, Some(_)) => self.track(machine, true),
+                (Some(_), None) => self.track(machine, false),
+                _ => {}
+            }
+            if let Some(old) = old {
+                self.track(old, false);
+            }
+            if let Some(new) = new {
+                self.track(new, true);
+            }
+        }
+        new.is_some()
+    }
+
+    /// Un transfert au travail de plus (`true`) ou de moins sur cet appareil. Quand il devient
+    /// actif ou cesse de l'être, le surcoût de son réseau change.
+    fn track(&mut self, id: DeviceId, more: bool) {
+        let Some(device) = self.devices.get_mut(&id) else { return };
+        let before = device.users;
+        device.users = if more { before + 1 } else { before - 1 };
+        let kind = device.kind;
+        if (before == 0) != (device.users == 0)
+            && let Some((network, _)) = self.topology.place_of(id)
+        {
+            self.add_extra(network, kind, more);
+        }
+    }
+
+    fn add_extra(&mut self, network: usize, kind: DeviceKind, more: bool) {
+        let use_of = self.balance.power(kind);
+        let delta = use_of.active.saturating_sub(use_of.idle);
+        let power = &mut self.power[network];
+        if let Some(class) = power.classes.iter().position(|&(order, _)| order == kind.pause_order()) {
+            let extra = &mut power.extra[class];
+            *extra = if more { *extra + delta } else { *extra - delta };
+        }
+    }
+
+    /// Vérification (tests) : les surcoûts tenus à jour égalent ceux qu'on recalculerait depuis
+    /// les transferts au travail.
+    fn extras_match(&self) -> bool {
+        let mut users: HashMap<DeviceId, u32> = HashMap::new();
+        for transfer in self.transfers.values().filter(|t| t.working()) {
+            *users.entry(transfer.device).or_insert(0) += 1;
+            *users.entry(transfer.peer.expect("au travail").device).or_insert(0) += 1;
+        }
+        let counts_match = self
+            .devices
+            .iter()
+            .all(|(id, device)| device.users == users.get(id).copied().unwrap_or(0));
+        let mut extra: Vec<Vec<u64>> = self.power.iter().map(|power| vec![0; power.classes.len()]).collect();
+        for (&id, device) in self.devices.iter().filter(|(_, device)| device.users > 0) {
+            if let Some((network, _)) = self.topology.place_of(id) {
+                let class = self.power[network].classes.iter().position(|&(order, _)| order == device.kind.pause_order());
+                let use_of = self.balance.power(device.kind);
+                extra[network][class.expect("classe présente")] += use_of.active.saturating_sub(use_of.idle);
+            }
+        }
+        counts_match && self.power.iter().zip(&extra).all(|(power, extra)| &power.extra == extra)
+    }
+
+    fn choose(&mut self, id: TransferId, externals: &mut dyn Externals) -> Result<Slot, Blocked> {
+        let transfer = &self.transfers[&id];
+        let (direction, device, external, key) = (transfer.direction, transfer.device, transfer.external, transfer.key);
+        if !self.devices.get(&device).is_some_and(|entry| entry.powered) {
+            return Err(Blocked::Unpowered);
+        }
+        let network = self.topology.network_index(device).ok_or(Blocked::Unpowered)?;
+        match direction {
+            Direction::Import => {
+                if externals.available(external, key, 1) == 0 {
+                    return Err(Blocked::NothingToMove);
+                }
+                self.import_target(network, key).ok_or(Blocked::NoRoom)
+            }
+            Direction::Export => {
+                if externals.space(external, key, 1) == 0 {
+                    return Err(Blocked::NoRoom);
+                }
+                self.export_source(network, key).ok_or(Blocked::NothingToMove)
+            }
+        }
+    }
+
+    /// Le support que lit ou écrit ce transfert peut-il encore servir ?
+    fn peer_valid(&self, transfer: &Transfer) -> bool {
+        let Some(slot) = transfer.peer else { return false };
+        let same_network = self.topology.network_index(slot.device).is_some()
+            && self.topology.network_index(slot.device) == self.topology.network_index(transfer.device);
+        let entry_powered = self.devices.get(&transfer.device).is_some_and(|entry| entry.powered);
+        let Some(device) = self.devices.get(&slot.device) else { return false };
+        let Some(medium) = device.slots.get(slot.index).and_then(Option::as_ref) else { return false };
+        let usable = match transfer.direction {
+            Direction::Import => medium.room_for(&self.balance, transfer.key, 1) > 0,
+            Direction::Export => medium.amount(transfer.key) > 0,
+        };
+        same_network && entry_powered && device.powered && usable
+    }
+
+    fn levels(&mut self, network: usize) -> &[(i32, Vec<Slot>)] {
+        if self.media_levels[network].is_none() {
+            let mut all: Vec<(i32, Slot)> = Vec::new();
+            for &member in &self.topology.networks()[network].devices {
+                let Some(device) = self.devices.get(&member) else { continue };
+                for (index, medium) in device.slots.iter().enumerate() {
+                    if medium.is_some() {
+                        all.push((device.priority, Slot { device: member, index }));
+                    }
+                }
+            }
+            all.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+            let mut levels: Vec<(i32, Vec<Slot>)> = Vec::new();
+            for (priority, slot) in all {
+                match levels.last_mut() {
+                    Some((level, slots)) if *level == priority => slots.push(slot),
+                    _ => levels.push((priority, vec![slot])),
+                }
+            }
+            self.media_levels[network] = Some(levels);
+        }
+        self.media_levels[network].as_deref().expect("calculé à l'instant")
     }
 
     /// Où entre un objet (spec 5.2) : priorité la plus haute, puis un support qui contient déjà
     /// l'objet, puis le moins rempli ; à égalité, le premier appareil puis le premier emplacement.
-    fn import_target(&self, network: usize, key: ResourceKey) -> Option<Slot> {
-        let mut best: Option<(Slot, i32, &Medium)> = None;
-        for &id in &self.topology.networks()[network].devices {
-            let device = &self.devices[&id];
-            if !device.powered {
-                continue;
+    fn import_target(&mut self, network: usize, key: ResourceKey) -> Option<Slot> {
+        self.levels(network);
+        let levels = self.media_levels[network].as_deref().expect("calculé à l'instant");
+        let candidate = |slot: Slot, priority: i32| self.import_candidate(network, key, slot, priority);
+        // a moins rempli que b : used_a / cap_a < used_b / cap_b, sans flottant.
+        let emptier = |a: &Medium, b: &Medium| {
+            a.used() * b.capacity(&self.balance) < b.used() * a.capacity(&self.balance)
+        };
+        for (priority, slots) in levels {
+            let mut best: Option<(Slot, &Medium)> = None;
+            for slot in self.holders.of(key) {
+                let Some(medium) = candidate(slot, *priority) else { continue };
+                let better = best.is_none_or(|(other, current)| {
+                    emptier(medium, current) || (!emptier(current, medium) && slot < other)
+                });
+                if better {
+                    best = Some((slot, medium));
+                }
             }
-            for (index, medium) in device.slots.iter().enumerate() {
-                let Some(medium) = medium else { continue };
-                if medium.room_for(&self.balance, key, 1) == 0 {
-                    continue;
+            if best.is_none() {
+                for &slot in slots {
+                    let Some(medium) = candidate(slot, *priority) else { continue };
+                    if best.is_none_or(|(_, current)| emptier(medium, current)) {
+                        best = Some((slot, medium));
+                    }
                 }
-                let candidate = (Slot { device: id, index }, device.priority, medium);
-                if best.as_ref().is_none_or(|current| self.better_target(&candidate, current, key)) {
-                    best = Some(candidate);
-                }
+            }
+            if let Some((slot, _)) = best {
+                return Some(slot);
             }
         }
-        best.map(|(slot, _, _)| slot)
+        None
     }
 
-    fn better_target(&self, a: &(Slot, i32, &Medium), b: &(Slot, i32, &Medium), key: ResourceKey) -> bool {
-        if a.1 != b.1 {
-            return a.1 > b.1;
-        }
-        let (holds_a, holds_b) = (a.2.amount(key) > 0, b.2.amount(key) > 0);
-        if holds_a != holds_b {
-            return holds_a;
-        }
-        // a moins rempli que b : used_a / cap_a < used_b / cap_b, sans flottant.
-        let (used_a, cap_a) = (a.2.used(), a.2.capacity(&self.balance));
-        let (used_b, cap_b) = (b.2.used(), b.2.capacity(&self.balance));
-        used_a * cap_b < used_b * cap_a
+    /// Le support de cet emplacement, s'il peut recevoir `key` au niveau de priorité `priority`.
+    fn import_candidate(&self, network: usize, key: ResourceKey, slot: Slot, priority: i32) -> Option<&Medium> {
+        let device = self.devices.get(&slot.device)?;
+        let medium = device.slots.get(slot.index)?.as_ref()?;
+        let usable = device.priority == priority
+            && device.powered
+            && self.topology.network_index(slot.device) == Some(network)
+            && medium.room_for(&self.balance, key, 1) > 0;
+        usable.then_some(medium)
     }
 
     /// D'où sort un objet (spec 5.2) : priorité la plus basse ; à égalité, le premier appareil
     /// puis le premier emplacement.
     fn export_source(&self, network: usize, key: ResourceKey) -> Option<Slot> {
-        let mut best: Option<(Slot, i32)> = None;
-        for &id in &self.topology.networks()[network].devices {
-            let device = &self.devices[&id];
-            if !device.powered {
-                continue;
-            }
-            for (index, medium) in device.slots.iter().enumerate() {
-                if medium.as_ref().is_some_and(|medium| medium.amount(key) > 0)
-                    && best.is_none_or(|(_, priority)| device.priority < priority)
-                {
-                    best = Some((Slot { device: id, index }, device.priority));
-                }
-            }
-        }
-        best.map(|(slot, _)| slot)
+        self.holders
+            .of(key)
+            .filter_map(|slot| {
+                let device = self.devices.get(&slot.device)?;
+                let holds = device.slots.get(slot.index)?.as_ref()?.amount(key) > 0;
+                (holds && device.powered && self.topology.network_index(slot.device) == Some(network))
+                    .then_some((device.priority, slot))
+            })
+            .min()
+            .map(|(_, slot)| slot)
     }
 
-    /// Le déplacement d'un transfert pour ce tick. Retrait et dépôt portent sur la même quantité.
+    /// Applique un partage calculé, et en lance un nouveau si les machines au travail ont changé.
+    fn refresh_flow(&mut self) {
+        if self.flow_job.as_ref().is_some_and(Job::is_ready) {
+            let job = self.flow_job.take().expect("vérifié à l'instant");
+            self.install_flow(job.wait(), true);
+        }
+        if !self.flow_dirty || self.flow_job.is_some() {
+            return;
+        }
+        self.flow_dirty = false;
+        self.times.flow_runs += 1;
+        let work: Vec<(TransferId, DeviceId, DeviceId, u64)> = self
+            .transfers
+            .iter()
+            .filter(|(_, t)| t.working())
+            .map(|(&id, t)| (id, t.device, t.peer.expect("au travail").device, t.demand()))
+            .collect();
+        let topology = Arc::clone(&self.topology);
+        if self.compute.threads_flow(work.len()) {
+            self.flow_job = Some(Job::spawn(move || share(&topology, &work)));
+        } else {
+            self.install_flow(share(&topology, &work), false);
+        }
+    }
+
+    /// `spread` : le résultat vient d'un worker et peut donner leur première part à des milliers
+    /// de transferts d'un coup. Leurs crédits partent alors d'une phase propre à chacun (tirée de
+    /// leur identifiant) : sinon ils déplaceraient leurs objets tous au même tick, à chaque
+    /// période, et ce tick dépasserait son budget. Le débit moyen ne change pas.
+    fn install_flow(&mut self, (granted, time): FlowResult, spread: bool) {
+        self.times.flow = time;
+        // Les résultats sont dans l'ordre des transferts : un seul parcours, sans recherche.
+        let mut results = granted.into_iter().peekable();
+        for (&id, transfer) in self.transfers.iter_mut() {
+            while results.next_if(|&(other, _)| other < id).is_some() {}
+            let Some((_, granted)) = results.next_if(|&(other, _)| other == id) else { continue };
+            if transfer.working() {
+                let demand = transfer.demand();
+                if spread && transfer.bandwidth.is_none() {
+                    let cost = TICKS_PER_SECOND * demand;
+                    transfer.credit = (id.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 16) % cost;
+                }
+                transfer.bandwidth = Some(Bandwidth { demand, granted, speed: transfer.machine.speed });
+            }
+        }
+    }
+
+    /// Les déplacements, dans l'ordre des transferts.
     ///
     /// En entiers, sans arrondi (spec 1.4) : chaque tick, la machine gagne `granted × speed`
     /// crédits, et un objet en coûte `20 × demand`. À pleine bande passante, elle déplace donc
-    /// `speed` objets par seconde ; avec la moitié, la moitié.
-    fn apply(&mut self, plan: &Plan, bandwidth: Bandwidth, externals: &mut dyn Externals) -> u128 {
+    /// `speed` objets par seconde ; avec la moitié, la moitié. Un transfert ne vérifie son support
+    /// qu'au moment de déplacer quelque chose.
+    fn move_items(&mut self, externals: &mut dyn Externals) -> TickReport {
+        let mut report = TickReport::default();
+        let mut ready = Vec::new();
+        for (&id, transfer) in self.transfers.iter_mut() {
+            let Some(bandwidth) = transfer.bandwidth.filter(|_| transfer.working()) else { continue };
+            let gain = bandwidth.granted * bandwidth.speed;
+            let cost = TICKS_PER_SECOND * bandwidth.demand;
+            transfer.credit = (transfer.credit + gain).min(gain + cost);
+            let allowed = u128::from(transfer.credit / cost);
+            if allowed > 0 {
+                ready.push((id, allowed, cost));
+            }
+        }
+        for (id, allowed, cost) in ready {
+            if !self.peer_valid(&self.transfers[&id]) && !self.replan(id, externals) {
+                continue;
+            }
+            let moved = self.apply(id, allowed, cost, externals);
+            if moved > 0 {
+                report.moved.push((id, moved));
+            } else {
+                // Plus rien à prendre ou plus de place de ce côté : un autre support, ou bloqué.
+                self.replan(id, externals);
+            }
+            if self.transfers[&id].remaining == 0 {
+                let transfer = self.transfers.remove(&id).expect("transfert listé");
+                if let Some(peer) = transfer.peer.filter(|_| transfer.working()) {
+                    self.track(transfer.device, false);
+                    self.track(peer.device, false);
+                }
+                self.flow_dirty = true;
+                report.finished.push(id);
+            }
+        }
+        report
+    }
+
+    /// Le déplacement d'un transfert pour ce tick. Retrait et dépôt portent sur la même quantité.
+    fn apply(&mut self, id: TransferId, allowed: u128, cost: u64, externals: &mut dyn Externals) -> u128 {
         let balance = &self.balance;
-        let transfer = self.transfers.get_mut(&plan.id).expect("transfert planifié");
-        let gain = bandwidth.granted * bandwidth.speed;
-        let cost = TICKS_PER_SECOND * bandwidth.demand;
-        transfer.credit = (transfer.credit + gain).min(gain + cost);
-        let allowed = u128::from(transfer.credit / cost);
+        let transfer = self.transfers.get_mut(&id).expect("transfert listé");
+        let slot = transfer.peer.expect("support vérifié");
         let medium = self
             .devices
-            .get_mut(&plan.slot.device)
-            .and_then(|device| device.slots[plan.slot.index].as_mut())
-            .expect("le plan vient de choisir ce support");
+            .get_mut(&slot.device)
+            .and_then(|device| device.slots[slot.index].as_mut())
+            .expect("support vérifié");
+        let key = transfer.key;
+        let held = medium.amount(key) > 0;
         let wanted = allowed.min(transfer.remaining);
         let moved = match transfer.direction {
             Direction::Import => {
-                let amount = medium.room_for(balance, transfer.key, wanted);
-                let amount = externals.available(transfer.external, transfer.key, amount);
+                let amount = medium.room_for(balance, key, wanted);
+                let amount = externals.available(transfer.external, key, amount);
                 if amount == 0 {
                     0
                 } else {
-                    let taken = externals.take(transfer.external, transfer.key, amount).min(amount);
-                    let stored = medium.insert(balance, transfer.key, taken);
+                    let taken = externals.take(transfer.external, key, amount).min(amount);
+                    let stored = medium.insert(balance, key, taken);
                     debug_assert_eq!(stored, taken, "la place a été vérifiée juste avant");
                     stored
                 }
             }
             Direction::Export => {
-                let amount = medium.amount(transfer.key).min(wanted);
-                let amount = externals.space(transfer.external, transfer.key, amount);
+                let amount = medium.amount(key).min(wanted);
+                let amount = externals.space(transfer.external, key, amount);
                 if amount == 0 {
                     0
                 } else {
-                    let extracted = medium.extract(transfer.key, amount);
-                    let accepted = externals.put(transfer.external, transfer.key, extracted).min(extracted);
+                    let extracted = medium.extract(key, amount);
+                    let accepted = externals.put(transfer.external, key, extracted).min(extracted);
                     // Ce que l'inventaire a refusé au dernier moment retourne là d'où il vient.
-                    let back = medium.insert(balance, transfer.key, extracted - accepted);
+                    let back = medium.insert(balance, key, extracted - accepted);
                     debug_assert_eq!(back, extracted - accepted, "la place vient d'être libérée");
                     accepted
                 }
             }
         };
+        match (held, medium.amount(key) > 0) {
+            (false, true) => self.holders.add(key, slot),
+            (true, false) => self.holders.remove(key, slot),
+            _ => {}
+        }
         transfer.credit -= u64::try_from(moved).expect("borné par le crédit") * cost;
         transfer.remaining -= moved;
         transfer.moved += moved;
@@ -706,7 +1136,15 @@ impl Engine {
     }
 }
 
-/// La bande passante d'une machine en Ko/s, jamais nulle.
-fn demand(machine: Machine) -> u64 {
-    machine.bandwidth.max(1) * KO_PER_MO
+/// Le partage de la bande passante pour ces machines au travail : leurs routes dans l'arbre du
+/// réseau, puis max-min (spec 1.4). Tourne sur un worker.
+fn share(topology: &Topology, work: &[(TransferId, DeviceId, DeviceId, u64)]) -> FlowResult {
+    let clock = Instant::now();
+    let requests: Vec<FlowRequest> = work
+        .iter()
+        .map(|&(_, from, to, demand)| FlowRequest { links: topology.route(from, to).unwrap_or_default(), demand })
+        .collect();
+    let granted = flow::allocate(topology.node_count(), &requests, |node| topology.capacity(node));
+    let result = work.iter().zip(granted).map(|(&(id, ..), granted)| (id, granted)).collect();
+    (result, clock.elapsed())
 }

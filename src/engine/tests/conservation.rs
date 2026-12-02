@@ -2,12 +2,18 @@
 //!
 //! Des milliers d'opérations tirées au hasard (câbles posés et coupés en plein transfert,
 //! supports retirés, appareils cassés, énergie qui manque) ; après chaque tick, la somme des
-//! coffres, des supports en place et des supports retirés reste égale au départ.
+//! coffres, des supports en place et des supports retirés reste égale au départ. La réserve
+//! d'énergie de chaque réseau reste aussi la somme des tampons de ses appareils.
+//!
+//! Le même scénario tourne avec les calculs sur des threads : la topologie et le partage
+//! arrivent alors avec un ou plusieurs ticks de retard, et rien ne doit en souffrir.
 
 mod common;
 
 use common::*;
-use nexus_engine::{CableKind, DeviceId, DeviceKind, Engine, ExternalId, Medium, MediumFamily, ResourceKey, Tier};
+use nexus_engine::{
+    CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Medium, MediumFamily, ResourceKey, Tier,
+};
 
 /// Générateur pseudo-aléatoire minimal (xorshift64) : reproductible, sans dépendance.
 struct Rng(u64);
@@ -38,9 +44,20 @@ fn random_medium(rng: &mut Rng) -> Medium {
     Medium::new(family, rng.pick(&Tier::ALL))
 }
 
-fn scenario(seed: u64, steps: u32) {
+/// Chaque réseau : sa réserve est la somme des tampons de ses appareils encore en place.
+fn check_energy(engine: &mut Engine, seed: u64) {
+    let networks = engine.topology().networks().to_vec();
+    for network in networks {
+        let Some(&first) = network.devices.iter().find(|&&id| engine.device(id).is_some()) else { continue };
+        let sum: u64 = network.devices.iter().filter_map(|&id| engine.device(id)).map(|d| d.energy()).sum();
+        assert_eq!(engine.network_energy(first), sum, "graine {seed}, tick {}", engine.ticks());
+    }
+}
+
+fn scenario(seed: u64, steps: u32, compute: Compute) {
     let mut rng = Rng(seed);
     let mut engine = Engine::new(nexus_engine::Balance::default());
+    engine.set_compute(compute);
     let mut chests = Chests::default();
     for chest in CHESTS {
         for key in KEYS {
@@ -116,13 +133,23 @@ fn scenario(seed: u64, steps: u32) {
             "graine {seed}, tick {}",
             engine.ticks()
         );
+        check_energy(&mut engine, seed);
     }
+    engine.wait_for_workers();
     assert!(stored(&engine) + removed > 0, "graine {seed} : le scénario n'a rien déplacé");
 }
 
 #[test]
 fn nothing_is_created_or_lost_under_random_operations() {
     for seed in 1..=40u64 {
-        scenario(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 2_000);
+        scenario(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 2_000, Compute::Inline);
+    }
+}
+
+#[test]
+fn nothing_is_lost_when_workers_lag_behind() {
+    let threads = Compute::Threads { topology: 0, flow: 0 };
+    for seed in 41..=50u64 {
+        scenario(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 2_000, threads);
     }
 }

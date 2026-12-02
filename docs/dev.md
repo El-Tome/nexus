@@ -61,8 +61,28 @@ CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/ho
   - `/nexus insert <pos> <objet> <quantité>` : de l'inventaire du joueur vers le réseau ;
   - `/nexus extract <pos> <objet> <quantité>` : du réseau vers l'inventaire du joueur.
 
+## Benchmark de la porte du jalon 0
+
+```sh
+cargo +1.99.1 bench -p nexus-engine --bench tick
+```
+
+Le réseau du benchmark (`src/engine/benches/tick.rs`) : 10 000 lecteurs de bureau sur 100 rangées de cuivre 3, reliées par une seule colonne, et 1 M types sur des SSD. Toutes les machines passent par la colonne : c'est le pire cas pour le partage. Le budget est de 2 ms par tick sur le thread de tick, jugé sur le pire tick.
+
+Mesures du 2 décembre 2026 (Apple M4 Pro, profil release) :
+
+| Situation | Tick (médiane) | Tick (pire) | Worker |
+| --- | --- | --- | --- |
+| Au repos | 0,1 µs | 0,1 µs | topologie 11 ms |
+| 1 000 machines au travail | 93 µs | 130 µs | partage 3 ms |
+| 10 000 machines au travail | 0,37 ms | 0,46 ms | partage 23 à 26 ms |
+| 10 000 machines qui démarrent au même tick | — | 1,3 ms | |
+| Câble cassé ou reposé, 10 000 machines au travail | — | 1,1 ms | topologie 12 ms, partage 26 ms |
+
+`/nexus stock` sur 1 M types prend 40 ms : c'est une commande, pas un calcul de tick.
+
+En mode `Compute::Threads` (celui du jeu), le résultat d'un worker s'applique au premier tick où il est prêt. Le mode `Compute::Inline` (par défaut dans le moteur, et dans les tests) calcule tout sur place et reste déterministe. Le test de conservation tourne dans les deux modes.
+
 ## Reste à faire pour fermer le jalon 0
 
-- Faire tourner la topologie et le partage de la bande passante sur un worker. Pour l'instant, tout se calcule sur le thread de tick, en mode déterministe.
-- Le benchmark de la porte du jalon : 1 M types et 10 000 machines sous le budget de tick.
 - Le voyant rouge d'un câble hors de portée. L'information n'est visible pour l'instant que via `/nexus info`.

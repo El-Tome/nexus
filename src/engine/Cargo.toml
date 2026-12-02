@@ -6,3 +6,7 @@ description = "Moteur de Nexus : réseau, bande passante, stockage et énergie, 
 
 [lib]
 path = "lib.rs"
+
+[[bench]]
+name = "tick"
+harness = false

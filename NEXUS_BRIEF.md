@@ -97,7 +97,7 @@ Le jalon 0 fonctionne en jeu. Le moteur (`src/engine/`, 34 tests) est branché s
 - sauvegarde ;
 - commandes `/nexus`.
 
-Voir `docs/dev.md` pour compiler et tester, et pour ce qui reste avant la porte du jalon 0 (worker, benchmark).
+Le benchmark de la porte du jalon 0 passe (1 M types, 10 000 machines : pire tick 1,3 ms pour 2 ms de budget), avec topologie et partage sur des workers. Voir `docs/dev.md` pour compiler, tester, lancer le benchmark, et pour ce qui reste avant de fermer le jalon 0 (voyant rouge).
 
 ## Jalon 0 (cahier des charges d'origine)
 

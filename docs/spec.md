@@ -59,7 +59,8 @@ Le réseau transporte des objets entre appareils ; sa seule limite est la bande 
 - Une machine sans travail ne prend rien. On peut donc brancher plus de machines qu'un câble n'en fait tourner à la fois ; le testeur réseau montre la charge max théorique (1.5).
 - Quand les machines qui travaillent demandent plus que ce qu'offre un câble, il est partagé équitablement (partage max-min) et chacune ralentit au prorata : une machine qui reçoit la moitié de sa bande passante tourne à mi-vitesse. Rien ne s'arrête et aucun transfert n'est annulé.
 - Un transfert qui ne traverse aucun câble (dans un même appareil, ou entre deux appareils collés) obtient toute sa bande passante : seule la vitesse de la machine compte.
-- Le calcul tourne sur un worker à chaque changement de topologie et toutes les 20 ticks, à partir de l'instantané.
+- **Le trafic suit l'arbre du réseau.** L'arbre part du plus ancien appareil du réseau et suit un parcours en largeur, dans un ordre fixe. Entre deux appareils, le trafic prend le chemin qui les relie dans cet arbre. Dans un réseau sans boucle, c'est le plus court chemin. Dans une boucle, un câble en double ne porte pas de trafic : doubler un câble ne double pas la bande passante, il faut un câble de niveau supérieur.
+- Le partage se recalcule sur un worker quand quelque chose change : topologie, machine qui commence ou s'arrête, changement de support. D'ici là, chaque machine garde sa part ; une machine qui démarre attend la sienne quelques ticks au plus.
 - **Tout se compte en entiers, sans arrondi.** La bande passante se partage au Ko/s près (1 Mo/s = 1 024 Ko/s), pour que beaucoup de machines sur un petit câble reçoivent chacune une part égale. À chaque tick, une machine gagne `bande passante obtenue × vitesse` crédits, et un objet coûte `20 × bande passante demandée`. À pleine bande passante, elle déplace donc exactement sa vitesse ; le reste passe au tick suivant. Un lecteur de bureau (10 objets/s) envoie ainsi un objet tous les 2 ticks.
 
 **1.5 Testeur réseau**
@@ -139,6 +140,7 @@ Le stockage du réseau est la somme de tous les supports insérés (lecteurs, se
 2. À priorité égale, vers un support qui contient déjà cet objet ; sinon vers le support le moins rempli, en proportion de sa capacité.
 3. Un objet sortant est pris dans le stockage de priorité la plus basse.
 4. À égalité complète, ordre déterministe (identifiant de l'appareil), pour que les tests soient reproductibles.
+5. Un transfert garde le support choisi tant qu'il reste valable : de la place pour un objet entrant, l'objet pour un objet sortant, le même réseau, de l'énergie. Après un changement de supports, de priorité ou de réseau, il revoit son choix dans les ticks qui suivent.
 
 - Un support peut être **réservé** à certains objets depuis le PC (liste blanche, par tag ou par mod).
 - Quand tout est plein, l'objet n'entre pas : il reste dans sa source (coffre, machine). Il n'est jamais détruit.

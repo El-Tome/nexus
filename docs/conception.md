@@ -46,9 +46,9 @@ Nexus sépare strictement ce qui touche au monde (thread de tick) de ce qui calc
 flowchart LR
     subgraph Tick["Serveur · thread de tick"]
         B["Blocs Nexus (Parts, Capabilities)<br/>câbles, supports et ports du monde"] --> T["File de transactions<br/>applique les écritures dans un ordre fixe"]
-        T --> S["Publication de l'instantané<br/>immuable via arc-swap, un par tick"]
+        T --> S["Publication de l'instantané<br/>immuable (Arc), un par changement"]
     end
-    subgraph Workers["Serveur · pool de workers (rayon)"]
+    subgraph Workers["Serveur · workers (threads)"]
         P["Planificateur de craft"]
         G["Topologie et bande passante"]
         I["Index et ports E/S"]
@@ -77,10 +77,10 @@ Règle de base : le thread de tick ne fait que lire un instantané et appliquer 
 1. **Inventaire du réseau, index par shards** : quantités par type réparties en N shards (N = 2 × cœurs par défaut), `dashmap` ou équivalent ; clés internalisées en `u32` ; les supports gardent leur propre stockage, l'index n'est qu'un agrégat mis à jour de façon incrémentale.
 2. **Lectures sans blocage** : instantané immuable publié à chaque tick via `arc-swap` ; les écritures passent par la file de transactions, appliquée en une passe dans un ordre déterministe.
 3. **Autocraft** : calcul de l'arbre sur un pool `rayon`, mémoïsation, budget de temps ; réservation atomique au lancement (sinon replanification) ; chaque cœur des serveurs de calcul avance indépendamment, seules ses insertions/extractions passent par la file.
-4. **Topologie** : poser ou casser un câble marque le réseau « sale » ; bande passante par lien et partage max-min recalculés sur un worker, l'ancien état reste actif jusqu'au nouveau ; réseaux indépendants en parallèle.
+4. **Topologie** : poser ou casser un câble marque le réseau « sale » ; topologie (composantes, longueurs de cuivre, arbre de routage) et partage max-min recalculés sur un worker, l'ancien état reste actif jusqu'au nouveau. Fait au jalon 0 : `Compute::Threads` lance le calcul sur un thread dès 4 096 câbles et appareils (topologie) ou 64 machines au travail (partage) ; en dessous, il reste immédiat. Le thread de tick ne fait que des opérations proportionnelles aux transferts : chaque transfert garde son support, l'index des types (`Holders`) trouve un support sans parcourir le réseau, et les choix de support sont plafonnés à 1 024 par tick.
 5. **Ports** : regroupés par réseau et par chunk, traités par lots, cadence adaptative ; l'accès aux inventaires externes reste sur le thread de tick, la décision « quoi déplacer » est pré-calculée.
 6. **Terminal côté client** : le serveur envoie des deltas (type, quantité) ; tri et recherche floue sur un index client.
-7. **Garde-fous** : budget de temps par tick, mode mono-thread déterministe pour le débogage et les tests, métriques par commande.
+7. **Garde-fous** : budget de temps par tick, mode mono-thread déterministe pour le débogage et les tests (`Compute::Inline`, par défaut dans le moteur), métriques par commande. En mode threads, un état ne change qu'au tick : une lecture n'applique jamais un résultat de worker.
 
 ## Configuration
 
