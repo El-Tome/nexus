@@ -157,3 +157,20 @@ fn ports_keep_their_side_and_filter_across_a_reload() {
     let reloaded_port = reloaded.device(port).unwrap().port().unwrap();
     assert_eq!((reloaded_port.face(), reloaded_port.filter()), (Side::Up, &filter));
 }
+
+#[test]
+fn an_export_port_also_pushes_the_items_of_its_mod_or_tag_rules() {
+    let (mut engine, storage, port) = network(DeviceKind::ExportPort(Tier::Three));
+    engine.put_back(storage, STONE, 20);
+    engine.put_back(storage, DIRT, 20);
+    engine.put_back(storage, GOLD, 20);
+    // Une case « mod » : la couche de jeu donne les objets connus qui en sont (ici pierre et
+    // terre) ; le moteur les pousse, pas l'or.
+    let rule = Some(FilterRule { key: STONE, mode: MatchMode::Mod });
+    engine.set_port(port, Side::East, PortFilter::new(true, [rule]));
+    engine.set_port_candidates(port, vec![STONE, DIRT]);
+    let mut chests = Chests::default();
+    run(&mut engine, &mut chests, 200);
+    assert_eq!((chests.amount(CHEST, STONE), chests.amount(CHEST, DIRT), chests.amount(CHEST, GOLD)), (20, 20, 0));
+    assert_eq!(stored(&engine) + chests.total(), 60);
+}

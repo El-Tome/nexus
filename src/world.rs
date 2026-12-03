@@ -195,6 +195,9 @@ pub struct Level {
     scheduler_outputs: HashMap<Pos, bool>,
     /// Les liaisons satellite de ce niveau vers d'autres dimensions.
     pub satellites: Vec<SatelliteEnd>,
+    /// Pour chaque port de sortie qui a des cases « mod » ou « tag » : son filtre, les types
+    /// connus déjà vérifiés, et ceux qui y répondent (spec 9.1).
+    export_candidates: HashMap<DeviceId, (PortFilter, usize, Vec<ResourceKey>)>,
     /// Le propriétaire de chaque réseau, pour le partage : le premier joueur qui l'a réglé.
     pub owners: HashMap<NetworkId, u128>,
 }
@@ -261,6 +264,49 @@ impl Level {
             scheduler_outputs: HashMap::new(),
             satellites,
             owners,
+            export_candidates: HashMap::new(),
+        }
+    }
+
+    /// Une fois par seconde : les objets connus qui répondent aux cases « mod » ou « tag » des
+    /// ports de sortie. Seuls les types nouveaux (ou tous, si le filtre a changé) se vérifient,
+    /// au plus `EXPORT_SCAN` par port et par seconde : jamais tout le stock à chaque recherche.
+    fn sync_export_candidates(&mut self, host: &dyn Host) {
+        const EXPORT_SCAN: usize = 4_096;
+        let ports: Vec<(DeviceId, PortFilter)> = self
+            .engine
+            .devices()
+            .filter(|(_, device)| matches!(device.kind(), DeviceKind::ExportPort(_)))
+            .filter_map(|(id, device)| {
+                let filter = device.port()?.filter().clone();
+                filter.cells().iter().flatten().any(|rule| rule.mode != MatchMode::Exact).then_some((id, filter))
+            })
+            .collect();
+        let gone: Vec<DeviceId> =
+            self.export_candidates.keys().copied().filter(|id| !ports.iter().any(|(port, _)| port == id)).collect();
+        for id in gone {
+            self.export_candidates.remove(&id);
+            self.engine.set_port_candidates(id, Vec::new());
+        }
+        let known = self.items.len();
+        for (id, filter) in ports {
+            let entry = self.export_candidates.entry(id).or_insert_with(|| (filter.clone(), 0, Vec::new()));
+            if entry.0 != filter {
+                *entry = (filter.clone(), 0, Vec::new());
+            }
+            if entry.1 >= known {
+                continue;
+            }
+            let rules: Vec<&FilterRule> = filter.cells().iter().flatten().filter(|rule| rule.mode != MatchMode::Exact).collect();
+            let end = known.min(entry.1 + EXPORT_SCAN);
+            for index in entry.1..end {
+                let key = ResourceKey(index as u32);
+                if rules.iter().any(|rule| rule_matches(host, &self.items, rule, key)) {
+                    entry.2.push(key);
+                }
+            }
+            entry.1 = end;
+            self.engine.set_port_candidates(id, entry.2.clone());
         }
     }
 
@@ -566,6 +612,9 @@ impl World {
             level.apply(pos, change);
         }
         level.sync_ports();
+        if level.engine.ticks().is_multiple_of(20) {
+            level.sync_export_candidates(host_ref(host));
+        }
         level.drop_media(host);
         let report = {
             let mut inventories =
@@ -723,7 +772,7 @@ impl World {
                         let current = filter.cells().get(index).cloned().flatten();
                         match (carried, current) {
                             (Some(key), _) => filter.set(index, Some(FilterRule { key, mode: MatchMode::Exact })),
-                            (None, Some(rule)) if right && import => {
+                            (None, Some(rule)) if right => {
                                 let mode = next_mode(host_ref(host), &level.items, &rule);
                                 filter.set(index, Some(FilterRule { mode, ..rule }));
                             }

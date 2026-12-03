@@ -1588,7 +1588,18 @@ impl Engine {
     /// objet tourne déjà.
     fn find_export(&mut self, id: DeviceId, target: ExternalId, externals: &mut dyn Externals) -> Option<TransferId> {
         let port = self.devices.get(&id)?.port.as_ref()?;
-        let keys = port.filter().exact_keys();
+        // Les objets exacts de ses cases, puis ceux de leurs mods ou de leurs tags. Seuls les
+        // exacts se commandent : un mod entier ne se commande pas.
+        let mut keys = port.filter().exact_keys();
+        let exact = keys.len();
+        for &key in &port.candidates {
+            if !keys.contains(&key) {
+                keys.push(key);
+            }
+        }
+        if keys.is_empty() {
+            return None;
+        }
         let first = port.next_export;
         let auto_order = port.auto_order && port.plan.is_none();
         let mut ordered = false;
@@ -1597,7 +1608,7 @@ impl Engine {
             let key = keys[index];
             let stock = self.network_amount(id, key);
             if stock == 0 {
-                if auto_order && !ordered && !self.order_running(id, key) {
+                if index < exact && auto_order && !ordered && !self.order_running(id, key) {
                     let room = externals.space(target, key, 64);
                     if room > 0
                         && let Some(plan) = self.request_plan(id, key, room)
@@ -1616,6 +1627,14 @@ impl Engine {
             return self.start(Direction::Export, id, target, key, room);
         }
         None
+    }
+
+    /// Les objets connus qui répondent aux cases « mod » ou « tag » d'un port de sortie : il les
+    /// pousse à tour de rôle, après ses objets exacts (spec 9.1).
+    pub fn set_port_candidates(&mut self, id: DeviceId, keys: Vec<ResourceKey>) {
+        if let Some(port) = self.devices.get_mut(&id).and_then(|device| device.port.as_mut()) {
+            port.candidates = keys;
+        }
     }
 
     // --- Transferts ------------------------------------------------------------------------------

@@ -15,6 +15,11 @@ pub struct ItemTable {
 
 impl ItemTable {
     /// La clé d'un objet dont on a déjà l'identité.
+    /// Le nombre de types connus : leurs clés vont de 0 à `len() - 1`.
+    pub fn len(&self) -> usize {
+        self.resources.len()
+    }
+
     pub fn key(&mut self, identity: Compound, resource: Option<ItemResource>) -> ResourceKey {
         let key = self.keys.intern(&identity);
         let index = key.0 as usize;

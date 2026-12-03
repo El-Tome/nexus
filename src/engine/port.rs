@@ -104,11 +104,26 @@ pub struct Port {
     pub(crate) plan: Option<PlanId>,
     /// Coupé par un planificateur voisin (spec 9.2) : il ne cherche plus de travail.
     pub(crate) paused: bool,
+    /// Un port de sortie : les objets connus qui répondent à ses cases « mod » ou « tag »,
+    /// tenus à jour par la couche de jeu (le moteur ne connaît ni les mods ni les tags).
+    pub(crate) candidates: Vec<ResourceKey>,
 }
 
 impl Port {
     pub fn new(face: Side, filter: PortFilter) -> Self {
-        Port { face, filter, target: None, transfer: None, due: 0, delay: 1, next_export: 0, auto_order: false, plan: None, paused: false }
+        Port {
+            face,
+            filter,
+            target: None,
+            transfer: None,
+            due: 0,
+            delay: 1,
+            next_export: 0,
+            auto_order: false,
+            plan: None,
+            paused: false,
+            candidates: Vec::new(),
+        }
     }
 
     /// Coupé par un planificateur.

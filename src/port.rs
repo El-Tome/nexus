@@ -237,9 +237,7 @@ pub fn tooltip(block: &str, host: &dyn ClientHost, data: &[i32], at: [f32; 2], c
                         CellMode::Mod(ns) => format!("{} {ns}", tr(host, "nexus.port.mod", "Tout le mod")),
                         CellMode::Tag(tag) => format!("{} #{tag}", tr(host, "nexus.port.tag", "Tout le tag")),
                     });
-                    if import {
-                        lines.push(tr(host, "nexus.port.cycle", "Clic droit : objet, mod ou tag"));
-                    }
+                    lines.push(tr(host, "nexus.port.cycle", "Clic droit : objet, mod ou tag"));
                     lines.push(tr(host, "nexus.port.clear", "Clic main vide : vider la case"));
                     lines
                 }

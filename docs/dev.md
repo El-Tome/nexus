@@ -263,4 +263,5 @@ Contenu : antenne satellite, `nexus-api` 1.0, guide pour les modpacks, publicati
    - smartphone dans une autre dimension, par la borne d'un réseau relié au sien par satellite ;
    - correctif : un bout de liaison satellite resté de l'autre côté pendant une coupure (niveau endormi) n'est plus doublé à la liaison suivante, sinon le stock d'en face comptait deux fois ;
    - une face par ingrédient pour l'automate (spec 7.5) : la face dans le programme ; l'automate reçoit une cible par face de sa machine (tests dans `tests/faces.rs`, et un four vanilla en jeu) ;
+   - port de sortie par mod ou par tag (spec 9.1) : la couche de jeu tient les types qui répondent, le moteur les pousse après les exacts (test dans `tests/ports.rs`, et en jeu) ;
    - textures : `scripts/textures.py` génère 42 textures de blocs et 37 d'objets (châssis gris, voyants, une couleur par niveau), et fait pointer les modèles dessus. Plus aucune texture vanilla.
