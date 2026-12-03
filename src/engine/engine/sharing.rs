@@ -347,6 +347,67 @@ impl Engine {
         amount - left
     }
 
+    /// Pour un port : un support d'un partenaire d'où sortir cet objet partagé (spec 11.3).
+    pub(super) fn shared_source(&self, network: usize, key: ResourceKey) -> Option<super::Slot> {
+        self.partners(network).iter().find_map(|&(link, partner)| {
+            let share = self.shares_for(link, network)?.item(key)?;
+            let visible = share.cap.map_or(true, |cap| cap > 0);
+            if visible { self.export_source(partner, key) } else { None }
+        })
+    }
+
+    /// Pour un port : un support d'un partenaire qui ouvre cet objet en écriture et a encore de
+    /// la place sous son plafond.
+    pub(super) fn shared_target(&mut self, network: usize, key: ResourceKey) -> Option<super::Slot> {
+        let partners = self.partners(network).to_vec();
+        for (link, partner) in partners {
+            let Some(share) = self.shares_for(link, network).and_then(|shares| shares.item(key)).copied() else { continue };
+            if !share.write || share.cap.is_some_and(|cap| self.amount_own(partner, key) >= cap) {
+                continue;
+            }
+            if let Some(slot) = self.import_target(partner, key) {
+                return Some(slot);
+            }
+        }
+        None
+    }
+
+    /// Un transfert du réseau `network` lit ou écrit-il encore à bon droit un support du réseau
+    /// `peer` ? Vrai dans son propre réseau ; chez un partenaire, tant que l'objet est partagé
+    /// (en écriture pour y ranger, et sous le plafond).
+    pub(super) fn may_reach(&self, network: usize, peer: usize, key: ResourceKey, write: bool) -> bool {
+        if network == peer {
+            return true;
+        }
+        self.partners(network).iter().any(|&(link, partner)| {
+            partner == peer
+                && self.shares_for(link, network).and_then(|shares| shares.item(key)).is_some_and(|share| {
+                    !write || (share.write && share.cap.is_none_or(|cap| self.amount_own(peer, key) < cap))
+                })
+        })
+    }
+
+    /// La place qu'un plafond laisse chez un partenaire pour y ranger cet objet ; `None` sans
+    /// plafond (ou dans son propre réseau).
+    pub(super) fn share_room(&self, network: usize, peer: usize, key: ResourceKey) -> Option<u128> {
+        if network == peer {
+            return None;
+        }
+        let &(link, _) = self.partners(network).iter().find(|&&(_, partner)| partner == peer)?;
+        let cap = self.shares_for(link, network)?.item(key)?.cap?;
+        Some(cap.saturating_sub(self.amount_own(peer, key)))
+    }
+
+    /// Un port a déplacé des objets chez un partenaire : le journal du lien le note.
+    pub(super) fn note_transfer(&mut self, network: usize, peer: usize, key: ResourceKey, amount: u128, stored: bool) {
+        if network == peer || amount == 0 {
+            return;
+        }
+        let Some(link) = self.partners(network).iter().find(|&&(_, partner)| partner == peer).map(|&(link, _)| link) else { return };
+        let by = self.id_of(network);
+        self.note(link, by, if stored { ShareEvent::Stored } else { ShareEvent::Took }, key, amount);
+    }
+
     /// Les machines que les partenaires prêtent à ce réseau.
     pub(super) fn shared_machines(&self, network: usize) -> Vec<DeviceId> {
         self.partners(network)

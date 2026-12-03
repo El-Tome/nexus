@@ -218,6 +218,20 @@ fn nothing_is_created_or_lost_between_friends() {
     for seed in 1..=32u64 {
         let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let (mut engine, a, b, fab) = workshop(Tier::Two);
+        // B a aussi un port de sortie (bûches et planches) et un port d'entrée sur un même
+        // coffre : les ports passent par ce que A partage.
+        {
+            use nexus_engine::{CableKind, FilterRule, MatchMode, PortFilter, Side};
+            engine.place_cable(Pos::new(103, 0, 0), CableKind::Copper(Tier::One)).unwrap();
+            let export = engine.place_port(Pos::new(104, 0, 0), DeviceKind::ExportPort(Tier::Two), Side::Up).unwrap();
+            let import = engine.place_port(Pos::new(105, 0, 0), DeviceKind::ImportPort(Tier::One), Side::Up).unwrap();
+            engine.set_port_target(export, Some(CHEST));
+            engine.set_port_target(import, Some(CHEST));
+            let rules = [Some(FilterRule { key: LOG, mode: MatchMode::Exact }), Some(FilterRule { key: PLANK, mode: MatchMode::Exact })];
+            engine.set_port(export, Side::Up, PortFilter::new(true, rules));
+        }
+        let mut chests = Chests::default();
+        chests.limit.insert(CHEST, 40);
         let mut hands = [0u128; 2];
         // Le compte des crafts des moteurs d'avant chaque relecture.
         let mut before = [0i128; 2];
@@ -266,19 +280,65 @@ fn nothing_is_created_or_lost_between_friends() {
                     let crafted = net_crafted(&engine);
                     before = [before[0] + crafted[0], before[1] + crafted[1]];
                     engine = Engine::from_state(Balance::default(), engine.state()).expect("sauvegarde cohérente");
+                    // La couche de jeu redonne leurs cibles aux ports.
+                    for x in [104, 105] {
+                        if let Some(port) = engine.device_at(Pos::new(x, 0, 0)) {
+                            engine.set_port_target(port, Some(CHEST));
+                        }
+                    }
                 }
                 _ => {}
             }
-            run(&mut engine, &mut Chests::default(), 1 + rng.below(30) as u32);
+            run(&mut engine, &mut chests, 1 + rng.below(30) as u32);
             let crafted = net_crafted(&engine);
             crafted_any |= crafted[1] > 0 || before[1] > 0;
             let held = |key| engine.order_items().get(&key).copied().unwrap_or(0) as i128;
-            let logs = own(&engine, &a, LOG) as i128 + own(&engine, &b, LOG) as i128 + held(LOG) + hands[0] as i128;
-            let planks = own(&engine, &a, PLANK) as i128 + own(&engine, &b, PLANK) as i128 + held(PLANK) + hands[1] as i128;
+            let chest = |key| chests.amount(CHEST, key) as i128;
+            let logs = own(&engine, &a, LOG) as i128 + own(&engine, &b, LOG) as i128 + held(LOG) + hands[0] as i128 + chest(LOG);
+            let planks = own(&engine, &a, PLANK) as i128 + own(&engine, &b, PLANK) as i128 + held(PLANK) + hands[1] as i128 + chest(PLANK);
             assert_eq!(logs, 64 + before[0] + crafted[0], "graine {seed}, étape {step} : bûches");
             assert_eq!(planks, before[1] + crafted[1], "graine {seed}, étape {step} : planches");
         }
         seeds_with_crafts += usize::from(crafted_any);
     }
     assert!(seeds_with_crafts >= 24, "B fait fabriquer chez A dans la plupart des graines ({seeds_with_crafts} sur 32)");
+}
+
+#[test]
+fn a_friend_port_exports_and_imports_through_shared_items() {
+    use nexus_engine::{CableKind, ExternalId, FilterRule, MatchMode, PortFilter, Side};
+    let mut engine = engine();
+    let a = base(&mut engine, 0, vec![(ServerKind::Storage, disk(&[(STONE, 100)]))], None);
+    // B n'a pas de stockage : un port de sortie et un port d'entrée sur le PC, par du cuivre.
+    let b = base(&mut engine, 100, Vec::new(), None);
+    engine.place_cable(Pos::new(103, 0, 0), CableKind::Copper(Tier::One)).unwrap();
+    let export = engine.place_port(Pos::new(104, 0, 0), DeviceKind::ExportPort(Tier::Three), Side::Up).unwrap();
+    let import = engine.place_port(Pos::new(105, 0, 0), DeviceKind::ImportPort(Tier::Three), Side::Up).unwrap();
+    const OUT: ExternalId = ExternalId(7);
+    const IN: ExternalId = ExternalId(8);
+    engine.set_port_target(export, Some(OUT));
+    engine.set_port_target(import, Some(IN));
+    engine.set_port(export, Side::Up, PortFilter::new(true, [Some(FilterRule { key: STONE, mode: MatchMode::Exact })]));
+    engine.tick(&mut Chests::default());
+    let link = engine.link_networks(id(&engine, &a), id(&engine, &b)).unwrap();
+    let shares = Shares {
+        items: vec![ItemShare { key: STONE, write: false, cap: None }, ItemShare { key: DIRT, write: true, cap: Some(30) }],
+        ..Shares::default()
+    };
+    engine.set_shares(link, id(&engine, &a), shares);
+    let mut chests = Chests::with(IN, DIRT, 50);
+    run(&mut engine, &mut chests, 200);
+    // Le port de sortie de B a vidé la pierre que A partage ; le port d'entrée a rangé chez A la
+    // terre que B ne peut pas garder, jusqu'au plafond.
+    assert_eq!((own(&engine, &a, STONE), chests.amount(OUT, STONE)), (0, 100));
+    assert_eq!((own(&engine, &a, DIRT), chests.amount(IN, DIRT)), (30, 20));
+    let journal = &engine.link(link).unwrap().journal;
+    let total = |event, key| journal.iter().filter(|e| e.event == event && e.key == key).map(|e| e.amount).sum::<u128>();
+    assert_eq!((total(ShareEvent::Took, STONE), total(ShareEvent::Stored, DIRT)), (100, 30));
+    // Le partage coupé, plus rien ne passe.
+    engine.cut_link(link);
+    chests.items.insert((IN, DIRT), 20);
+    run(&mut engine, &mut chests, 100);
+    assert_eq!(own(&engine, &a, DIRT), 30);
+    let _ = b;
 }
