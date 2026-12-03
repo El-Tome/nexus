@@ -305,6 +305,9 @@ pub struct AutomateConfig {
     pub push: Option<ExternalId>,
     /// D'où il reprend les résultats : toutes les faces de la machine.
     pub pull: Option<ExternalId>,
+    /// Où il pousse un ingrédient qui a sa face : chaque face de la machine, dans l'ordre de
+    /// [`Side::ALL`](crate::port::Side::ALL).
+    pub faces: [Option<ExternalId>; 6],
     /// N'envoyer un lot que quand la machine est vide (spec 7.5).
     pub wait_empty: bool,
 }
@@ -450,6 +453,13 @@ impl Engine {
         if let Some(config) = self.devices.get_mut(&id).and_then(|device| device.automate.as_mut()) {
             config.push = push;
             config.pull = pull;
+        }
+    }
+
+    /// Les six faces de la machine d'un automate, par où entrent les ingrédients qui ont la leur.
+    pub fn set_automate_faces(&mut self, id: DeviceId, faces: [Option<ExternalId>; 6]) {
+        if let Some(config) = self.devices.get_mut(&id).and_then(|device| device.automate.as_mut()) {
+            config.faces = faces;
         }
     }
 
@@ -1126,9 +1136,11 @@ impl Engine {
             return false;
         }
         let program = self.craft.orders[&id].steps[step].program.clone();
+        // Chaque ingrédient entre par sa face de la machine, ou par celle qui touche l'automate.
+        let target = |key: ResourceKey| program.input_face(key).and_then(|side| config.faces[side.index()]).unwrap_or(push);
         let mut size = most.min(MACHINE_LOT);
         for &(key, per) in program.inputs() {
-            size = size.min(externals.space(push, key, per * size) / per);
+            size = size.min(externals.space(target(key), key, per * size) / per);
         }
         if size == 0 {
             return false;
@@ -1138,7 +1150,7 @@ impl Engine {
         // dans la RAM de la commande.
         let mut pushed = BTreeMap::new();
         for (&key, &amount) in &inputs {
-            let accepted = externals.put(push, key, amount).min(amount);
+            let accepted = externals.put(target(key), key, amount).min(amount);
             if accepted < amount {
                 *self.craft.orders.get_mut(&id).expect("listée").held.entry(key).or_insert(0) += amount - accepted;
             }

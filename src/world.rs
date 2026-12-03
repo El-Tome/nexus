@@ -151,13 +151,21 @@ struct PortTarget {
 const PORT_TARGETS: u32 = 1 << 31;
 /// Ceux d'où les automates reprennent les résultats de leur machine.
 const PULL_TARGETS: u32 = 1 << 30;
+/// Ceux par où un automate pousse un ingrédient qui a sa face (spec 7.5) : la face sur 3 bits.
+const FACE_TARGETS: u32 = 1 << 29;
+/// L'identifiant d'appareil tient sur 26 bits dans ces identifiants.
+const DEVICE_BITS: u32 = (1 << 26) - 1;
 
 fn port_target_id(port: DeviceId) -> ExternalId {
-    ExternalId(PORT_TARGETS | (port.0 as u32 & !(PORT_TARGETS | PULL_TARGETS)))
+    ExternalId(PORT_TARGETS | (port.0 as u32 & DEVICE_BITS))
 }
 
 fn pull_target_id(automate: DeviceId) -> ExternalId {
-    ExternalId(PORT_TARGETS | PULL_TARGETS | (automate.0 as u32 & !(PORT_TARGETS | PULL_TARGETS)))
+    ExternalId(PORT_TARGETS | PULL_TARGETS | (automate.0 as u32 & DEVICE_BITS))
+}
+
+fn face_target_id(automate: DeviceId, side: Side) -> ExternalId {
+    ExternalId(PORT_TARGETS | FACE_TARGETS | ((side.index() as u32) << 26) | (automate.0 as u32 & DEVICE_BITS))
 }
 
 /// Un niveau chargé.
@@ -437,6 +445,13 @@ impl Level {
             self.port_targets.insert(push, PortTarget { pos: at, side: Some(direction(face.opposite())) });
             self.port_targets.insert(pull, PortTarget { pos: at, side: None });
             self.engine.set_automate_targets(id, Some(push), Some(pull));
+            // Les six faces de la machine, pour les ingrédients qui ont la leur.
+            let faces = Side::ALL.map(|side| {
+                let external = face_target_id(id, side);
+                self.port_targets.insert(external, PortTarget { pos: at, side: Some(direction(side)) });
+                Some(external)
+            });
+            self.engine.set_automate_faces(id, faces);
         }
     }
 
@@ -836,11 +851,14 @@ impl World {
             .with_level(dimension, |level| {
                 let draft = level.sessions.draft(player)?;
                 match action {
+                    // Maj + clic sur un ingrédient (32 en plus) : sa face suivante.
+                    Action::DraftCell(index) if index & 32 != 0 => programs::next_face(draft, (index & 15) as usize),
                     // Un clic droit arrive avec 16 en plus.
                     Action::DraftCell(index) => programs::click(draft, (index & 15) as usize, index & 16 != 0, carried),
                     Action::ClearDraft => {
                         draft.grid = vec![None; 9];
                         draft.outputs = vec![None; 3];
+                        draft.faces = vec![0; 9];
                     }
                     Action::ToggleMode => draft.processing = !draft.processing,
                     Action::NextChance => draft.chance = programs::next_chance(draft.chance),

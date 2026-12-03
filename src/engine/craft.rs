@@ -33,6 +33,9 @@ pub struct Program {
     chance: u32,
     /// Essais max d'un craft à probabilité : ce facteur × N ÷ p (spec 7.3, 3 par défaut).
     max_tries: u32,
+    /// Un traitement : la face de la machine par où entre chaque ingrédient qui en a une
+    /// (spec 7.5) ; les autres entrent par la face qui touche l'automate. Triées par objet.
+    faces: Vec<(ResourceKey, crate::topology::Side)>,
 }
 
 /// Une chance certaine, en millionièmes.
@@ -53,7 +56,7 @@ impl Program {
         if outputs.is_empty() || inputs.is_empty() {
             return None;
         }
-        Some(Program { kind, inputs, outputs, priority: 0, chance: CERTAIN, max_tries: MAX_TRIES_FACTOR as u32 })
+        Some(Program { kind, inputs, outputs, priority: 0, chance: CERTAIN, max_tries: MAX_TRIES_FACTOR as u32, faces: Vec::new() })
     }
 
     pub fn with_priority(mut self, priority: i32) -> Program {
@@ -85,6 +88,33 @@ impl Program {
     /// Le facteur d'essais max (spec 7.3).
     pub fn max_tries(&self) -> u32 {
         self.max_tries
+    }
+
+    /// Un traitement dont ces ingrédients entrent par ces faces de la machine. Seuls comptent
+    /// ses ingrédients, une face chacun (la première donnée).
+    pub fn with_faces(mut self, faces: impl IntoIterator<Item = (ResourceKey, crate::topology::Side)>) -> Program {
+        if self.kind != ProgramKind::Processing {
+            return self;
+        }
+        let mut chosen: Vec<(ResourceKey, crate::topology::Side)> = Vec::new();
+        for (key, side) in faces {
+            if self.inputs.iter().any(|&(input, _)| input == key) && !chosen.iter().any(|&(other, _)| other == key) {
+                chosen.push((key, side));
+            }
+        }
+        chosen.sort_by_key(|&(key, _)| key);
+        self.faces = chosen;
+        self
+    }
+
+    /// Les faces choisies, par ingrédient.
+    pub fn faces(&self) -> &[(ResourceKey, crate::topology::Side)] {
+        &self.faces
+    }
+
+    /// La face de la machine par où entre cet ingrédient, s'il en a une.
+    pub fn input_face(&self, key: ResourceKey) -> Option<crate::topology::Side> {
+        self.faces.iter().find(|&&(input, _)| input == key).map(|&(_, side)| side)
     }
 
     /// Un craft à probabilité.

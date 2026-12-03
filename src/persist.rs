@@ -296,6 +296,8 @@ pub struct ProgramRecord {
     pub chance: u32,
     /// Son facteur d'essais max (3 par défaut).
     pub max_tries: u32,
+    /// La face de la machine de certains ingrédients : (identité, côté de 0 à 5).
+    pub faces: Vec<(Compound, u8)>,
 }
 
 impl ProgramRecord {
@@ -307,14 +309,21 @@ impl ProgramRecord {
             outputs: identities(items, program.outputs()),
             chance: program.chance(),
             max_tries: program.max_tries(),
+            faces: program.faces().iter().map(|&(key, side)| (identity(items, key), side.index() as u8)).collect(),
         }
     }
 
     pub fn restore(self, host: &dyn Host, items: &mut ItemTable) -> Option<Program> {
         let inputs = keys(host, items, self.inputs);
         let outputs = keys(host, items, self.outputs);
-        Program::new(self.kind, inputs, outputs)
-            .map(|program| program.with_priority(self.priority).with_chance(self.chance).with_max_tries(self.max_tries))
+        let faces: Vec<(ResourceKey, Side)> = self
+            .faces
+            .into_iter()
+            .filter_map(|(identity, side)| Some((items.key_of_saved(host, identity), *Side::ALL.get(usize::from(side))?)))
+            .collect();
+        Program::new(self.kind, inputs, outputs).map(|program| {
+            program.with_priority(self.priority).with_chance(self.chance).with_max_tries(self.max_tries).with_faces(faces)
+        })
     }
 }
 
@@ -980,6 +989,14 @@ pub fn encode_program(program: &ProgramRecord) -> Compound {
     if program.max_tries != MAX_TRIES_FACTOR as u32 {
         program_tag.insert("max_tries".into(), Tag::Int(program.max_tries as i32));
     }
+    if !program.faces.is_empty() {
+        let faces = program
+            .faces
+            .iter()
+            .map(|(identity, side)| Tag::Compound([("item".into(), Tag::Compound(identity.clone())), ("side".into(), Tag::Int(i32::from(*side)))].into()))
+            .collect();
+        program_tag.insert("faces".into(), Tag::List(faces));
+    }
     program_tag
 }
 
@@ -1002,6 +1019,13 @@ pub fn decode_program(compound: &Compound) -> Result<ProgramRecord, AttachmentEr
             Some(Tag::Int(factor)) => u32::try_from(*factor).unwrap_or(MAX_TRIES_FACTOR as u32),
             _ => MAX_TRIES_FACTOR as u32,
         },
+        faces: list(compound, "faces")?
+            .iter()
+            .map(|tag| {
+                let entry = compound_of(tag)?;
+                Ok((compound_of(get(entry, "item")?)?.clone(), int(entry, "side")?.clamp(0, 5) as u8))
+            })
+            .collect::<Result<_, AttachmentError>>()?,
     })
 }
 

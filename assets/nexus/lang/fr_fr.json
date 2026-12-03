@@ -168,5 +168,14 @@
   "nexus.charger.empty": "Posez un smartphone lié",
   "nexus.status.racks": "Baies",
   "nexus.program.max_tries_help": "Clic droit : essais max (×3, ×5, ×10, ×20 les essais prévus)",
-  "nexus.key.max_tries": "Essais max"
+  "nexus.key.max_tries": "Essais max",
+  "nexus.program.face": "Entre par",
+  "nexus.program.face_help": "Maj + clic : changer la face de la machine",
+  "nexus.program.face.auto": "la face qui touche l'automate",
+  "nexus.program.face.down": "le dessous de la machine",
+  "nexus.program.face.up": "le dessus de la machine",
+  "nexus.program.face.north": "sa face nord",
+  "nexus.program.face.south": "sa face sud",
+  "nexus.program.face.west": "sa face ouest",
+  "nexus.program.face.east": "sa face est"
 }

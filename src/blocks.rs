@@ -972,7 +972,12 @@ impl ItemPart for KeyTooltip {
         }
         event.lines.push((Text::literal(tr("nexus.key.uses", "Avec :")), u32::MAX));
         for (identity, count) in &program.inputs {
-            event.lines.push((Text::literal(format!("  {count} × {}", name(identity))), u32::MAX));
+            let face = program.faces.iter().find(|(other, _)| other == identity).map(|&(_, side)| side);
+            let face = face.map_or(String::new(), |side| {
+                let (key, fallback) = crate::programs::FACE_KEYS[usize::from(side.min(5))];
+                format!(" ({})", tr(key, fallback))
+            });
+            event.lines.push((Text::literal(format!("  {count} × {}{face}", name(identity))), u32::MAX));
         }
         let kind = match program.kind {
             nexus_engine::ProgramKind::Craft => tr("nexus.key.craft", "Recette d'établi : un fabricateur"),

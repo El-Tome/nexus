@@ -246,7 +246,7 @@ Une commande transforme une demande (« 64 processeurs ») en plan, réserve les
 - **Fabricateur** : exécute les programmes de craft reçus du réseau, sans machine externe. Vitesse selon son niveau.
 - **Automate** : posé contre une machine d'un autre mod. Il envoie les ingrédients (face choisie par ingrédient), attend le résultat et le renvoie au réseau. Mode « attendre que la machine soit vide » pour les machines sensibles.
 - Un lot part entier ou pas du tout ; un automate ne garde jamais d'ingrédients en stock.
-- **Faces** : l'automate pousse les ingrédients par la face de la machine qui le touche, et reprend les résultats par toutes ses cases. (Une face par ingrédient viendra plus tard ; d'ici là, un four reçoit son combustible autrement.)
+- **Faces** : l'automate pousse les ingrédients par la face de la machine qui le touche, et reprend les résultats par toutes ses cases. Un ingrédient peut avoir sa propre face (codé au jalon 4) : en écrivant un programme « machine », maj + clic sur sa case choisit la face de la machine par où il entre (bas, haut, nord, sud, ouest, est), marquée d'une lettre. Un four reçoit ainsi son minerai par le dessus et son charbon par le côté.
 - Un lot d'automate compte au plus 64 exécutions. Il est fini quand tous ses résultats sont repris ; pour un craft à probabilité, quand ses ingrédients sont consommés et que rien ne sort plus depuis 2 secondes.
 - Un automate cassé laisse son lot dans la machine : on y reprend les ingrédients. La commande attend alors des intermédiaires qui ne viendront plus, et peut être annulée.
 

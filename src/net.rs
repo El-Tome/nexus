@@ -149,6 +149,8 @@ pub struct ProgramUpdate {
     pub chance: u8,
     /// Le facteur d'essais max d'un traitement.
     pub max_tries: u8,
+    /// La face de chaque case d'ingrédient (0 : celle qui touche l'automate).
+    pub faces: Vec<u8>,
 }
 
 fn encode_cells(out: &mut PayloadWriter, cells: &[Option<Vec<u8>>]) {
@@ -172,6 +174,7 @@ impl PayloadCodec for ProgramUpdate {
         out.bool(self.processing);
         VarInt(i32::from(self.chance)).encode(out);
         VarInt(i32::from(self.max_tries)).encode(out);
+        out.list(&self.faces, MAX_CELLS, |out, &face| VarInt(i32::from(face)).encode(out));
     }
 
     fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
@@ -181,11 +184,12 @@ impl PayloadCodec for ProgramUpdate {
         let processing = input.bool()?;
         let chance = u8::try_from(VarInt::decode(input)?.0).unwrap_or(100);
         let max_tries = u8::try_from(VarInt::decode(input)?.0).unwrap_or(3);
-        Ok(ProgramUpdate { grid, outputs, notice, processing, chance, max_tries })
+        let faces = input.list(MAX_CELLS, |input| Ok(u8::try_from(VarInt::decode(input)?.0).unwrap_or(0).min(6)))?;
+        Ok(ProgramUpdate { grid, outputs, notice, processing, chance, max_tries, faces })
     }
 
     fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
-        payload_schema_leaf("nexus:program_update/3")
+        payload_schema_leaf("nexus:program_update/4")
     }
 }
 

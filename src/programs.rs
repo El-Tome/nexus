@@ -57,11 +57,14 @@ pub struct Draft {
     pub chance: u8,
     /// Son facteur d'essais max (spec 7.3).
     pub max_tries: u8,
+    /// La face de la machine par où entre l'ingrédient de chaque case : 0 pour celle qui touche
+    /// l'automate, 1 à 6 pour bas, haut, nord, sud, ouest, est (spec 7.5).
+    pub faces: Vec<u8>,
 }
 
 impl Default for Draft {
     fn default() -> Self {
-        Draft { grid: vec![None; 9], outputs: vec![None; 3], processing: false, chance: 100, max_tries: 3 }
+        Draft { grid: vec![None; 9], outputs: vec![None; 3], processing: false, chance: 100, max_tries: 3, faces: vec![0; 9] }
     }
 }
 
@@ -76,6 +79,10 @@ pub fn click(draft: &mut Draft, cell: usize, one: bool, carried: Option<&ItemSta
     };
     let Some(carried) = carried else {
         *slot = None;
+        if cell < 9 {
+            draft.faces.resize(9, 0);
+            draft.faces[cell] = 0;
+        }
         return;
     };
     if !processing {
@@ -99,6 +106,27 @@ fn ghost(stack: &ItemStack, count: u32) -> ItemStack {
     let mut ghost = stack.clone();
     let _ = ghost.set_count(count.max(1));
     ghost
+}
+
+/// La lettre de chaque face dans une case : bas, haut, nord, sud, ouest, est.
+pub const FACE_LETTERS: [&str; 6] = ["B", "H", "N", "S", "O", "E"];
+/// Le nom de chaque face, pour l'infobulle.
+pub const FACE_KEYS: [(&str, &str); 6] = [
+    ("nexus.program.face.down", "le dessous de la machine"),
+    ("nexus.program.face.up", "le dessus de la machine"),
+    ("nexus.program.face.north", "sa face nord"),
+    ("nexus.program.face.south", "sa face sud"),
+    ("nexus.program.face.west", "sa face ouest"),
+    ("nexus.program.face.east", "sa face est"),
+];
+
+/// La face suivante d'une case d'ingrédient, au maj + clic.
+pub fn next_face(draft: &mut Draft, cell: usize) {
+    if !draft.processing || cell > 8 || draft.grid[cell].is_none() {
+        return;
+    }
+    draft.faces.resize(9, 0);
+    draft.faces[cell] = (draft.faces[cell] + 1) % 7;
 }
 
 /// Les facteurs d'essais max qu'on peut choisir, dans l'ordre du bouton (clic droit).
@@ -140,6 +168,7 @@ pub fn send(host: &mut dyn ServerHost, player: u128, draft: &Draft, notice: Noti
         processing: draft.processing,
         chance: draft.chance,
         max_tries: draft.max_tries,
+        faces: draft.faces.clone(),
     };
     let (Some(channel), Some(target)) = (net::program(), host.player(player)) else { return };
     if let Err(error) = channel.send(host, target, &update) {
@@ -161,8 +190,15 @@ fn program(host: &dyn ServerHost, draft: &Draft) -> Option<ProgramRecord> {
     let mut inputs: Vec<(Compound, u128)> = Vec::new();
     let mut outputs: Vec<(Compound, u128)> = Vec::new();
     if draft.processing {
-        for stack in draft.grid.iter().flatten() {
-            add(&mut inputs, identity(stack)?, u128::from(stack.count()));
+        let mut faces: Vec<(Compound, u8)> = Vec::new();
+        for (cell, stack) in draft.grid.iter().enumerate() {
+            let Some(stack) = stack else { continue };
+            let identity = identity(stack)?;
+            let face = draft.faces.get(cell).copied().unwrap_or(0);
+            if face > 0 && !faces.iter().any(|(other, _)| *other == identity) {
+                faces.push((identity.clone(), face - 1));
+            }
+            add(&mut inputs, identity, u128::from(stack.count()));
         }
         for stack in draft.outputs.iter().flatten() {
             add(&mut outputs, identity(stack)?, u128::from(stack.count()));
@@ -178,6 +214,7 @@ fn program(host: &dyn ServerHost, draft: &Draft) -> Option<ProgramRecord> {
             outputs,
             chance,
             max_tries: u32::from(draft.max_tries.max(1)),
+            faces,
         });
     }
     let found = recipe(host, &draft.grid)?;
@@ -188,7 +225,7 @@ fn program(host: &dyn ServerHost, draft: &Draft) -> Option<ProgramRecord> {
     for rest in found.remainders.iter().flatten() {
         add(&mut outputs, identity(rest)?, u128::from(rest.count()));
     }
-    Some(ProgramRecord { kind: ProgramKind::Craft, priority: 0, inputs, outputs, chance: CERTAIN, max_tries: 3 })
+    Some(ProgramRecord { kind: ProgramKind::Craft, priority: 0, inputs, outputs, chance: CERTAIN, max_tries: 3, faces: Vec::new() })
 }
 
 /// Écrit le programme du brouillon sur une clé vierge de l'inventaire du joueur : la clé écrite

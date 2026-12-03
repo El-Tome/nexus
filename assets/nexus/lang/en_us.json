@@ -168,5 +168,14 @@
   "nexus.charger.empty": "Put a linked smartphone here",
   "nexus.status.racks": "Racks",
   "nexus.program.max_tries_help": "Right-click: max tries (×3, ×5, ×10, ×20 the planned tries)",
-  "nexus.key.max_tries": "Max tries"
+  "nexus.key.max_tries": "Max tries",
+  "nexus.program.face": "Goes in through",
+  "nexus.program.face_help": "Shift-click: change the machine face",
+  "nexus.program.face.auto": "the face touching the automate",
+  "nexus.program.face.down": "the bottom of the machine",
+  "nexus.program.face.up": "the top of the machine",
+  "nexus.program.face.north": "its north face",
+  "nexus.program.face.south": "its south face",
+  "nexus.program.face.west": "its west face",
+  "nexus.program.face.east": "its east face"
 }

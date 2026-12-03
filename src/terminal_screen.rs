@@ -110,6 +110,8 @@ pub fn click(client: &TerminalClient, host: &dyn ClientHost, at: [f32; 2], right
             client.next_filter();
             None
         }
+        // En mode machine, maj + clic sur un ingrédient choisit sa face.
+        Hit::DraftCell(index) if client.draft().processing && host.modifiers().shift() => Action::DraftCell(index + 32).id(),
         Hit::DraftCell(index) => Action::DraftCell(index + if right { 16 } else { 0 }).id(),
         Hit::Write => Action::Write.id(),
         Hit::ClearDraft => Action::ClearDraft.id(),
@@ -186,8 +188,19 @@ pub fn tooltip(client: &TerminalClient, host: &dyn ClientHost, at: [f32; 2], lin
             terminal_client::Filter::Craftable => tr("nexus.terminal.filter.craftable", "Fabricable"),
         }),
         Hit::DraftCell(index) => {
-            if let Some(stack) = client.draft().grid.get(index as usize).cloned().flatten() {
+            let draft = client.draft();
+            if let Some(stack) = draft.grid.get(index as usize).cloned().flatten() {
                 lines.push(host.hover_name(&stack));
+                if draft.processing {
+                    let face = draft.faces.get(index as usize).copied().unwrap_or(0);
+                    let name = if face == 0 {
+                        tr("nexus.program.face.auto", "la face qui touche l'automate")
+                    } else {
+                        tr(crate::programs::FACE_KEYS[usize::from(face - 1)].0, crate::programs::FACE_KEYS[usize::from(face - 1)].1)
+                    };
+                    lines.push(format!("{} : {name}", tr("nexus.program.face", "Entre par")));
+                    lines.push(tr("nexus.program.face_help", "Maj + clic : changer la face de la machine"));
+                }
             } else {
                 lines.push(tr("nexus.program.cell", "Clic avec un objet : le copier ici"));
             }

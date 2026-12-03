@@ -401,8 +401,9 @@ impl Action {
             1 => Some(Action::TakeStack(key)),
             2 => Some(Action::TakeHalf(key)),
             3 => Some(Action::TakeToInventory(key)),
-            // 0 à 11 : grille et résultats ; 16 de plus pour un clic droit.
-            4 if key & 15 < 12 && key < 32 => Some(Action::DraftCell(key)),
+            // 0 à 11 : grille et résultats ; 16 de plus pour un clic droit ; 32 de plus pour
+            // changer la face d'un ingrédient (maj + clic).
+            4 if key & 15 < 12 && key < 64 => Some(Action::DraftCell(key)),
             5 => Some(Action::ClearDraft),
             6 => Some(Action::Write),
             7 => Some(Action::Select(key)),
@@ -600,6 +601,13 @@ fn draw_programs(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], v
             // En mode machine, la quantité compte ; en mode établi, une par case.
             draw.gui_draw_item_with(&stack, [cell[0] + 1.0, cell[1] + 1.0], if counts { None } else { Some("") });
         }
+        // La face de la machine par où entre l'ingrédient, en haut à gauche de sa case.
+        let face = view.draft.faces.get(index).copied().unwrap_or(0);
+        if counts && face > 0 {
+            let letter = crate::programs::FACE_LETTERS[usize::from(face - 1)];
+            draw.fill([cell[0] + 1.0, cell[1] + 1.0, 7.0, 9.0], 0xC000_0000);
+            draw.text(letter, [cell[0] + 2.0, cell[1] + 2.0], 0xFFFF_D040, false);
+        }
     }
     let first = at(layout.result_cell(0));
     draw.text("→", [first[0] - 14.0, first[1] + CELL + 5.0], LABEL, false);
@@ -693,6 +701,7 @@ mod tests {
             Action::Launch,
             Action::CancelOrder(biggest),
             Action::DraftCell(11 + 16),
+            Action::DraftCell(8 + 32),
             Action::ToggleMode,
             Action::NextChance,
             Action::ContinueOrder(biggest),
