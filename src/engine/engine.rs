@@ -2044,7 +2044,7 @@ impl Engine {
         let Some(slot) = transfer.peer else { return false };
         // Son réseau, ou un ami qui partage l'objet (en écriture pour y ranger).
         let same_network = match (self.topology.network_index(slot.device), self.topology.network_index(transfer.device)) {
-            (Some(peer), Some(own)) => self.may_reach(own, peer, transfer.key, transfer.direction == Direction::Import),
+            (Some(peer), Some(own)) => peer == own || self.may_reach(own, peer, transfer.key, transfer.direction == Direction::Import),
             _ => false,
         };
         let entry_powered = self.devices.get(&transfer.device).is_some_and(|entry| entry.powered);
@@ -2255,15 +2255,17 @@ impl Engine {
 
     /// Le déplacement d'un transfert pour ce tick. Retrait et dépôt portent sur la même quantité.
     fn apply(&mut self, id: TransferId, allowed: u128, cost: u64, externals: &mut dyn Externals) -> u128 {
-        // Chez un ami (spec 11.3) : son plafond borne ce qu'on y range.
-        let (own, peer_network) = {
+        // Chez un ami (spec 11.3) : son plafond borne ce qu'on y range. Sans lien entre réseaux,
+        // rien à regarder (le chemin chaud des transferts reste le même).
+        let crossing = if self.links.is_empty() {
+            None
+        } else {
             let transfer = &self.transfers[&id];
             let slot = transfer.peer.expect("support vérifié");
-            (self.topology.network_index(transfer.device), self.topology.network_index(slot.device))
-        };
-        let crossing = match (own, peer_network) {
-            (Some(own), Some(peer)) if own != peer => Some((own, peer)),
-            _ => None,
+            match (self.topology.network_index(transfer.device), self.topology.network_index(slot.device)) {
+                (Some(own), Some(peer)) if own != peer => Some((own, peer)),
+                _ => None,
+            }
         };
         let key = self.transfers[&id].key;
         let room = crossing.and_then(|(own, peer)| self.share_room(own, peer, key));
