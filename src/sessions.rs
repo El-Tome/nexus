@@ -145,7 +145,7 @@ impl Sessions {
             engine.trim_stock_journal(None);
             return;
         }
-        if engine.ticks() % SYNC_TICKS != 0 {
+        if !engine.ticks().is_multiple_of(SYNC_TICKS) {
             return;
         }
         let Some(channel) = net::terminal() else { return };
@@ -170,7 +170,7 @@ impl Sessions {
                 session.craft_state = code;
                 session.send_craft(host, engine, items);
             }
-            if engine.ticks() % 20 == 0 {
+            if engine.ticks().is_multiple_of(20) {
                 session.send_status(host, engine, items, device);
             }
             true

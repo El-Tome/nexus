@@ -441,7 +441,7 @@ pub fn short_count(count: u64) -> String {
     for (unit, suffix) in UNITS {
         if count >= unit {
             let tenths = count * 10 / unit;
-            return if tenths < 100 && tenths % 10 != 0 {
+            return if tenths < 100 && !tenths.is_multiple_of(10) {
                 format!("{},{}{suffix}", tenths / 10, tenths % 10)
             } else {
                 format!("{}{suffix}", count / unit)
@@ -456,7 +456,7 @@ pub fn full_count(count: u64) -> String {
     let digits = count.to_string();
     let mut out = String::new();
     for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index) % 3 == 0 {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
             out.push('\u{202f}');
         }
         out.push(digit);

@@ -1090,7 +1090,6 @@ impl World {
         .is_some()
     }
 
-    /// Le joueur a fermé un menu : s'il regardait un terminal, sa session s'arrête.
     // --- Antenne satellite (spec 11.1) ------------------------------------------------------------
 
     pub fn set_ticket_controller(&self, controller: mod_api::TicketController) {
@@ -1586,6 +1585,8 @@ impl World {
         }
     }
 
+    /// Le joueur a fermé un menu : s'il regardait un terminal (ou son smartphone), sa session
+    /// s'arrête.
     pub fn close_terminal(&self, player: u128) {
         self.phones.lock().expect("smartphones").remove(&player);
         for level in self.levels.lock().expect("niveaux").values_mut() {
@@ -1679,7 +1680,7 @@ impl World {
             .with_level(dimension, |level| {
                 let id = level.engine.device_at(pos)?;
                 let want = if half {
-                    (level.engine.network_amount(id, key).min(u128::from(max)) + 1) / 2
+                    level.engine.network_amount(id, key).min(u128::from(max)).div_ceil(2)
                 } else {
                     u128::from(max)
                 };

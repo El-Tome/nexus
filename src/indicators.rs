@@ -78,7 +78,7 @@ impl Indicators {
             self.bundles = looks;
             self.seen = version;
         }
-        if self.pending.is_empty() || (!changed && self.ticks % RETRY_TICKS != 0) {
+        if self.pending.is_empty() || (!changed && !self.ticks.is_multiple_of(RETRY_TICKS)) {
             return;
         }
         let Some(level) = host.level(host.dimension()) else { return };

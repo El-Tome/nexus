@@ -390,7 +390,7 @@ impl Action {
             Action::ContinueOrder(order) => (13, order),
             Action::NextMaxTries => (14, 0),
         };
-        (key <= KEY_MASK).then(|| ((kind << KEY_BITS) | key) as i32)
+        (key <= KEY_MASK).then_some(((kind << KEY_BITS) | key) as i32)
     }
 
     pub fn from_id(id: i32) -> Option<Action> {
