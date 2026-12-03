@@ -131,9 +131,27 @@ La porte passe : zéro duplication ni perte d'objet sur 76 scénarios de fuzzing
 
 Sa porte est franchie avec un mod compagnon de test (`src/testkit/`). Il joue l'autre mod dans trois scénarios : une machine servie par un automate, de l'énergie venue d'un autre mod, un addon par `nexus-api`. **Le jalon 3 est fermé.**
 
-**Jalon 4** :
-- fait : guide pour les modpacks, `nexus-api` 1.0 (capacité `nexus:network`), antenne satellite ;
+**Jalon 4** (3 décembre 2026) :
+- fait :
+  - guide pour les modpacks ;
+  - `nexus-api` 1.0 (capacité `nexus:network`, éprouvée depuis un mod compilé à part) ;
+  - antenne satellite (stock vu et pris entre dimensions, smartphone compris, chunks gardés chargés) ;
+- fait aussi, ce qui restait des jalons précédents :
+  - planificateur : énergie, chaleur, ports pilotés ;
+  - chargeur de smartphone ;
+  - consommation des serveurs ;
+  - essais max par programme ;
+  - propriété des réseaux pour le partage ;
+  - chaleur dans l'onglet État ;
+  - textures générées pour tout le mod ;
 - reste : la publication au registre, qui attend l'accord de l'auteur (nom et licence).
+
+Encore à faire, hors spec stricte :
+- une face par ingrédient pour l'automate ;
+- le port de sortie par mod ou par tag ;
+- un écran pour le partage (aujourd'hui des commandes) ;
+- les ports sur les objets partagés ;
+- l'autocraft à travers les dimensions.
 
 ## Jalon 0 (cahier des charges d'origine)
 
