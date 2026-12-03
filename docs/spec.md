@@ -329,6 +329,14 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
   - La recharge se paie : sur le PC, la batterie prend ce qui lui manque sur la réserve du réseau ; un **chargeur** (un bloc à une case, sur le réseau) recharge le smartphone qu'on y pose, jusqu'à 10 000 FE par seconde.
   - Dans une autre dimension, le smartphone passe par une borne d'un réseau relié au sien par satellite : son terminal y voit et prend le stock de son réseau par la liaison.
 
+**Tutoriels 3D** (codé au jalon 4)
+
+- Dans un inventaire, maintenir **W** sur un objet de Nexus pendant moins d'une seconde ouvre son tutoriel ; son infobulle le rappelle. Une jauge suit la souris pendant qu'on maintient la touche.
+- Le tutoriel est un écran du mod au-dessus du monde : une petite construction sur un sol en damier se monte étape par étape. Les blocs tombent en place, une bulle de texte accrochée à un bloc explique l'étape, des contours colorés désignent des blocs, des objets circulent le long des câbles.
+- On le tourne en glissant la souris, on zoome à la molette. En bas : la frise des étapes, et les boutons scène précédente, étape précédente, pause (ou rejouer à la fin), étape suivante, scène suivante, et « Fermer ». Les flèches changent d'étape, Espace met en pause, Échap ferme. Ouvert depuis l'inventaire du joueur, on y revient en fermant.
+- Neuf tutoriels, de une ou deux scènes : le réseau (et la portée du cuivre), switch, fibre et faisceau, les ports, la baie (et la chaleur), l'autocraft, l'automate, le planificateur, Wi-Fi et smartphone, longue distance et partage. Chaque objet de Nexus ouvre celui de son sujet.
+- Les textes sont traduits (français, anglais) ; ils reprennent les règles de cette spec.
+
 ## 11. Longue distance et partage entre amis
 
 **11.1 Longue distance**

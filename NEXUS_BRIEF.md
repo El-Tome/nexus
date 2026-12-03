@@ -149,6 +149,7 @@ Sa porte est franchie avec un mod compagnon de test (`src/testkit/`). Il joue l'
   - les ports sur les objets partagés ;
   - l'onglet « Partage entre amis » du terminal ;
   - l'autocraft entre dimensions (ingrédients de l'autre côté, pris au lancement) ;
+  - les tutoriels 3D (maintenir W sur un objet dans l'inventaire) ;
 - reste : la publication au registre, qui attend l'accord de l'auteur (nom et licence).
 
 Encore à faire, hors spec stricte :

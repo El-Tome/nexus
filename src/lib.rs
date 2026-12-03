@@ -25,6 +25,7 @@ mod sessions;
 mod terminal;
 mod terminal_client;
 mod terminal_screen;
+mod tutorial;
 mod world;
 
 use std::sync::Arc;
@@ -39,7 +40,8 @@ use mod_api::{
     PlayerContainerCloseEvent, RegisterCommandsEvent, RegisterConfigsEvent, Registrar,
     RegistrationContext, RunModCommandEvent, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
     RightClickBlockEvent, ScreenMouseScrolledPreEvent, ScreenView, ServerHost, TriState, ScreenRenderBackgroundEvent,
-    ScreenRenderPostEvent, ScreenMouseButtonPressedPreEvent, MenuClickedEvent,
+    ScreenRenderPostEvent, ScreenMouseButtonPressedPreEvent, MenuClickedEvent, ClientTickPostEvent, ItemTooltipEvent,
+    ScreenMouseDraggedPreEvent,
 };
 
 use crate::config::BalanceConfig;
@@ -58,6 +60,8 @@ struct Nexus {
     port: Arc<PortClient>,
     /// Les règles du planificateur dont l'écran est ouvert, côté client.
     scheduler: Arc<scheduler::SchedulerClient>,
+    /// Les tutoriels 3D, côté client.
+    tutorial: Arc<tutorial::TutorialClient>,
 }
 
 fn is_terminal(screen: &ScreenView<'_>) -> bool {
@@ -151,10 +155,27 @@ impl Hooks for Nexus {
 
     fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
         phone::draw_tooltip(&self.terminal, host, event);
+        self.tutorial.draw(host, event.draw, event.screen);
     }
 
     fn screen_mouse_button_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseButtonPressedPreEvent<'_>) -> Flow {
+        if let Flow::Cancel = self.tutorial.mouse_pressed(host, event.screen, event.button) {
+            return Flow::Cancel;
+        }
         phone::click(&self.terminal, host, event)
+    }
+
+    /// Les tutoriels 3D : W maintenu sur un objet, et l'avancée de la scène ouverte.
+    fn client_tick_post(&self, host: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
+        self.tutorial.tick(host);
+    }
+
+    fn item_tooltip(&self, host: &dyn ClientHost, event: &mut ItemTooltipEvent<'_>) {
+        self.tutorial.tooltip(host, event);
+    }
+
+    fn screen_mouse_dragged_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseDraggedPreEvent<'_>) -> Flow {
+        self.tutorial.mouse_dragged(host, event.delta)
     }
 
     /// Un clic dans l'écran du smartphone qui n'a rien déplacé : la case de dépôt, ou maj + clic
@@ -164,7 +185,10 @@ impl Hooks for Nexus {
     }
 
     /// La molette fait défiler la grille du terminal.
-    fn screen_mouse_scrolled_pre(&self, _: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
+    fn screen_mouse_scrolled_pre(&self, host: &dyn ClientHost, event: &mut ScreenMouseScrolledPreEvent<'_>) -> Flow {
+        if let Flow::Cancel = self.tutorial.mouse_scrolled(host, event.scroll[1]) {
+            return Flow::Cancel;
+        }
         if !is_terminal(event.screen) || event.scroll[1] == 0.0 {
             return Flow::Continue;
         }
@@ -183,7 +207,10 @@ impl Hooks for Nexus {
 
     /// Quand la recherche a le focus, aucune touche ne ferme l'écran ni ne déplace d'objet :
     /// Retour arrière efface, Échap et Entrée rendent la main.
-    fn screen_key_pressed_pre(&self, _: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+    fn screen_key_pressed_pre(&self, host: &dyn ClientHost, event: &mut ScreenKeyPressedPreEvent<'_>) -> Flow {
+        if let Flow::Cancel = self.tutorial.key_pressed(host, event.key) {
+            return Flow::Cancel;
+        }
         if !is_terminal(event.screen) || !self.terminal.focused() {
             return Flow::Continue;
         }
