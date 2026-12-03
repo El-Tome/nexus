@@ -506,6 +506,10 @@ enum PhoneInput {
 #[derive(Clone)]
 struct Phone {
     dimension: &'static str,
+    /// Le réseau auquel le smartphone est lié.
+    home: NetworkId,
+    /// Le réseau dont les bornes le servent : le sien, ou dans une autre dimension un réseau
+    /// relié au sien par satellite.
     network: NetworkId,
     hand: Hand,
     access_point: Pos,
@@ -1135,11 +1139,16 @@ impl World {
         }
         let end_a = SatelliteEnd { network: here, dimension: other.to_owned(), remote: there };
         let end_b = SatelliteEnd { network: there, dimension: dimension.to_owned(), remote: here };
-        if a.satellites.contains(&end_a) {
+        if a.satellites.contains(&end_a) && b.satellites.contains(&end_b) {
             return Err("Ces deux réseaux sont déjà reliés.".to_owned());
         }
-        a.satellites.push(end_a);
-        b.satellites.push(end_b);
+        // Un bout resté d'une liaison coupée pendant que l'autre niveau dormait n'est pas doublé.
+        if !a.satellites.contains(&end_a) {
+            a.satellites.push(end_a);
+        }
+        if !b.satellites.contains(&end_b) {
+            b.satellites.push(end_b);
+        }
         a.dirty = true;
         b.dirty = true;
         Ok(())
@@ -1185,9 +1194,18 @@ impl World {
     /// un niveau pas chargé ne montre rien, et ses antennes ne consomment pas.
     fn sync_satellites(&self, dimension: &'static str) {
         let mut levels = self.levels.lock().expect("niveaux");
-        let Some(ends) = levels.get(dimension).map(|level| level.satellites.clone()) else { return };
+        let Some(mut ends) = levels.get(dimension).map(|level| level.satellites.clone()) else { return };
         if ends.is_empty() {
             return;
+        }
+        // Chaque liaison une seule fois : un doublon compterait deux fois le stock d'en face.
+        ends.sort_by(|a, b| (a.network, &a.dimension, a.remote).cmp(&(b.network, &b.dimension, b.remote)));
+        ends.dedup();
+        if let Some(level) = levels.get_mut(dimension)
+            && level.satellites.len() != ends.len()
+        {
+            level.satellites = ends.clone();
+            level.dirty = true;
         }
         let mut views: HashMap<NetworkId, BTreeMap<ResourceKey, u128>> = HashMap::new();
         let mut linked: HashMap<NetworkId, bool> = HashMap::new();
@@ -1312,12 +1330,12 @@ impl World {
         if data.battery == 0 {
             return refuse(host, "Batterie vide : rechargez-le sur un PC du réseau.");
         }
-        if data.dimension != dimension {
-            return refuse(host, "Hors de portée : son réseau est dans une autre dimension.");
-        }
+        let home = NetworkId(data.network);
+        let Some(network) = self.phone_network_here(&data.dimension, home, dimension) else {
+            return refuse(host, "Hors de portée : son réseau est dans une autre dimension, sans liaison satellite ici.");
+        };
         let Some(at) = player_ref.entity().position(host) else { return };
         let pos = Pos::new(at[0].floor() as i32, at[1].floor() as i32, at[2].floor() as i32);
-        let network = NetworkId(data.network);
         let access_point = self
             .with_level(dimension, |level| {
                 let id = level.engine.access_point_for(network, pos)?;
@@ -1345,7 +1363,7 @@ impl World {
             }
         });
         programs::send(host, player, &programs::Draft::default(), programs::Notice::None);
-        let phone = Phone { dimension, network, hand, access_point, battery: data.battery };
+        let phone = Phone { dimension, home, network, hand, access_point, battery: data.battery };
         self.phones.lock().expect("smartphones").insert(player, phone);
     }
 
@@ -1385,6 +1403,19 @@ impl World {
             return (None, percent);
         }
         (phone::with_data(stack.clone(), &data), percent)
+    }
+
+    /// Le réseau dont les bornes servent ici un smartphone lié au réseau `home` de la dimension
+    /// `home_dimension` : le sien dans sa dimension ; ailleurs, un réseau d'ici relié au sien par
+    /// une liaison satellite (son terminal voit alors le stock du sien).
+    fn phone_network_here(&self, home_dimension: &str, home: NetworkId, here: &str) -> Option<NetworkId> {
+        if home_dimension == here {
+            return Some(home);
+        }
+        self.with_level(here, |level| {
+            level.satellites.iter().find(|end| end.dimension == home_dimension && end.remote == home).map(|end| end.network)
+        })
+        .flatten()
     }
 
     /// Une action reçue d'un smartphone : elle attend le tick du niveau de son joueur.
@@ -1447,7 +1478,7 @@ impl World {
         let place = ItemPlace::PlayerHand { player, hand: phone.hand };
         let held = place.stack(host).filter(|stack| phone::is_phone(host_ref(host), stack));
         let Some(held) = held else { return Some("Smartphone rangé : terminal fermé.") };
-        let Some(mut data) = phone::data(&held).filter(|data| data.network == phone.network.0) else {
+        let Some(mut data) = phone::data(&held).filter(|data| data.network == phone.home.0) else {
             return Some("Smartphone rangé : terminal fermé.");
         };
         data.battery = phone.battery.min(data.battery).saturating_sub(phone::DRAIN_PER_SECOND);

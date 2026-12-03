@@ -327,7 +327,7 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
   - Hors de portée, objet rangé ou batterie vide : le terminal se ferme, avec un message.
   - Son menu n'a pas de bloc, donc la souris n'y porte pas de pile. Ce qu'on prend dans le stock va droit dans l'inventaire. Un clic sur une pile de l'inventaire la range dans le réseau.
   - La recharge se paie : sur le PC, la batterie prend ce qui lui manque sur la réserve du réseau ; un **chargeur** (un bloc à une case, sur le réseau) recharge le smartphone qu'on y pose, jusqu'à 10 000 FE par seconde.
-  - Pas encore codé : le smartphone entre dimensions (antenne satellite).
+  - Dans une autre dimension, le smartphone passe par une borne d'un réseau relié au sien par satellite : son terminal y voit et prend le stock de son réseau par la liaison.
 
 ## 11. Longue distance et partage entre amis
 

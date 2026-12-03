@@ -79,4 +79,3 @@ Les 8 recettes `crafting_transmute` sont les améliorations de supports : avec u
 
 - Les textures sont provisoires (des textures vanilla).
 - Le partage entre amis se règle par commandes, sans écran ; les liens entre dimensions attendent l'antenne satellite.
-- Le smartphone ne travaille pas entre dimensions : il lui faut une borne du réseau dans sa dimension.
