@@ -364,11 +364,16 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
 - **Cœurs** : `/nexus share cores <appareil> <nombre>` prête les premiers cœurs des serveurs de calcul.
 - **Ports** (codé au jalon 4) : un port de sortie de l'ami sort aussi ce qu'on lui partage, quand son réseau n'en a pas ; son port d'entrée range chez nous ce qu'on ouvre en écriture, quand son réseau est plein, sous le plafond. Le journal le note.
 - **Propriété** : le premier joueur qui règle le partage d'un réseau en devient le propriétaire ; ensuite, lui seul (ou un opérateur) en règle le partage. `list` le nomme ; lire ne demande rien.
+- **Écran** (codé au jalon 4) : l'onglet « Partage entre amis » du terminal (PC et smartphone) fait la même chose que les commandes, sauf le prêt de machines.
+  - En haut : le propriétaire ; « Inviter » affiche le code ; « Rejoindre » prend le code tapé dans le champ de recherche ; « Couper ». Le message de la dernière action suit, entier au survol.
+  - Les cœurs prêtés, avec « − » et « + ».
+  - Les objets partagés, sur une ligne. Un clic sur « + » partage, en lecture seule, l'objet porté par la souris (avec le smartphone : celui de l'autre main). Sur un objet : clic, lecture ou écriture ; clic droit, le plafond suivant (aucun, 64, 512, 4 096) ; Maj + clic, le retirer.
+  - Dessous : chaque ami, ce qu'il partage, ses deux derniers mouvements ; puis les liaisons satellite.
 - Ce qu'un réseau partage vaut pour tous ses amis. `cut` coupe les liens : les lots déjà partis finissent, puis le lien disparaît. `list` montre les liens et la fin du journal (256 lignes gardées).
 - Pas encore codé :
-  - l'écran du serveur réseau (tout passe par commandes) ;
-  - la fibre exigée entre les deux réseaux ;
-  - les liens entre dimensions (antenne satellite, jalon 4).
+  - le prêt de machines à l'écran (`/nexus share machine` sur la machine) ;
+  - la fibre exigée entre les deux réseaux.
+- Entre dimensions, `join` crée une liaison satellite (spec 11.1) plutôt qu'un lien d'amis.
 
 ## 12. Options désactivées par défaut
 

@@ -6,12 +6,13 @@
 use std::collections::{HashMap, HashSet};
 
 use mod_api::{ServerHost, Tag};
-use nexus_engine::{DeviceId, Engine, OrderId, PlanId, PlanOutcome, PlanStatus, Pos, ResourceKey, StockCursor};
+use nexus_engine::{DeviceId, Engine, NetworkId, OrderId, PlanId, PlanOutcome, PlanStatus, Pos, ResourceKey, StockCursor};
 
 use crate::crafting::{self, line_kind, plan_state};
 use crate::items::ItemTable;
 use crate::log;
-use crate::net::{self, CraftUpdate, OrderLine, StatusUpdate, TerminalUpdate, MAX_ENTRIES};
+use crate::net::{self, CraftUpdate, OrderLine, ShareUpdate, StatusUpdate, TerminalUpdate, MAX_ENTRIES};
+use crate::world::SatelliteEnd;
 use crate::terminal::Action;
 
 /// Les écarts partent tous les tant de ticks (5 fois par seconde).
@@ -38,6 +39,11 @@ struct Session {
     craft_state: u8,
     /// Le dernier onglet état envoyé.
     status: Option<StatusUpdate>,
+    /// L'onglet partage : le message de la dernière action, le dernier code d'invitation, et
+    /// le dernier onglet envoyé (`None` : à renvoyer tout de suite).
+    share_message: String,
+    share_code: u32,
+    share: Option<ShareUpdate>,
 }
 
 #[derive(Default)]
@@ -62,8 +68,20 @@ impl Sessions {
             amount: 1,
             craft_state: plan_state::NONE,
             status: None,
+            share_message: String::new(),
+            share_code: 0,
+            share: None,
         });
         old
+    }
+
+    /// Le résultat d'une action de l'onglet partage : l'onglet repart au prochain envoi.
+    pub fn share_notice(&mut self, player: u128, message: String, code: u32) {
+        if let Some(session) = self.list.iter_mut().find(|session| session.player == player) {
+            session.share_message = message;
+            session.share_code = code;
+            session.share = None;
+        }
     }
 
     /// Le terminal de ce joueur passe par une autre machine (la borne Wi-Fi la plus proche d'un
@@ -140,7 +158,14 @@ impl Sessions {
 
     /// Après le tick du moteur : envoie à chaque joueur ce qui a changé, et oublie le journal
     /// que plus personne ne lit.
-    pub fn sync(&mut self, host: &mut dyn ServerHost, engine: &mut Engine, items: &ItemTable) {
+    pub fn sync(
+        &mut self,
+        host: &mut dyn ServerHost,
+        engine: &mut Engine,
+        items: &ItemTable,
+        owners: &HashMap<NetworkId, u128>,
+        satellites: &[SatelliteEnd],
+    ) {
         if self.list.is_empty() {
             engine.trim_stock_journal(None);
             return;
@@ -173,6 +198,9 @@ impl Sessions {
             if engine.ticks().is_multiple_of(20) {
                 session.send_status(host, engine, items, device);
             }
+            if session.share.is_none() || engine.ticks().is_multiple_of(20) {
+                session.send_share(host, engine, items, owners, satellites, device);
+            }
             true
         });
         for plan in gone {
@@ -183,7 +211,7 @@ impl Sessions {
     }
 }
 
-fn network_bytes(items: &ItemTable, key: ResourceKey) -> Option<Vec<u8>> {
+pub(crate) fn network_bytes(items: &ItemTable, key: ResourceKey) -> Option<Vec<u8>> {
     items.identity(key).and_then(|nbt| Tag::Compound(nbt.clone()).to_network_bytes().ok())
 }
 
@@ -218,6 +246,29 @@ impl Session {
         let (Some(channel), Some(player)) = (net::craft(), host.player(self.player)) else { return };
         if let Err(error) = channel.send(host, player, &update) {
             log::warn(format!("envoi du plan refusé : {error:?}"));
+        }
+    }
+
+    /// L'onglet partage, s'il a changé.
+    fn send_share(
+        &mut self,
+        host: &mut dyn ServerHost,
+        engine: &Engine,
+        items: &ItemTable,
+        owners: &HashMap<NetworkId, u128>,
+        satellites: &[SatelliteEnd],
+        device: DeviceId,
+    ) {
+        let mut update = crate::sharing::share_update(crate::world::host_ref(host), engine, items, owners, satellites, device);
+        update.message = self.share_message.clone();
+        update.code = self.share_code;
+        if self.share.as_ref() == Some(&update) {
+            return;
+        }
+        let (Some(channel), Some(player)) = (net::share(), host.player(self.player)) else { return };
+        match channel.send(host, player, &update) {
+            Ok(_) => self.share = Some(update),
+            Err(error) => log::warn(format!("envoi du partage refusé : {error:?}")),
         }
     }
 

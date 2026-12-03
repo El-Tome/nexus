@@ -193,6 +193,29 @@ impl Layout {
         [x + w - 28.0, y + 3.0, 12.0, 12.0]
     }
 
+    // --- Onglet partage : propriétaire, trois boutons, message, cœurs, objets partagés, liens.
+
+    /// Inviter, rejoindre (le code tapé dans la recherche), couper.
+    fn share_button(&self, index: usize) -> [f32; 4] {
+        let width = (self.columns as f32 * CELL - 4.0) / 3.0;
+        [GRID_X + index as f32 * (width + 2.0), GRID_Y + 11.0, width, 12.0]
+    }
+
+    /// Les cœurs prêtés : moins, puis plus.
+    fn cores_button(&self, plus: bool) -> [f32; 4] {
+        let right = GRID_X + self.columns as f32 * CELL;
+        [if plus { right - 12.0 } else { right - 26.0 }, GRID_Y + 37.0, 12.0, 11.0]
+    }
+
+    /// Les objets partagés, sur une ligne, puis la case « + ».
+    fn share_cell(&self, index: usize) -> [f32; 2] {
+        [GRID_X + index as f32 * CELL, GRID_Y + 49.0]
+    }
+
+    fn share_cells(&self) -> usize {
+        self.columns as usize
+    }
+
     fn tab_button(&self, index: usize) -> [f32; 4] {
         [GRID_X + index as f32 * (TAB + 2.0), 1.0, TAB, TAB]
     }
@@ -247,6 +270,25 @@ impl Layout {
                 inside([GRID_X, GRID_Y + 54.0 + line as f32 * 10.0, self.columns as f32 * CELL, 10.0])
             }) {
                 Hit::PlanLine(line)
+            } else {
+                Hit::Nothing
+            };
+        }
+        if tab == Tab::Share {
+            let cell = |[x, y]: [f32; 2]| [x, y, CELL, CELL];
+            return if let Some(index) = (0..3).find(|&index| inside(self.share_button(index))) {
+                Hit::ShareButton(index as u8)
+            } else if inside(self.cores_button(false)) {
+                Hit::Cores(-1)
+            } else if inside(self.cores_button(true)) {
+                Hit::Cores(1)
+            } else if let Some(index) = (0..self.share_cells()).find(|&index| inside(cell(self.share_cell(index)))) {
+                Hit::ShareItem(index)
+            } else if inside([GRID_X, GRID_Y + 25.0, self.columns as f32 * CELL, 10.0]) {
+                Hit::ShareMessage
+            } else if inside(self.search()) {
+                // Le code d'invitation se tape dans le champ de recherche.
+                Hit::Search
             } else {
                 Hit::Nothing
             };
@@ -328,6 +370,14 @@ pub enum Hit {
     CancelOrder(usize),
     /// Le bouton « continuer » d'une commande bloquée par la malchance.
     ContinueOrder(usize),
+    /// Onglet partage : inviter (0), rejoindre (1), couper (2).
+    ShareButton(u8),
+    /// Une case d'objet partagé (ou la case « + » qui suit).
+    ShareItem(usize),
+    /// Un cœur prêté de moins (-1) ou de plus (+1).
+    Cores(i32),
+    /// Le message de la dernière action (son texte entier au survol).
+    ShareMessage,
     Nothing,
 }
 
@@ -363,6 +413,8 @@ pub enum Action {
     NextChance,
     /// Le facteur d'essais max suivant (clic droit sur la chance).
     NextMaxTries,
+    /// Onglet partage : une opération (voir [`share_op`]) et son argument (23 bits).
+    Share(u32, u32),
     /// Continuer une commande bloquée par la malchance.
     ContinueOrder(u32),
 }
@@ -389,6 +441,12 @@ impl Action {
             Action::NextChance => (12, 0),
             Action::ContinueOrder(order) => (13, order),
             Action::NextMaxTries => (14, 0),
+            Action::Share(op, arg) => {
+                if op > 15 || arg >= 1 << 23 {
+                    return None;
+                }
+                (15, (op << 23) | arg)
+            }
         };
         (key <= KEY_MASK).then_some(((kind << KEY_BITS) | key) as i32)
     }
@@ -414,6 +472,7 @@ impl Action {
             12 => Some(Action::NextChance),
             13 => Some(Action::ContinueOrder(key)),
             14 => Some(Action::NextMaxTries),
+            15 => Some(Action::Share(key >> 23, key & ((1 << 23) - 1))),
             _ => None,
         }
     }
@@ -471,6 +530,13 @@ pub struct Labels {
     pub heat: String,
     /// Le texte de chaque commande de l'onglet état, déjà traduit.
     pub orders: Vec<String>,
+    /// Onglet partage : le propriétaire, les trois boutons, le message, « Je partage », les
+    /// cœurs prêtés.
+    pub share_owner: String,
+    pub share_buttons: [String; 3],
+    pub share_message: String,
+    pub share_title: String,
+    pub share_cores: String,
 }
 
 /// Ce que l'écran montre : l'onglet ouvert, et pour le stock la recherche, le tri, les cases
@@ -490,6 +556,7 @@ pub struct View<'a> {
     pub filter: Filter,
     pub craft: &'a CraftView,
     pub status: &'a StatusView,
+    pub share: &'a crate::terminal_client::ShareView,
 }
 
 /// Le texte coupé avec « … » pour tenir dans `width`.
@@ -529,6 +596,71 @@ pub fn draw(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: 
         Tab::Craft => draw_craft(layout, draw, origin, view),
         Tab::Programs => draw_programs(layout, draw, origin, view),
         Tab::Status => draw_status(layout, draw, origin, view),
+        Tab::Share => draw_share(layout, draw, origin, view),
+    }
+}
+
+/// Les opérations de l'onglet partage, dans [`Action::Share`].
+pub mod share_op {
+    pub const INVITE: u32 = 0;
+    pub const JOIN: u32 = 1;
+    pub const CUT: u32 = 2;
+    /// Partager l'objet porté par la souris.
+    pub const ADD: u32 = 3;
+    pub const TOGGLE_WRITE: u32 = 4;
+    pub const NEXT_CAP: u32 = 5;
+    pub const REMOVE: u32 = 6;
+    pub const CORES_UP: u32 = 7;
+    pub const CORES_DOWN: u32 = 8;
+}
+
+fn draw_share(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
+    let at = |x: f32, y: f32| [origin[0] + x, origin[1] + y];
+    let width = layout.columns as f32 * CELL;
+    // Le champ du code d'invitation : celui de la recherche.
+    draw_search(layout, draw, origin, view);
+    let owner = fit(draw, &view.labels.share_owner, width);
+    draw.text(&owner, at(GRID_X, GRID_Y), LABEL, false);
+    for (index, label) in view.labels.share_buttons.iter().enumerate() {
+        button(draw, offset(origin, layout.share_button(index)), label, false);
+    }
+    let message = fit(draw, &view.labels.share_message, width);
+    draw.text(&message, at(GRID_X, GRID_Y + 26.0), 0xFF00_5F00, false);
+    draw.text(&view.labels.share_title, at(GRID_X, GRID_Y + 39.0), LABEL, false);
+    let cores = view.labels.share_cores.clone();
+    let [cx, ..] = layout.cores_button(false);
+    draw.text(&cores, [origin[0] + cx - 4.0 - draw.text_width(&cores), origin[1] + GRID_Y + 39.0], LABEL, false);
+    button(draw, offset(origin, layout.cores_button(false)), "-", false);
+    button(draw, offset(origin, layout.cores_button(true)), "+", false);
+    for index in 0..layout.share_cells() {
+        let [x, y] = layout.share_cell(index);
+        let cell = [origin[0] + x, origin[1] + y];
+        slot_frame(draw, cell);
+        match view.share.items.get(index) {
+            Some((stack, write, cap)) => {
+                draw.gui_draw_item_with(stack, [cell[0] + 1.0, cell[1] + 1.0], Some(""));
+                // L : lecture seule, É : écriture ; un point s'il y a un plafond.
+                let mark = if *write { "É" } else { "L" };
+                draw.fill([cell[0] + 1.0, cell[1] + 1.0, 7.0, 9.0], 0xC000_0000);
+                draw.text(mark, [cell[0] + 2.0, cell[1] + 2.0], if *write { 0xFFFF_B040 } else { 0xFF80_FF80 }, false);
+                if *cap > 0 {
+                    draw.fill([cell[0] + CELL - 5.0, cell[1] + 2.0, 3.0, 3.0], 0xFF55_AAFF);
+                }
+            }
+            None if index == view.share.items.len() => {
+                draw.text("+", [cell[0] + 6.0, cell[1] + 5.0], LABEL, false);
+            }
+            None => {}
+        }
+    }
+    let mut y = GRID_Y + 70.0;
+    for line in &view.share.links {
+        if y + 9.0 > GRID_Y + layout.rows as f32 * CELL {
+            break;
+        }
+        let text = fit(draw, line, width);
+        draw.text(&text, at(GRID_X, y), LABEL, false);
+        y += 10.0;
     }
 }
 
@@ -635,6 +767,12 @@ fn draw_programs(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], v
 }
 
 fn draw_stock(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
+    draw_search(layout, draw, origin, view);
+    draw_grid(layout, draw, origin, view);
+}
+
+/// Le champ de recherche (aussi celui du code d'invitation de l'onglet partage).
+fn draw_search(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
     let [x, y, w, h] = offset(origin, layout.search());
     let border = if view.focused { 0xFFFF_FFFF } else { 0xFFA0_A0A0 };
     draw.fill([x - 1.0, y - 1.0, w + 2.0, h + 2.0], border);
@@ -650,7 +788,10 @@ fn draw_stock(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view
         }
         draw.text(&shown, [x + 2.0, y + 2.0], 0xFFFF_FFFF, false);
     }
+}
 
+/// Le tri, le filtre et la grille du stock.
+fn draw_grid(layout: Layout, draw: &mut dyn DrawContext, origin: [f32; 2], view: &View<'_>) {
     let [x, y, w, h] = offset(origin, layout.sort_button());
     draw.fill([x, y, w, h], 0xFF37_3737);
     draw.fill([x + 1.0, y + 1.0, w - 2.0, h - 2.0], 0xFFC6_C6C6);
@@ -706,6 +847,8 @@ mod tests {
             Action::NextChance,
             Action::ContinueOrder(biggest),
             Action::NextMaxTries,
+            Action::Share(share_op::CORES_DOWN, 0),
+            Action::Share(share_op::JOIN, 999_999),
         ];
         for action in actions {
             let id = action.id().expect("dans les bornes");

@@ -17,6 +17,7 @@ pub fn draw(client: &TerminalClient, host: &dyn ClientHost, draw: &mut dyn DrawC
     let draft = client.draft();
     let craft = client.craft();
     let status = client.status();
+    let share = client.share();
     let tr = |key: &str, fallback: &str| host.translate(key).unwrap_or_else(|| fallback.to_owned());
     let notice = programs::Notice::text(draft.notice).map(|(key, fallback)| tr(key, fallback)).unwrap_or_default();
     let kinds = [tr("nexus.craft.from_stock", "stock"), tr("nexus.craft.made", "fabriqué"), tr("nexus.craft.lacking", "manque")];
@@ -60,9 +61,32 @@ pub fn draw(client: &TerminalClient, host: &dyn ClientHost, draw: &mut dyn DrawC
             format!("{} : {}", tr("nexus.status.racks", "Baies"), temperatures.join(", "))
         },
         orders,
+        share_owner: if share.owner.is_empty() {
+            tr("nexus.share.no_owner", "Sans propriétaire : le premier qui règle le partage le devient")
+        } else {
+            format!("{} : {}", tr("nexus.share.owner", "Propriétaire"), share.owner)
+        },
+        share_buttons: [
+            tr("nexus.share.invite", "Inviter"),
+            tr("nexus.share.join", "Rejoindre"),
+            tr("nexus.share.cut", "Couper"),
+        ],
+        share_message: if share.code > 0 {
+            format!("{} : {} (5 min)", tr("nexus.share.code", "Code"), share.code)
+        } else {
+            share.message.clone()
+        },
+        share_title: tr("nexus.share.title", "Je partage :"),
+        share_cores: format!("{} : {}", tr("nexus.share.cores", "Cœurs"), share.cores),
     };
     let icon = |id: &str| mod_api::Identifier::parse(id).ok().and_then(|id| host.item_key(&id)).and_then(|key| ItemStack::new(key, 1));
-    let tab_icons = [icon("minecraft:chest"), icon("minecraft:crafting_table"), icon("nexus:usb_key"), icon("minecraft:comparator")];
+    let tab_icons = [
+        icon("minecraft:chest"),
+        icon("minecraft:crafting_table"),
+        icon("nexus:usb_key"),
+        icon("minecraft:comparator"),
+        icon("nexus:network_server"),
+    ];
     let view = View {
         tab: client.tab(),
         tab_icons: &tab_icons,
@@ -77,6 +101,7 @@ pub fn draw(client: &TerminalClient, host: &dyn ClientHost, draw: &mut dyn DrawC
         filter: client.filter(),
         craft: &craft,
         status: &status,
+        share: &share,
     };
     terminal::draw(layout, draw, origin, &view);
 }
@@ -90,7 +115,7 @@ pub fn click(client: &TerminalClient, host: &dyn ClientHost, at: [f32; 2], right
     let hit = layout.hit(at, client.tab());
     client.focus(hit == Hit::Search);
     match hit {
-        Hit::Search | Hit::Nothing | Hit::PlanLine(_) | Hit::Order(_) => None,
+        Hit::Search | Hit::Nothing | Hit::PlanLine(_) | Hit::Order(_) | Hit::ShareMessage => None,
         // Les résultats ne se règlent qu'en mode machine ; un clic droit ajoute 16.
         Hit::Result(index) if client.draft().processing => Action::DraftCell(9 + index + if right { 16 } else { 0 }).id(),
         Hit::Result(_) => None,
@@ -127,6 +152,32 @@ pub fn click(client: &TerminalClient, host: &dyn ClientHost, at: [f32; 2], right
         Hit::CancelOrder(index) => {
             let order = client.status().orders.get(index).map(|(id, ..)| *id)?;
             Action::CancelOrder(u32::try_from(order).ok()?).id()
+        }
+        Hit::ShareButton(0) => Action::Share(terminal::share_op::INVITE, 0).id(),
+        Hit::ShareButton(1) => {
+            // Le code se tape dans le champ de recherche.
+            let digits: String = client.search().0.chars().filter(char::is_ascii_digit).collect();
+            let code = digits.parse::<u32>().ok().filter(|&code| code < 1 << 23)?;
+            Action::Share(terminal::share_op::JOIN, code).id()
+        }
+        Hit::ShareButton(_) => Action::Share(terminal::share_op::CUT, 0).id(),
+        Hit::Cores(delta) => {
+            let op = if delta > 0 { terminal::share_op::CORES_UP } else { terminal::share_op::CORES_DOWN };
+            Action::Share(op, 0).id()
+        }
+        Hit::ShareItem(index) => {
+            let shared = client.share().items.len();
+            let index = u32::try_from(index).ok()?;
+            if index as usize >= shared {
+                // La case « + » : l'objet porté par la souris.
+                Action::Share(terminal::share_op::ADD, 0).id()
+            } else if host.modifiers().shift() {
+                Action::Share(terminal::share_op::REMOVE, index).id()
+            } else if right {
+                Action::Share(terminal::share_op::NEXT_CAP, index).id()
+            } else {
+                Action::Share(terminal::share_op::TOGGLE_WRITE, index).id()
+            }
         }
         Hit::Sort => {
             client.next_sort();
@@ -181,7 +232,45 @@ pub fn tooltip(client: &TerminalClient, host: &dyn ClientHost, at: [f32; 2], lin
             terminal_client::Tab::Craft => tr("nexus.terminal.tab.craft", "Craft"),
             terminal_client::Tab::Programs => tr("nexus.terminal.tab.programs", "Programmes"),
             terminal_client::Tab::Status => tr("nexus.terminal.tab.status", "État"),
+            terminal_client::Tab::Share => tr("nexus.terminal.tab.share", "Partage entre amis"),
         }),
+        Hit::ShareButton(0) => lines.push(tr("nexus.share.invite_help", "Donne un code à transmettre à un ami (5 minutes)")),
+        Hit::ShareButton(1) => lines.push(tr("nexus.share.join_help", "Tapez le code de l'ami dans le champ en haut, puis cliquez")),
+        Hit::ShareButton(_) => lines.push(tr("nexus.share.cut_help", "Coupe tous les liens : les lots partis finissent")),
+        Hit::Cores(_) => lines.push(tr("nexus.share.cores_help", "Les cœurs de calcul prêtés à chaque ami")),
+        Hit::ShareMessage => {
+            // Le message entier, coupé en lignes d'une cinquantaine de caractères.
+            let mut line = String::new();
+            for word in client.share().message.split(' ') {
+                if !line.is_empty() && line.chars().count() + word.chars().count() > 50 {
+                    lines.push(std::mem::take(&mut line));
+                }
+                if !line.is_empty() {
+                    line.push(' ');
+                }
+                line.push_str(word);
+            }
+            if !line.is_empty() {
+                lines.push(line);
+            }
+        }
+        Hit::ShareItem(index) => match client.share().items.get(index) {
+            Some((stack, write, cap)) => {
+                lines.push(host.hover_name(stack));
+                lines.push(if *write {
+                    tr("nexus.share.write", "Lecture et écriture : l'ami y range aussi")
+                } else {
+                    tr("nexus.share.read", "Lecture seule : l'ami le voit et le prend")
+                });
+                lines.push(if *cap > 0 {
+                    format!("{} : {cap}", tr("nexus.share.cap", "Plafond"))
+                } else {
+                    tr("nexus.share.no_cap", "Sans plafond")
+                });
+                lines.push(tr("nexus.share.item_help", "Clic : lecture/écriture ; droit : plafond ; maj : retirer"));
+            }
+            None => lines.push(tr("nexus.share.add_help", "Clic avec un objet : le partager (lecture seule)")),
+        },
         Hit::Filter => lines.push(match client.filter() {
             terminal_client::Filter::All => tr("nexus.terminal.filter.all", "Tout : en stock et fabricable"),
             terminal_client::Filter::InStock => tr("nexus.terminal.filter.stock", "En stock"),

@@ -625,7 +625,7 @@ impl World {
             level.dirty = true;
         }
         level.indicators.sync(host, &mut level.engine);
-        level.sessions.sync(host, &mut level.engine, &level.items);
+        level.sessions.sync(host, &mut level.engine, &level.items, &level.owners, &level.satellites);
         if level.dirty {
             level.save(host);
         }
@@ -1708,6 +1708,15 @@ impl World {
             self.program_action(host, player, action, carried.as_ref());
             return;
         }
+        // L'onglet partage (spec 11.2) : les commandes `/nexus share`, à la souris. La pile
+        // portée reste sur la souris.
+        if let Action::Share(op, arg) = action {
+            let dimension = host.dimension();
+            let at = Pos::new(pos[0], pos[1], pos[2]);
+            let (message, code) = crate::sharing::screen_action(self, host, player, dimension, at, op, arg, carried.as_ref());
+            self.with_level(dimension, |level| level.sessions.share_notice(player, message, code));
+            return;
+        }
         if matches!(action, Action::Select(_) | Action::Compute(_) | Action::Launch | Action::CancelOrder(_) | Action::ContinueOrder(_)) {
             self.with_level(host.dimension(), |level| {
                 level.sessions.craft_action(host, &mut level.engine, &level.items, player, action);
@@ -1733,7 +1742,8 @@ impl World {
             | Action::Compute(_)
             | Action::Launch
             | Action::CancelOrder(_)
-            | Action::ContinueOrder(_) => return,
+            | Action::ContinueOrder(_)
+            | Action::Share(..) => return,
             Action::TakeStack(key) | Action::TakeToInventory(key) => (ResourceKey(key), false),
             Action::TakeHalf(key) => (ResourceKey(key), true),
         };

@@ -17,6 +17,7 @@ use mod_api::ServerHost;
 use nexus_engine::{DeviceKind, Engine, ItemShare, LinkError, LinkId, NetworkId, Pos, ResourceKey, ShareEvent, Shares};
 
 use crate::items::ItemTable;
+use crate::net::{ShareLine, ShareUpdate};
 use crate::world::World;
 
 /// Une invitation vaut 5 minutes.
@@ -138,6 +139,16 @@ fn update_shares(engine: &mut Engine, network: NetworkId, change: impl Fn(&mut S
 }
 
 pub fn invite(world: &World, dimension: &str, pos: Pos) -> String {
+    match invite_code(world, dimension, pos) {
+        Ok(code) => {
+            format!("Code d'invitation : {code} (valable 5 minutes). Votre ami tape /nexus share join <un appareil de son réseau> {code}.")
+        }
+        Err(message) => message,
+    }
+}
+
+/// Un code d'invitation pour le réseau en `pos`, ou pourquoi il n'y en a pas.
+fn invite_code(world: &World, dimension: &str, pos: Pos) -> Result<u32, String> {
     let network = world.with_level(dimension, |level| {
         let network = network_at(&level.engine, pos)?;
         let index_ok = level.engine.device_at(pos).and_then(|device| level.engine.network_has_network_server(device)).unwrap_or(false);
@@ -147,12 +158,9 @@ pub fn invite(world: &World, dimension: &str, pos: Pos) -> String {
         Ok(network)
     });
     match network {
-        Some(Ok(network)) => {
-            let code = world.invites.create(dimension, network);
-            format!("Code d'invitation : {code} (valable 5 minutes). Votre ami tape /nexus share join <un appareil de son réseau> {code}.")
-        }
-        Some(Err(message)) => message,
-        None => "Niveau pas encore chargé.".to_owned(),
+        Some(Ok(network)) => Ok(world.invites.create(dimension, network)),
+        Some(Err(message)) => Err(message),
+        None => Err("Niveau pas encore chargé.".to_owned()),
     }
 }
 
@@ -350,4 +358,137 @@ fn describe(shares: &Shares, items: &ItemTable) -> String {
         parts.push(format!("{} cœur(s)", shares.cores));
     }
     if parts.is_empty() { "rien".to_owned() } else { parts.join(", ") }
+}
+
+/// Ce que ce réseau partage avec ses amis : les réglages de son premier lien vivant (tous ses
+/// liens partagent la même chose, voir [`update_shares`]).
+fn my_shares(engine: &Engine, network: NetworkId) -> Option<Shares> {
+    live_links(engine, network).into_iter().find_map(|link| {
+        let link = engine.link(link)?;
+        let side = link.networks.iter().position(|&id| id == network)?;
+        Some(link.shares[side].clone())
+    })
+}
+
+/// L'onglet partage du réseau de `device`, sans le message ni le code (propres à chaque
+/// joueur) : le propriétaire, ce qu'il partage, ses amis et ses liaisons satellite.
+pub fn share_update(
+    host: &dyn mod_api::Host,
+    engine: &Engine,
+    items: &ItemTable,
+    owners: &HashMap<NetworkId, u128>,
+    satellites: &[crate::world::SatelliteEnd],
+    device: nexus_engine::DeviceId,
+) -> ShareUpdate {
+    let Some(network) = engine.network_id_of(device) else {
+        return ShareUpdate { links: vec!["Ce réseau n'a ni baie ni PC : il ne se partage pas.".to_owned()], ..ShareUpdate::default() };
+    };
+    let owner = owners
+        .get(&network)
+        .map(|&owner| host.player(owner).and_then(|player| player.name(host)).unwrap_or_else(|| format!("{owner:032x}")))
+        .unwrap_or_default();
+    let shares = my_shares(engine, network).unwrap_or_default();
+    let shared = shares
+        .items
+        .iter()
+        .filter_map(|share| {
+            let nbt = crate::sessions::network_bytes(items, share.key)?;
+            let cap = share.cap.map_or(0, |cap| u64::try_from(cap).unwrap_or(u64::MAX).max(1));
+            Some(ShareLine { nbt, write: share.write, cap })
+        })
+        .collect();
+    let mut links = Vec::new();
+    for id in engine.links_of(network) {
+        let Some(link) = engine.link(id) else { continue };
+        let friend = link.other(network).map_or(0, |id| id.0);
+        let Some(side) = link.networks.iter().position(|&id| id != network) else { continue };
+        let cut = if link.cut { " (coupé)" } else { "" };
+        links.push(format!("Ami n°{friend}{cut} : {}", describe(&link.shares[side], items)));
+        for entry in link.journal.iter().rev().take(2) {
+            let who = if entry.by == network { "vous" } else { "l'ami" };
+            let what = match entry.event {
+                ShareEvent::Took => "a pris",
+                ShareEvent::Stored => "a rangé",
+                ShareEvent::Crafted => "a fait fabriquer",
+            };
+            links.push(format!("  {who} {what} {} × {}", entry.amount, items.name(entry.key)));
+        }
+    }
+    for end in satellites.iter().filter(|end| end.network == network) {
+        links.push(format!("Satellite : réseau n°{} ({})", end.remote.0, end.dimension));
+    }
+    if links.is_empty() {
+        links.push("Aucun ami : « Inviter » donne un code à transmettre.".to_owned());
+    }
+    ShareUpdate { owner, items: shared, cores: shares.cores, links, ..ShareUpdate::default() }
+}
+
+/// Les plafonds proposés, au clic droit sur un objet partagé : aucun, puis une pile, 8 piles,
+/// 64 piles.
+const CAPS: [Option<u128>; 4] = [None, Some(64), Some(512), Some(4_096)];
+
+/// Une action de l'onglet partage du terminal (voir `terminal::share_op`). Renvoie le message
+/// pour le joueur, et le code d'invitation créé (0 sinon).
+#[allow(clippy::too_many_arguments)]
+pub fn screen_action(
+    world: &World,
+    host: &mut dyn ServerHost,
+    player: u128,
+    dimension: &str,
+    pos: Pos,
+    op: u32,
+    arg: u32,
+    carried: Option<&mod_api::ItemStack>,
+) -> (String, u32) {
+    use crate::terminal::share_op;
+    let player_ref = host.player(player);
+    // Le joueur qui en devient propriétaire le voit sur la ligne du propriétaire.
+    if let Err(refusal) = authorize(world, host, dimension, pos, player_ref) {
+        return (refusal, 0);
+    }
+    let shares = || world.with_level(dimension, |level| network_at(&level.engine, pos).ok().and_then(|network| my_shares(&level.engine, network))).flatten();
+    let nth = |index: u32| shares().and_then(|shares| shares.items.get(index as usize).copied());
+    match op {
+        share_op::INVITE => match invite_code(world, dimension, pos) {
+            Ok(code) => (String::new(), code),
+            Err(message) => (message, 0),
+        },
+        share_op::JOIN => (join(world, host, dimension, pos, i64::from(arg)), 0),
+        share_op::CUT => (cut(world, host, dimension, pos), 0),
+        share_op::ADD => {
+            // L'objet porté par la souris ; sinon (smartphone : la souris ne porte rien) celui
+            // de la main qui ne tient pas le smartphone.
+            let held = carried.cloned().or_else(|| {
+                [mod_api::Hand::Main, mod_api::Hand::Off].into_iter().find_map(|hand| {
+                    let stack = mod_api::ItemPlace::PlayerHand { player, hand }.stack(host)?;
+                    (!crate::phone::is_phone(&*host, &stack)).then_some(stack)
+                })
+            });
+            match held.and_then(|stack| world.item_key(host, dimension, &mod_api::ItemResource::of(&stack))) {
+                Some(key) => (share_item(world, dimension, pos, key, false, None), 0),
+                None => ("Prenez en main l'objet à partager, puis cliquez sur « + ».".to_owned(), 0),
+            }
+        }
+        share_op::TOGGLE_WRITE => match nth(arg) {
+            Some(share) => (share_item(world, dimension, pos, share.key, !share.write, share.cap), 0),
+            None => (String::new(), 0),
+        },
+        share_op::NEXT_CAP => match nth(arg) {
+            Some(share) => {
+                let next = CAPS.iter().position(|&cap| cap == share.cap).map_or(0, |index| (index + 1) % CAPS.len());
+                (share_item(world, dimension, pos, share.key, share.write, CAPS[next]), 0)
+            }
+            None => (String::new(), 0),
+        },
+        share_op::REMOVE => match nth(arg) {
+            Some(share) => (unshare_item(world, dimension, pos, share.key), 0),
+            None => (String::new(), 0),
+        },
+        share_op::CORES_UP | share_op::CORES_DOWN => {
+            let cores = i64::from(shares().map_or(0, |shares| shares.cores));
+            let cores = if op == share_op::CORES_UP { cores + 1 } else { (cores - 1).max(0) };
+            (lend_cores(world, dimension, pos, cores), 0)
+        }
+        _ => (String::new(), 0),
+    }
 }

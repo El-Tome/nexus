@@ -303,6 +303,71 @@ impl PayloadCodec for StatusUpdate {
     }
 }
 
+/// Un objet que le réseau partage, pour l'onglet partage.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShareLine {
+    pub nbt: Vec<u8>,
+    pub write: bool,
+    /// Le plafond, 0 sans plafond.
+    pub cap: u64,
+}
+
+/// L'onglet partage (spec 11.2) : le propriétaire, le dernier code d'invitation, le message de
+/// la dernière action, ce que le réseau partage, les cœurs prêtés, et ses liens déjà écrits.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShareUpdate {
+    pub owner: String,
+    pub code: u32,
+    pub message: String,
+    pub items: Vec<ShareLine>,
+    pub cores: u32,
+    pub links: Vec<String>,
+}
+
+/// Lignes de texte au plus dans un paquet de partage.
+const MAX_TEXT: usize = 64;
+
+impl PayloadCodec for ShareUpdate {
+    fn encode(&self, out: &mut PayloadWriter) {
+        out.string(&self.owner);
+        VarInt(self.code as i32).encode(out);
+        out.string(&self.message);
+        out.list(&self.items, MAX_CELLS, |out, line| {
+            out.bytes(&line.nbt, MAX_NBT);
+            out.bool(line.write);
+            VarLong(i64::try_from(line.cap).unwrap_or(i64::MAX)).encode(out);
+        });
+        VarInt(self.cores as i32).encode(out);
+        out.list(&self.links, MAX_TEXT, |out, line| out.string(line));
+    }
+
+    fn decode(input: &mut PayloadReader<'_>) -> Result<Self, PayloadDecodeError> {
+        let owner = input.string()?;
+        let code = VarInt::decode(input)?.0.max(0) as u32;
+        let message = input.string()?;
+        let items = input.list(MAX_CELLS, |input| {
+            let nbt = input.bytes(MAX_NBT)?.to_vec();
+            let write = input.bool()?;
+            let cap = VarLong::decode(input)?.0.max(0) as u64;
+            Ok(ShareLine { nbt, write, cap })
+        })?;
+        let cores = VarInt::decode(input)?.0.max(0) as u32;
+        let links = input.list(MAX_TEXT, |input| input.string())?;
+        Ok(ShareUpdate { owner, code, message, items, cores, links })
+    }
+
+    fn schema(_: &mut Vec<std::any::TypeId>) -> u64 {
+        payload_schema_leaf("nexus:share_update/1")
+    }
+}
+
+static SHARE: OnceLock<ToClient<ShareUpdate>> = OnceLock::new();
+
+/// Le canal de l'onglet partage, une fois enregistré.
+pub fn share() -> Option<&'static ToClient<ShareUpdate>> {
+    SHARE.get()
+}
+
 /// Une règle de planificateur, pour son écran.
 #[derive(Debug, Default)]
 pub struct RuleLine {
@@ -430,6 +495,14 @@ pub fn register(
         Ok(())
     });
     let _ = STATUS.set(token);
+    let share_client = client.clone();
+    let token = view.play_to_client_typed::<ShareUpdate>(PayloadId("nexus:share_update".into()), move |update, cx| {
+        if let Ok(host) = cx.client_host() {
+            share_client.apply_share(host, update);
+        }
+        Ok(())
+    });
+    let _ = SHARE.set(token);
     let draft_client = client.clone();
     let token = view.play_to_client_typed::<ProgramUpdate>(PayloadId("nexus:program_update".into()), move |update, cx| {
         if let Ok(host) = cx.client_host() {

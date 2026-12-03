@@ -144,13 +144,13 @@ Sa porte est franchie avec un mod compagnon de test (`src/testkit/`). Il joue l'
   - propriété des réseaux pour le partage ;
   - chaleur dans l'onglet État ;
   - textures générées pour tout le mod ;
+  - une face par ingrédient pour l'automate ;
+  - le port de sortie par mod ou par tag ;
+  - les ports sur les objets partagés ;
+  - l'onglet « Partage entre amis » du terminal ;
 - reste : la publication au registre, qui attend l'accord de l'auteur (nom et licence).
 
 Encore à faire, hors spec stricte :
-- une face par ingrédient pour l'automate ;
-- le port de sortie par mod ou par tag ;
-- un écran pour le partage (aujourd'hui des commandes) ;
-- les ports sur les objets partagés ;
 - l'autocraft à travers les dimensions.
 
 ## Jalon 0 (cahier des charges d'origine)

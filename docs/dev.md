@@ -265,4 +265,5 @@ Contenu : antenne satellite, `nexus-api` 1.0, guide pour les modpacks, publicati
    - une face par ingrédient pour l'automate (spec 7.5) : la face dans le programme ; l'automate reçoit une cible par face de sa machine (tests dans `tests/faces.rs`, et un four vanilla en jeu) ;
    - port de sortie par mod ou par tag (spec 9.1) : la couche de jeu tient les types qui répondent, le moteur les pousse après les exacts (test dans `tests/ports.rs`, et en jeu) ;
    - ports sur les objets partagés (spec 11.3) : un transfert choisit un support chez un ami quand le sien n'en a pas, dans les règles du partage ; fuzzing de partage avec des ports ;
+   - onglet « Partage entre amis » du terminal (spec 11.3) : les commandes `/nexus share` à la souris, testé en jeu (inviter, rejoindre, objet, plafond, écriture, cœurs, retrait ; compte exact en survie) ;
    - textures : `scripts/textures.py` génère 42 textures de blocs et 37 d'objets (châssis gris, voyants, une couleur par niveau), et fait pointer les modèles dessus. Plus aucune texture vanilla.

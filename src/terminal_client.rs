@@ -19,10 +19,12 @@ pub enum Tab {
     Programs,
     /// L'énergie du réseau et ses commandes en cours.
     Status,
+    /// Le partage entre amis (spec 11.2).
+    Share,
 }
 
 impl Tab {
-    pub const ALL: [Tab; 4] = [Tab::Stock, Tab::Craft, Tab::Programs, Tab::Status];
+    pub const ALL: [Tab; 5] = [Tab::Stock, Tab::Craft, Tab::Programs, Tab::Status, Tab::Share];
 }
 
 /// Ce que la grille du stock montre (spec 10, filtre « en stock » ou « fabricable »).
@@ -149,6 +151,19 @@ struct State {
     craftable: HashSet<u32>,
     pub craft: CraftView,
     pub status: StatusView,
+    pub share: ShareView,
+}
+
+/// L'onglet partage, tel que le serveur l'a envoyé.
+#[derive(Clone, Debug, Default)]
+pub struct ShareView {
+    pub owner: String,
+    pub code: u32,
+    pub message: String,
+    /// (objet, en écriture, plafond ou 0).
+    pub items: Vec<(ItemStack, bool, u64)>,
+    pub cores: u32,
+    pub links: Vec<String>,
 }
 
 /// Ce qu'une case de la grille montre.
@@ -232,6 +247,28 @@ impl TerminalClient {
 
     pub fn status(&self) -> StatusView {
         self.state().status.clone()
+    }
+
+    /// L'onglet partage, envoyé par le serveur.
+    pub fn apply_share(&self, host: &mut dyn ClientHost, update: crate::net::ShareUpdate) {
+        let host: &dyn ClientHost = host;
+        let items = update
+            .items
+            .iter()
+            .filter_map(|line| Some((decode_stack(host, &line.nbt)?, line.write, line.cap)))
+            .collect();
+        self.state().share = ShareView {
+            owner: update.owner,
+            code: update.code,
+            message: update.message,
+            items,
+            cores: update.cores,
+            links: update.links,
+        };
+    }
+
+    pub fn share(&self) -> ShareView {
+        self.state().share.clone()
     }
 
     /// Choisit l'objet à fabriquer (une case du stock) : l'onglet craft s'ouvre, quantité 1.
