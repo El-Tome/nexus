@@ -84,3 +84,73 @@ fn an_antenna_takes_a_fiber() {
     engine.tick(&mut Chests::default());
     assert_eq!(engine.topology().network_index(antenna), engine.topology().network_index(rack));
 }
+
+/// Le stock propre d'un réseau de l'autre dimension, comme la couche de jeu le donne au
+/// lancement : ses deux moteurs sont tenus à la fois.
+struct Far<'a> {
+    engine: &'a mut Engine,
+    network: nexus_engine::NetworkId,
+}
+
+impl nexus_engine::RemoteStock for Far<'_> {
+    fn available(&self, key: nexus_engine::ResourceKey) -> u128 {
+        self.engine.device_of_network(self.network).map_or(0, |device| self.engine.own_amount(device, key))
+    }
+
+    fn take(&mut self, key: nexus_engine::ResourceKey, amount: u128) -> u128 {
+        self.engine.withdraw_from(self.network, key, amount)
+    }
+}
+
+#[test]
+fn a_craft_takes_its_ingredients_from_the_other_dimension() {
+    use nexus_engine::{
+        LaunchError, Part, PlanOutcome, PlanStatus, Processor, Program, ProgramKind, RamStick, ResourceKey,
+    };
+    const LOG: ResourceKey = ResourceKey(10);
+    const PLANK: ResourceKey = ResourceKey(11);
+    let (mut overworld, pc_a) = side(0);
+    assert_eq!(overworld.put_now(pc_a, LOG, 10), 10);
+    // Dans le Nether : un serveur de calcul, un fabricateur et son programme, pas de bûche.
+    let (mut nether, pc_b) = side(0);
+    let rack = nether.device_at(at(0)).unwrap();
+    let parts = vec![Some(Part::Processor(Processor::Standard)), None, Some(Part::Ram(RamStick::Gb2)), None, None, None];
+    nether.insert_compute_server(rack, 3, parts).unwrap();
+    nether.place_device(at(3), DeviceKind::CreativeUps).unwrap();
+    let fab = nether.place_device(Pos::new(2, 1, 0), DeviceKind::Fabricator(Tier::One)).unwrap();
+    nether.insert_program(fab, 0, Program::new(ProgramKind::Craft, [(LOG, 1)], [(PLANK, 4)]).unwrap()).unwrap();
+    nether.tick(&mut Chests::default());
+    let network_a = overworld.network_id_of(pc_a).unwrap();
+    let network_b = nether.network_id_of(pc_b).unwrap();
+    nether.set_remote_view(network_b, overworld.own_stock(pc_a));
+    let ready = |engine: &mut Engine, plan| {
+        engine.wait_for_plans();
+        matches!(engine.plan_status(plan), Some(PlanStatus::Done(PlanOutcome::Ready(_))))
+    };
+
+    // Un plan ordinaire (ports, API) ne compte pas la vue ; celui du terminal, si.
+    let local = nether.request_plan(pc_b, PLANK, 20).unwrap();
+    assert!(!ready(&mut nether, local));
+    let plan = nether.request_plan_remote(pc_b, PLANK, 20).unwrap();
+    assert!(ready(&mut nether, plan));
+    // Sans l'autre moteur, le lancement ne peut rien prendre : le plan se recalcule.
+    assert_eq!(nether.launch(plan), Err(LaunchError::StockChanged));
+    assert!(ready(&mut nether, plan));
+    // La vue est en retard sur l'autre côté (il reste 4 bûches) : rien ne bouge.
+    assert_eq!(overworld.withdraw_from(network_a, LOG, 6), 6);
+    let mut far = Far { engine: &mut overworld, network: network_a };
+    assert_eq!(nether.launch_with(plan, &mut far), Err(LaunchError::StockChanged));
+    assert_eq!(overworld.own_amount(pc_a, LOG), 4);
+    assert_eq!(overworld.put_now(pc_a, LOG, 6), 6);
+
+    // Avec les deux moteurs : 5 bûches passent dans la RAM de la commande, et les planches
+    // arrivent dans le Nether.
+    assert!(ready(&mut nether, plan));
+    let mut far = Far { engine: &mut overworld, network: network_a };
+    let order = nether.launch_with(plan, &mut far).unwrap();
+    assert_eq!(overworld.own_amount(pc_a, LOG), 5);
+    assert!(nether.order(order).unwrap().held().any(|held| held == (LOG, 5)));
+    run(&mut nether, &mut Chests::default(), 400);
+    assert_eq!(nether.own_amount(pc_b, PLANK), 20);
+    assert_eq!(nether.own_amount(pc_b, LOG), 0);
+}

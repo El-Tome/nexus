@@ -148,10 +148,12 @@ Sa porte est franchie avec un mod compagnon de test (`src/testkit/`). Il joue l'
   - le port de sortie par mod ou par tag ;
   - les ports sur les objets partagés ;
   - l'onglet « Partage entre amis » du terminal ;
+  - l'autocraft entre dimensions (ingrédients de l'autre côté, pris au lancement) ;
 - reste : la publication au registre, qui attend l'accord de l'auteur (nom et licence).
 
 Encore à faire, hors spec stricte :
-- l'autocraft à travers les dimensions.
+- les machines et les cœurs de l'autre dimension pour l'autocraft ;
+- le prêt de machines dans l'onglet « Partage entre amis » (aujourd'hui `/nexus share machine`).
 
 ## Jalon 0 (cahier des charges d'origine)
 

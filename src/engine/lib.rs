@@ -31,7 +31,7 @@ pub use craft::{
 pub use engine::{
     Bandwidth, Blocked, CREATIVE_ENERGY, Crafted, Device, Direction, Engine, ExternalId, Externals, FABRICATOR_PROGRAMS,
     LaunchError, Order, OrderId, OrderState, OrderStep, PlaceError, PlanId, PlanStatus, RemovedDevice, RemovedServer,
-    SavedMachineLot, Slot, Stall, StockCursor, TickReport, Transfer, TransferId, AutomateConfig, Rule, RuleAction,
+    SavedMachineLot, Slot, Stall, NoRemote, RemoteStock, StockCursor, TickReport, Transfer, TransferId, AutomateConfig, Rule, RuleAction,
     SCHEDULER_RULES, Scheduler, Trigger, Cooler, EXCHANGER_MODULES, PAUSE_AT, RESUME_BELOW, ROOM_TEMPERATURE, RackHeat,
     SLOW_FROM, cooling, ItemShare, JOURNAL_LINES, Link, LinkError, LinkId, ShareEntry, ShareEvent, Shares,
 };

@@ -340,7 +340,9 @@ Une commande peut être annulée à tout moment depuis « En cours » ou « Bloq
   - Chaque terminal (PC, smartphone) voit tout le stock propre de l'autre côté, recopié chaque seconde, et y prend ce qui manque chez lui. La prise se fait sur les deux dimensions à la fois : rien n'est pris deux fois.
   - Les antennes consomment 128 FE par tick tant que la liaison vaut ; sans liaison, rien.
   - Tant que la liaison vaut, chaque antenne garde son chunk chargé (un ticket de chunk de Nexus) : l'autre dimension tourne sans joueur. La coupure rend les tickets.
-  - Pas encore codé : l'autocraft à travers les dimensions (ingrédients, machines, cœurs).
+  - Autocraft : un plan demandé au terminal compte aussi les ingrédients vus de l'autre côté. Au lancement, ce qui manque chez soi (et chez les amis) se prend de l'autre côté, dans la même opération que le reste : si la vue est en retard sur l'autre côté, rien ne bouge et le plan se recalcule. Les ingrédients rejoignent la RAM de la commande ; la fabrication se fait chez soi.
+  - Les commandes lancées sans terminal (port de sortie, planificateur, `nexus-api`) ne comptent que leur dimension : elles se lancent dans le moteur, qui ne tient qu'un niveau.
+  - Pas encore codé : les machines et les cœurs de l'autre dimension.
 
 **11.2 Partage entre amis**
 

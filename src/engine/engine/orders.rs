@@ -253,6 +253,31 @@ struct PlanRequest {
     amount: u128,
     status: PlanStatus,
     job: Option<Job<PlanOutcome>>,
+    /// Le plan compte aussi le stock vu par satellite : seul un lancement par
+    /// [`Engine::launch_with`] peut le prendre.
+    remote: bool,
+}
+
+/// Le stock d'un réseau d'une autre dimension, relié par satellite (spec 11.1), pour lancer
+/// une commande qui s'en sert. La couche de jeu le tient, avec les deux moteurs à la fois.
+pub trait RemoteStock {
+    /// Ce qu'on peut prendre de cet objet, exactement, maintenant.
+    fn available(&self, key: ResourceKey) -> u128;
+    /// Prend jusqu'à `amount` objets ; renvoie ce qui est venu.
+    fn take(&mut self, key: ResourceKey, amount: u128) -> u128;
+}
+
+/// Aucun réseau relié par satellite.
+pub struct NoRemote;
+
+impl RemoteStock for NoRemote {
+    fn available(&self, _: ResourceKey) -> u128 {
+        0
+    }
+
+    fn take(&mut self, _: ResourceKey, _: u128) -> u128 {
+        0
+    }
 }
 
 /// Ce que les crafts ont consommé et produit, par objet, depuis la création du moteur.
@@ -493,11 +518,22 @@ impl Engine {
     /// (un PC). Le calcul part sur un worker en mode [`Compute::Threads`] ; en mode inline, il
     /// est fait tout de suite. `None` si l'appareil n'est pas relié à un réseau.
     pub fn request_plan(&mut self, id: DeviceId, key: ResourceKey, amount: u128) -> Option<PlanId> {
+        self.plan_request(id, key, amount, false)
+    }
+
+    /// Comme [`request_plan`](Self::request_plan), en comptant aussi ce que le réseau voit par
+    /// satellite dans une autre dimension (spec 11.1). Le plan se lance par
+    /// [`launch_with`](Self::launch_with), qui prend ce stock de l'autre côté.
+    pub fn request_plan_remote(&mut self, id: DeviceId, key: ResourceKey, amount: u128) -> Option<PlanId> {
+        self.plan_request(id, key, amount, true)
+    }
+
+    fn plan_request(&mut self, id: DeviceId, key: ResourceKey, amount: u128, remote: bool) -> Option<PlanId> {
         self.refresh_for_reading();
         self.topology.network_index(id)?;
         let plan = PlanId(self.craft.next_plan);
         self.craft.next_plan += 1;
-        let request = PlanRequest { device: id, key, amount, status: PlanStatus::Computing, job: None };
+        let request = PlanRequest { device: id, key, amount, status: PlanStatus::Computing, job: None, remote };
         self.craft.plans.insert(plan, request);
         self.start_plan(plan, self.compute == Compute::Inline);
         Some(plan)
@@ -510,7 +546,7 @@ impl Engine {
         self.topology.network_index(id)?;
         let plan = PlanId(self.craft.next_plan);
         self.craft.next_plan += 1;
-        let request = PlanRequest { device: id, key, amount, status: PlanStatus::Computing, job: None };
+        let request = PlanRequest { device: id, key, amount, status: PlanStatus::Computing, job: None, remote: false };
         self.craft.plans.insert(plan, request);
         self.start_plan(plan, true);
         Some(plan)
@@ -519,14 +555,14 @@ impl Engine {
     /// (Re)lance le calcul d'un plan sur l'état actuel du réseau, ici ou sur un worker.
     fn start_plan(&mut self, plan: PlanId, inline: bool) {
         let Some(request) = self.craft.plans.get(&plan) else { return };
-        let (device, key, amount) = (request.device, request.key, request.amount);
+        let (device, key, amount, remote) = (request.device, request.key, request.amount, request.remote);
         let Some(network) = self.topology.network_index(device) else {
             let request = self.craft.plans.get_mut(&plan).expect("vérifié");
             request.status = PlanStatus::Done(PlanOutcome::Missing(vec![(key, amount)]));
             return;
         };
         let programs = self.programs_of(network);
-        let stock = self.plan_stock(network, key, &programs);
+        let stock = self.plan_stock(network, key, &programs, remote);
         let request = self.craft.plans.get_mut(&plan).expect("vérifié");
         request.status = PlanStatus::Computing;
         if inline {
@@ -542,12 +578,13 @@ impl Engine {
 
     /// Le stock du réseau pour chaque objet qui peut servir à fabriquer `key` : un parcours des
     /// programmes depuis `key`, sans lire le reste du stock.
-    fn plan_stock(&self, network: usize, key: ResourceKey, programs: &[Program]) -> HashMap<ResourceKey, u128> {
+    fn plan_stock(&self, network: usize, key: ResourceKey, programs: &[Program], remote: bool) -> HashMap<ResourceKey, u128> {
         let mut stock = HashMap::new();
         let mut queue = vec![key];
         let mut seen = HashSet::from([key]);
         while let Some(wanted) = queue.pop() {
-            stock.insert(wanted, self.available_in(network, wanted));
+            let far = if remote { self.remote_amount(network, wanted) } else { 0 };
+            stock.insert(wanted, self.available_in(network, wanted) + far);
             for program in programs.iter().filter(|program| program.yields(wanted) > 0) {
                 for &(input, _) in program.inputs() {
                     if seen.insert(input) {
@@ -557,6 +594,12 @@ impl Engine {
             }
         }
         stock
+    }
+
+    /// Ce que le réseau voit de cet objet dans une autre dimension, par satellite.
+    fn remote_amount(&self, network: usize, key: ResourceKey) -> u128 {
+        let Some(id) = self.id_of(network) else { return 0 };
+        self.remote_views.get(&id).and_then(|view| view.get(&key).copied()).unwrap_or(0)
     }
 
     /// Ce que le réseau peut sortir de cet objet maintenant : sur ses supports alimentés, et
@@ -596,6 +639,13 @@ impl Engine {
     /// RAM d'un serveur de calcul. Si des ingrédients manquent depuis le calcul, le plan est
     /// recalculé et rien ne bouge.
     pub fn launch(&mut self, plan: PlanId) -> Result<OrderId, LaunchError> {
+        self.launch_with(plan, &mut NoRemote)
+    }
+
+    /// Comme [`launch`](Self::launch), et ce qui manque se prend dans `remote` : le stock d'un
+    /// réseau d'une autre dimension, relié par satellite. Tout est vérifié avant de prendre quoi
+    /// que ce soit.
+    pub fn launch_with(&mut self, plan: PlanId, remote: &mut dyn RemoteStock) -> Result<OrderId, LaunchError> {
         self.refresh_for_reading();
         let request = self.craft.plans.get(&plan).ok_or(LaunchError::Unknown)?;
         let ready = match &request.status {
@@ -604,14 +654,17 @@ impl Engine {
             PlanStatus::Done(_) => return Err(LaunchError::NotPossible),
         };
         let network = self.topology.network_index(request.device).ok_or(LaunchError::NoNetwork)?;
-        if ready.from_stock.iter().any(|&(key, amount)| self.available_in(network, key) < amount) {
+        if ready.from_stock.iter().any(|&(key, amount)| self.available_in(network, key) + remote.available(key) < amount) {
             self.start_plan(plan, self.compute == Compute::Inline);
             return Err(LaunchError::StockChanged);
         }
         let (rack, server) = self.free_compute(network, ready.ram).ok_or(LaunchError::NoRam)?;
         let mut held = BTreeMap::new();
         for &(key, amount) in &ready.from_stock {
-            let taken = self.extract_from(network, key, amount);
+            let mut taken = self.extract_from(network, key, amount);
+            if taken < amount {
+                taken += remote.take(key, amount - taken);
+            }
             debug_assert_eq!(taken, amount, "vérifié juste avant, dans le même appel");
             *held.entry(key).or_insert(0) += taken;
         }

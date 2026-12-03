@@ -266,7 +266,7 @@ impl Engine {
         self.link_cache.linked.iter().any(|&(x, y)| (x, y) == (a, b) || (x, y) == (b, a))
     }
 
-    fn id_of(&self, network: usize) -> Option<NetworkId> {
+    pub(super) fn id_of(&self, network: usize) -> Option<NetworkId> {
         self.topology.networks().get(network)?.id
     }
 

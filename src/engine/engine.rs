@@ -23,8 +23,8 @@ pub use scheduler::{Rule, RuleAction, SCHEDULER_RULES, Scheduler, Trigger};
 pub use sharing::{ItemShare, JOURNAL_LINES, Link, LinkError, LinkId, ShareEntry, ShareEvent, Shares};
 
 pub use orders::{
-    AutomateConfig, Crafted, FABRICATOR_PROGRAMS, LaunchError, Order, OrderId, OrderState, OrderStep, PlanId, PlanStatus,
-    SavedMachineLot, Stall,
+    AutomateConfig, Crafted, FABRICATOR_PROGRAMS, LaunchError, NoRemote, Order, OrderId, OrderState, OrderStep, PlanId,
+    PlanStatus, RemoteStock, SavedMachineLot, Stall,
 };
 
 use crate::balance::{Balance, KO_PER_MO, Machine, TICKS_PER_SECOND};

@@ -79,3 +79,4 @@ Les 8 recettes `crafting_transmute` sont les améliorations de supports : avec u
 
 - Les textures sont générées (`scripts/textures.py`) : du pixel art 16 × 16, sobre, en attendant des textures dessinées à la main. Un pack de ressources les remplace sans toucher au mod : `assets/nexus/textures/block/*.png` et `item/*.png`.
 - Le partage entre amis se règle dans l'onglet « Partage entre amis » du terminal ; seul le prêt de machines passe encore par `/nexus share machine`.
+- Entre dimensions, l'autocraft lancé au terminal prend ses ingrédients de l'autre côté, mais ses machines et ses cœurs restent ceux de la dimension du terminal. Les commandes lancées par un port, le planificateur ou `nexus-api` ne voient que leur dimension.

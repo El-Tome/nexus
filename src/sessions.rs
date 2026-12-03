@@ -6,7 +6,9 @@
 use std::collections::{HashMap, HashSet};
 
 use mod_api::{ServerHost, Tag};
-use nexus_engine::{DeviceId, Engine, NetworkId, OrderId, PlanId, PlanOutcome, PlanStatus, Pos, ResourceKey, StockCursor};
+use nexus_engine::{
+    DeviceId, Engine, NetworkId, NoRemote, OrderId, PlanId, PlanOutcome, PlanStatus, Pos, RemoteStock, ResourceKey, StockCursor,
+};
 
 use crate::crafting::{self, line_kind, plan_state};
 use crate::items::ItemTable;
@@ -97,6 +99,20 @@ impl Sessions {
         self.list.iter_mut().find(|session| session.player == player).map(|session| &mut session.draft)
     }
 
+    /// Lance le plan de ce joueur ; ce qui manque se prend dans `remote` (l'autre dimension, par
+    /// satellite). Le joueur reçoit le nouvel état tout de suite.
+    pub fn launch(&mut self, host: &mut dyn ServerHost, engine: &mut Engine, items: &ItemTable, player: u128, remote: &mut dyn RemoteStock) {
+        let Some(session) = self.list.iter_mut().find(|session| session.player == player) else { return };
+        let Some(plan) = session.plan else { return };
+        session.launch(engine, plan, remote);
+        session.send_craft(host, engine, items);
+    }
+
+    /// Le PC (ou la borne) par lequel passe le terminal de ce joueur.
+    pub fn pos_of(&self, player: u128) -> Option<Pos> {
+        self.list.iter().find(|session| session.player == player).map(|session| session.pos)
+    }
+
     /// Ferme la session d'un joueur. Renvoie son plan, à oublier.
     pub fn close(&mut self, player: u128) -> Option<PlanId> {
         let plan = self.list.iter().find(|session| session.player == player).and_then(|session| session.plan);
@@ -123,19 +139,13 @@ impl Sessions {
                     engine.forget_plan(plan);
                 }
                 session.amount = u128::from(amount.max(1));
-                session.plan = engine.request_plan(device, key, session.amount);
+                // Le plan compte aussi ce que le réseau voit par satellite (spec 11.1).
+                session.plan = engine.request_plan_remote(device, key, session.amount);
                 session.craft_state = if session.plan.is_some() { plan_state::COMPUTING } else { plan_state::NO_NETWORK };
             }
             Action::Launch => {
                 let Some(plan) = session.plan else { return };
-                session.craft_state = match engine.launch(plan) {
-                    Ok(_) => {
-                        session.plan = None;
-                        session.status = None;
-                        plan_state::LAUNCHED
-                    }
-                    Err(error) => crafting::launch_code(error),
-                };
+                session.launch(engine, plan, &mut NoRemote);
             }
             Action::CancelOrder(order) => {
                 if engine.network_orders(device).contains(&OrderId(u64::from(order))) {
@@ -216,6 +226,17 @@ pub(crate) fn network_bytes(items: &ItemTable, key: ResourceKey) -> Option<Vec<u
 }
 
 impl Session {
+    fn launch(&mut self, engine: &mut Engine, plan: PlanId, remote: &mut dyn RemoteStock) {
+        self.craft_state = match engine.launch_with(plan, remote) {
+            Ok(_) => {
+                self.plan = None;
+                self.status = None;
+                plan_state::LAUNCHED
+            }
+            Err(error) => crafting::launch_code(error),
+        };
+    }
+
     /// L'onglet craft : l'objet choisi, la quantité, et les lignes du plan s'il est calculé.
     fn send_craft(&self, host: &mut dyn ServerHost, engine: &Engine, items: &ItemTable) {
         let mut update = CraftUpdate {

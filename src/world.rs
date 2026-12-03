@@ -13,7 +13,7 @@ use mod_api::{
 };
 use nexus_engine::{
     CableKind, Compute, DeviceId, DeviceKind, Engine, ExternalId, Externals, FilterRule, MatchMode, NetworkId,
-    PortFilter, Pos, ResourceKey, SERVER_SLOT_MEDIA, ServerKind, Side, Tier,
+    PortFilter, Pos, RemoteStock, ResourceKey, SERVER_SLOT_MEDIA, ServerKind, Side, Tier,
 };
 
 use crate::config::BalanceConfig;
@@ -1344,6 +1344,57 @@ impl World {
         got
     }
 
+    /// Lance le plan du terminal de ce joueur (spec 11.1) : ce qui manque se prend dans les
+    /// réseaux d'autres dimensions reliés par satellite. Les niveaux d'en face sortent un
+    /// instant de la table, pour tenir tous les moteurs à la fois : rien ne peut être pris deux
+    /// fois, et rien ne bouge si un ingrédient manque.
+    fn launch_plan(&self, host: &mut dyn ServerHost, player: u128) {
+        let dimension = host.dimension();
+        let mut levels = self.levels.lock().expect("niveaux");
+        let Some(here) = levels.get(dimension) else { return };
+        let network = here.sessions.pos_of(player).and_then(|pos| here.engine.device_at(pos)).and_then(|id| here.engine.network_id_of(id));
+        let antenna = |level: &Level, network: NetworkId| level.engine.device_of_network(network).is_some_and(|id| level.engine.has_satellite(id));
+        let ends: Vec<SatelliteEnd> = match network {
+            Some(network) if antenna(here, network) => {
+                here.satellites.iter().filter(|end| end.network == network && end.dimension != dimension).cloned().collect()
+            }
+            _ => Vec::new(),
+        };
+        let mut far: Vec<(&'static str, Level, Vec<NetworkId>)> = Vec::new();
+        for end in &ends {
+            if let Some(entry) = far.iter_mut().find(|(name, ..)| *name == end.dimension) {
+                entry.2.push(end.remote);
+            } else if let Some((name, level)) = levels.remove_entry(end.dimension.as_str()) {
+                far.push((name, level, vec![end.remote]));
+            }
+        }
+        // Seules les liaisons actives : le bout inverse existe, et l'antenne d'en face marche.
+        for (_, level, remotes) in &mut far {
+            remotes.retain(|&remote| {
+                let paired = level.satellites.iter().any(|end| end.network == remote && Some(end.remote) == network && end.dimension == dimension);
+                paired && antenna(level, remote)
+            });
+            remotes.dedup();
+        }
+        if let (Some(here), Some(network)) = (levels.get_mut(dimension), network) {
+            let mut stock = SatelliteStock {
+                items: &here.items,
+                sides: far.iter_mut().filter(|(.., remotes)| !remotes.is_empty()).map(|(_, level, remotes)| (level, remotes.as_slice())).collect(),
+                taken: Vec::new(),
+            };
+            here.sessions.launch(host, &mut here.engine, &here.items, player, &mut stock);
+            let left: Vec<(ResourceKey, u128)> = stock.taken.iter().map(|&key| (key, stock.available(key))).collect();
+            here.engine.update_remote_view(network, &left);
+            here.dirty = true;
+        } else if let Some(here) = levels.get_mut(dimension) {
+            here.sessions.launch(host, &mut here.engine, &here.items, player, &mut nexus_engine::NoRemote);
+            here.dirty = true;
+        }
+        for (name, level, _) in far {
+            levels.insert(name, level);
+        }
+    }
+
     // --- Smartphone (spec 10) ---------------------------------------------------------------------
 
     /// Clic droit avec un smartphone sur un PC : il est lié au réseau du PC, batterie pleine.
@@ -1717,7 +1768,11 @@ impl World {
             self.with_level(dimension, |level| level.sessions.share_notice(player, message, code));
             return;
         }
-        if matches!(action, Action::Select(_) | Action::Compute(_) | Action::Launch | Action::CancelOrder(_) | Action::ContinueOrder(_)) {
+        if action == Action::Launch {
+            self.launch_plan(host, player);
+            return;
+        }
+        if matches!(action, Action::Select(_) | Action::Compute(_) | Action::CancelOrder(_) | Action::ContinueOrder(_)) {
             self.with_level(host.dimension(), |level| {
                 level.sessions.craft_action(host, &mut level.engine, &level.items, player, action);
                 level.mark_dirty();
@@ -2030,4 +2085,53 @@ fn open_menu(host: &mut dyn ServerHost, click: &BlockClick<'_>) -> Option<bool> 
     let level = host.level(host.dimension())?;
     let entity = host.block_entity(level, click.pos)?;
     Some(matches!(player.open_menu(host, entity), Ok(true)))
+}
+
+/// Le stock des réseaux d'autres dimensions reliés par satellite, pour un lancement : leurs
+/// niveaux sont tenus en même temps que celui du joueur.
+struct SatelliteStock<'a> {
+    /// Les objets du niveau du joueur, pour traduire ses clés.
+    items: &'a ItemTable,
+    /// Chaque niveau d'en face, et ses réseaux reliés.
+    sides: Vec<(&'a mut Level, &'a [NetworkId])>,
+    /// Les objets pris (clés d'ici), pour mettre la vue à jour.
+    taken: Vec<ResourceKey>,
+}
+
+impl RemoteStock for SatelliteStock<'_> {
+    fn available(&self, key: ResourceKey) -> u128 {
+        let Some(identity) = self.items.identity(key) else { return 0 };
+        let mut total = 0;
+        for (level, remotes) in &self.sides {
+            let Some(remote_key) = level.items.find(identity) else { continue };
+            for &remote in *remotes {
+                if let Some(device) = level.engine.device_of_network(remote) {
+                    total += level.engine.own_amount(device, remote_key);
+                }
+            }
+        }
+        total
+    }
+
+    fn take(&mut self, key: ResourceKey, amount: u128) -> u128 {
+        let Some(identity) = self.items.identity(key) else { return 0 };
+        let mut got = 0;
+        for (level, remotes) in &mut self.sides {
+            let Some(remote_key) = level.items.find(identity) else { continue };
+            for &remote in *remotes {
+                if got == amount {
+                    break;
+                }
+                let taken = level.engine.withdraw_from(remote, remote_key, amount - got);
+                if taken > 0 {
+                    level.dirty = true;
+                    got += taken;
+                }
+            }
+        }
+        if got > 0 {
+            self.taken.push(key);
+        }
+        got
+    }
 }
