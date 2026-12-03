@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/iron_block",
-    "side": "minecraft:block/iron_bars"
+    "end": "nexus:block/machine_top",
+    "side": "nexus:block/exchanger_side"
   }
 }

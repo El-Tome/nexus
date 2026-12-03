@@ -77,5 +77,5 @@ Les 8 recettes `crafting_transmute` sont les améliorations de supports : avec u
 
 ## Limites connues
 
-- Les textures sont provisoires (des textures vanilla).
+- Les textures sont générées (`scripts/textures.py`) : du pixel art 16 × 16, sobre, en attendant des textures dessinées à la main. Un pack de ressources les remplace sans toucher au mod : `assets/nexus/textures/block/*.png` et `item/*.png`.
 - Le partage entre amis se règle par commandes, sans écran ; les liens entre dimensions attendent l'antenne satellite.

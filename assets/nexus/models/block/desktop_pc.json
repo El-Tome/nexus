@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/iron_block",
-    "side": "minecraft:block/crafter_north"
+    "end": "nexus:block/machine_top",
+    "side": "nexus:block/desktop_pc_side"
   }
 }

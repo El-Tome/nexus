@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/iron_block",
-    "side": "minecraft:block/blast_furnace_front_on"
+    "end": "nexus:block/rack_top",
+    "side": "nexus:block/large_rack_side"
   }
 }

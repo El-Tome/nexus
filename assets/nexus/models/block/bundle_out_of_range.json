@@ -1,8 +1,8 @@
 {
   "ambientocclusion": false,
   "textures": {
-    "texture": "minecraft:block/redstone_block",
-    "particle": "minecraft:block/redstone_block"
+    "texture": "nexus:block/out_of_range",
+    "particle": "nexus:block/out_of_range"
   },
   "elements": [
     {

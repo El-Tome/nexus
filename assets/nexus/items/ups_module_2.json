@@ -1,6 +1,6 @@
 {
   "model": {
     "type": "minecraft:model",
-    "model": "nexus:block/ups_2"
+    "model": "nexus:item/ups_module_2"
   }
 }

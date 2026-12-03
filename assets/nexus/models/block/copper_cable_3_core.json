@@ -1,8 +1,8 @@
 {
   "ambientocclusion": false,
   "textures": {
-    "texture": "minecraft:block/gold_block",
-    "particle": "minecraft:block/gold_block"
+    "texture": "nexus:block/copper_cable_3",
+    "particle": "nexus:block/copper_cable_3"
   },
   "elements": [
     {

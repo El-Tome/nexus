@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "minecraft:item/nether_brick"
+    "layer0": "nexus:item/hard_drive_2"
   }
 }

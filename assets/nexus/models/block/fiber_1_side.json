@@ -1,8 +1,8 @@
 {
   "ambientocclusion": false,
   "textures": {
-    "texture": "minecraft:block/light_blue_concrete",
-    "particle": "minecraft:block/light_blue_concrete"
+    "texture": "nexus:block/fiber_1",
+    "particle": "nexus:block/fiber_1"
   },
   "elements": [
     {

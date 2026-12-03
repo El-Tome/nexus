@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/daylight_detector_top",
-    "side": "minecraft:block/smooth_stone"
+    "end": "nexus:block/phone_charger_top",
+    "side": "nexus:block/chassis"
   }
 }

@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/lodestone_top",
-    "side": "minecraft:block/note_block"
+    "end": "nexus:block/chassis_1",
+    "side": "nexus:block/switch_1_side"
   }
 }

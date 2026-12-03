@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/jukebox_top",
-    "side": "minecraft:block/jukebox_side"
+    "end": "nexus:block/machine_top",
+    "side": "nexus:block/desktop_drive_side"
   }
 }

@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/gold_block",
-    "side": "minecraft:block/redstone_lamp_on"
+    "end": "nexus:block/chassis_2",
+    "side": "nexus:block/access_point_2_side"
   }
 }

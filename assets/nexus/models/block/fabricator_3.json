@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/diamond_block",
-    "side": "minecraft:block/crafter_north"
+    "end": "nexus:block/chassis_3",
+    "side": "nexus:block/fabricator_3_side"
   }
 }

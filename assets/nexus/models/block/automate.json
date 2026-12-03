@@ -1,12 +1,12 @@
 {
   "parent": "minecraft:block/cube",
   "textures": {
-    "particle": "minecraft:block/iron_block",
-    "north": "minecraft:block/dropper_front_vertical",
-    "south": "minecraft:block/crafter_south",
-    "east": "minecraft:block/crafter_east",
-    "west": "minecraft:block/crafter_west",
-    "up": "minecraft:block/crafter_top",
-    "down": "minecraft:block/crafter_bottom"
+    "particle": "nexus:block/chassis",
+    "north": "nexus:block/automate_face",
+    "south": "nexus:block/chassis",
+    "east": "nexus:block/chassis",
+    "west": "nexus:block/chassis",
+    "up": "nexus:block/chassis",
+    "down": "nexus:block/chassis"
   }
 }

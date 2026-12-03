@@ -1,8 +1,8 @@
 {
   "ambientocclusion": false,
   "textures": {
-    "texture": "minecraft:block/gray_concrete",
-    "particle": "minecraft:block/gray_concrete"
+    "texture": "nexus:block/bundle",
+    "particle": "nexus:block/bundle"
   },
   "elements": [
     {

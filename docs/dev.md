@@ -261,4 +261,5 @@ Contenu : antenne satellite, `nexus-api` 1.0, guide pour les modpacks, publicati
    - propriété des réseaux pour le partage (le premier qui le règle), gardée dans la sauvegarde du niveau ;
    - tickets de chunk des antennes satellite liées : l'autre dimension reste chargée ;
    - smartphone dans une autre dimension, par la borne d'un réseau relié au sien par satellite ;
-   - correctif : un bout de liaison satellite resté de l'autre côté pendant une coupure (niveau endormi) n'est plus doublé à la liaison suivante, sinon le stock d'en face comptait deux fois.
+   - correctif : un bout de liaison satellite resté de l'autre côté pendant une coupure (niveau endormi) n'est plus doublé à la liaison suivante, sinon le stock d'en face comptait deux fois ;
+   - textures : `scripts/textures.py` génère 42 textures de blocs et 37 d'objets (châssis gris, voyants, une couleur par niveau), et fait pointer les modèles dessus. Plus aucune texture vanilla.

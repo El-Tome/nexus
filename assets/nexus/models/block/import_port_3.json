@@ -1,12 +1,12 @@
 {
   "parent": "minecraft:block/cube",
   "textures": {
-    "particle": "minecraft:block/diamond_block",
-    "north": "minecraft:block/hopper_top",
-    "south": "minecraft:block/diamond_block",
-    "east": "minecraft:block/diamond_block",
-    "west": "minecraft:block/diamond_block",
-    "up": "minecraft:block/diamond_block",
-    "down": "minecraft:block/diamond_block"
+    "particle": "nexus:block/chassis_3",
+    "north": "nexus:block/import_port_3_face",
+    "south": "nexus:block/chassis_3",
+    "east": "nexus:block/chassis_3",
+    "west": "nexus:block/chassis_3",
+    "up": "nexus:block/chassis_3",
+    "down": "nexus:block/chassis_3"
   }
 }

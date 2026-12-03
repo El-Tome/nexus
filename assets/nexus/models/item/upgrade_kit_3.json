@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "minecraft:item/ominous_trial_key"
+    "layer0": "nexus:item/upgrade_kit_3"
   }
 }

@@ -1,6 +1,6 @@
 {
   "parent": "minecraft:item/generated",
   "textures": {
-    "layer0": "minecraft:item/map"
+    "layer0": "nexus:item/floppy_disk_2"
   }
 }

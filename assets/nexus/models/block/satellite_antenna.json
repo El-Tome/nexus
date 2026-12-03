@@ -1,7 +1,7 @@
 {
   "parent": "minecraft:block/cube_column",
   "textures": {
-    "end": "minecraft:block/lodestone_top",
-    "side": "minecraft:block/lodestone_side"
+    "end": "nexus:block/satellite_antenna_top",
+    "side": "nexus:block/satellite_antenna_side"
   }
 }
