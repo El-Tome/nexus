@@ -11,9 +11,11 @@
 
 ## Installation d'Horizon
 
-Le dépôt officiel `horizon-rust/horizon` est inaccessible depuis fin novembre 2026. Horizon est donc installé en « version développeur », depuis le fork `rdbtCVS/horizon` cloné dans `~/Dev/modMC/horizon` (commit `8c402229`). Les étapes suivent `docs/modding/src/how-to/native-mods/07-local-developer-builds.md` du fork.
+Nexus est épinglé sur la Nightly du 20 décembre 2026 (commit `c666da0c`, `[native] horizon` de `horizon-mod.toml` et de `src/testkit/horizon-mod.toml`), la même que LOI. Le dépôt GitHub officiel `horizon-rust/horizon` reste inaccessible : le lanceur (`~/Applications/Horizon.app`, version 0.2.111) prend les versions et le SDK sur le miroir `dl.playhorizon.dev`.
 
-Le mod est épinglé sur ce commit, et son SDK est construit localement dans `~/Dev/modMC/horizon/.local/sdk-client`. Quand le dépôt officiel reviendra, il faudra repasser sur une Nightly publiée avec `cargo horizon-mod update`.
+- Jusqu'au 22 décembre, Nexus était épinglé sur un build développeur (`8c402229`, du fork `rdbtCVS/horizon` cloné dans `~/Dev/modMC/horizon`). Ce fork et son lanceur ne lisent pas le SDK du 20 décembre (« unknown asset kind "calls" »).
+- `cargo horizon-mod update` ne passe pas d'un build à l'autre : il vérifie le SDK du build de départ, absent du miroir. On change l'épingle à la main, puis on reprend le SDK dans `.horizon/sdk`.
+- Le `cargo-horizon-mod` de `~/.cargo/bin` est celui du fork : il refuse aussi ce SDK. Celui de LOI, dans `../jei/.horizon/sdk`, est le même : `rm -rf .horizon/sdk && cp -R ../jei/.horizon/sdk .horizon/sdk` (`HORIZON_SDK_BASE=https://dl.playhorizon.dev` pour un outil à jour).
 
 ## Commandes
 
@@ -24,55 +26,57 @@ cargo +1.99.1 test -p nexus-engine
 # Vérifier que le mod compile contre l'API
 cargo +1.99.1 check
 
-# Compiler le mod pour l'instance « Nexus dev »
-HORIZON_LAUNCHER_DEVELOPER_SDK=~/Dev/modMC/horizon/.local/sdk-client \
-  ~/Dev/modMC/horizon/launcher/target/release/horizon-launcher native-build . --instance nexus-dev --trust-native-code
+# Compiler Nexus, nexus_testkit et LOI pour l'instance « Nexus dev »
+scripts/pack.sh
 ```
 
-Pour que `cargo check` trouve `horizon-mod-api`, le dossier `.horizon/sdk/api` doit contenir la source de l'API. Il est ignoré par git ; on le recrée avec :
-
-```sh
-(cd ~/Dev/modMC/horizon && RUSTUP_TOOLCHAIN=1.99.1 python3 tools/sdk_api_source.py build .local/api-source)
-cp -R ~/Dev/modMC/horizon/.local/api-source .horizon/sdk/api
-```
+`scripts/pack.sh` nomme la Nightly de l'épingle (`--version nightly-…-c666da0`) : l'instance la garde même si une autre session a changé sa version.
 
 ## Tester en jeu
 
-L'instance « Nexus dev » se lance depuis `Horizon.app`. Pour un test piloté par script, on lance une partie hors ligne avec le socket de contrôle, puis on utilise `horizon-ctl`. Le chemin du socket doit rester court : la limite d'un socket Unix est de 104 octets.
+Pour un test piloté par script, on lance une partie avec le socket de contrôle, puis on utilise `horizon-ctl`. Le chemin du socket doit rester court : la limite d'un socket Unix est de 104 octets.
+
+**Toujours nommer la build** (`--version native-…`, la ligne « built and selected » de `pack.sh`). Sans elle, le lanceur 0.2.111 joue la Nightly seule, sans les mods. Un monde ouvert ainsi perd les blocs de Nexus des chunks qu'il réécrit.
 
 ```sh
-HORIZON_LAUNCHER_DEVELOPER_OFFLINE=1 ~/Dev/modMC/horizon/launcher/target/release/horizon-launcher \
-  play --instance nexus-dev --world NexusTest --creative \
+~/Applications/Horizon.app/Contents/MacOS/horizon-launcher \
+  play --instance nexus-dev --version native-c666da0-… --world NexusTest \
   --arg --control --arg --control-socket --arg /tmp/nexus-ctl.sock &
-CTL="$HOME/Library/Application Support/horizon-launcher/versions/<native-…>/horizon-ctl"
+CTL="$HOME/Library/Application Support/horizon-launcher/versions/native-c666da0-…/horizon-ctl"
 "$CTL" --socket /tmp/nexus-ctl.sock wait-ready
-"$CTL" --socket /tmp/nexus-ctl.sock command "nexus info -32 68 -9"
+"$CTL" --socket /tmp/nexus-ctl.sock command "nexus info -35 101 -25"
 "$CTL" --socket /tmp/nexus-ctl.sock messages
+"$CTL" --socket /tmp/nexus-ctl.sock quit
 ```
 
 Les `eprintln!` du mod n'arrivent pas dans le journal du jeu. Côté serveur, on écrit avec `log::info`, `log::warn` ou `log::error` (`src/log.rs`) : les lignes attendent dans une file que le tick du monde vide, car `console_log` n'est permis qu'une fois le monde ouvert. Elles sortent dans `logs/latest.log`, préfixées `[nexus]`. Côté client, il n'y a pas de journal où écrire.
 
-Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s'il n'y a rien dessous et un écran ouvert se ferme dès qu'il est trop loin (prévoir un plancher). `click-at X Y [right]` prend des pixels d'interface : à l'échelle 4, un écran de 176 × 166 a son coin en (232, 97) sur une fenêtre de 2560 × 1440. `place` clique la face d'un voisin solide : contre un coffre, il ouvre le coffre au lieu de poser.
+Pièges des tests scriptés :
+- `tp` ne pose pas le joueur sur un bloc : il tombe s'il n'y a rien dessous. Un écran ouvert se ferme dès que le joueur est trop loin : prévoir un plancher.
+- `click-at X Y [right]` prend des pixels d'interface. À l'échelle 4, un écran de 176 × 166 a son coin en (232, 97) sur une fenêtre de 2560 × 1440.
+  - Sans écran ouvert, `click-at` clique dans le monde : en créatif, il casse le bloc visé. Vérifier `screen` avant.
+  - Ouvrir l'inventaire avec `open-inventory`.
+  - `key` prend une action : `key esc down`, puis `key esc up`.
+- `place` clique la face d'un voisin solide : contre un coffre, il ouvre le coffre au lieu de poser.
 
 ## Tester sous Windows
 
-On développe sur le Mac et on joue sur un PC Windows du réseau local, qui n'a pas d'outils de développement. Le PC lit le dossier `~/Dev/modMC/nexus-windows` par le partage SMB `modMC` (`\\192.168.1.16\modMC\nexus-windows`).
+On développe sur le Mac et on joue sur un PC Windows du réseau local, qui n'a pas d'outils de développement. Le PC lit le dossier `~/Dev/modMC/nexus-windows` par le partage SMB `modMC` (`\\192.168.1.16\modMC\nexus-windows`). C'est le lanceur Horizon du PC qui compile les mods, comme pour un joueur : rien n'est compilé pour Windows sur le Mac.
 
-- **Le dossier** : Horizon `8c402229` compilé pour Windows (`Horizon/`, avec les ressources de Minecraft déjà préparées dans `Horizon/.local`), un monde de départ (`game/`), `base.txt` (le commit d'Horizon du jeu de base), `VERSION.txt` et les scripts de `scripts/windows/`.
-- **`scripts/windows.sh`** met le dossier à jour après un changement, en une demi-minute environ :
-  1. `scripts/pack.sh` construit les mods pour le Mac.
-  2. L'espace de build du lanceur est recompilé pour `x86_64-pc-windows-gnu`, contre le SDK Windows. Le lanceur sert de wrapper rustc, avec le plan rustc du Mac pointé sur les bibliothèques Windows.
-  3. Les DLL, `native-mods.json` (noms en `.dll`, sha256) et `horizon-native-mods/` sont remplacés.
-  - Pendant l'étape 3, un fichier `MAJ-EN-COURS` fait attendre `Jouer.bat`.
-- **L'espace de build** du lanceur dépend du chemin du pack, pas de son contenu : un autre build depuis `$TMPDIR/nexus-pack` (avec LOI, par exemple) l'écrase. Quand la version de Nexus était déjà construite (« Up to date »), le script le voit et force une recompilation pour le Mac.
+- **Le dossier** contient :
+  - `mods/` : Nexus, nexus_testkit et LOI, tels que `pack.sh` les construit ;
+  - `HORIZON.txt` : la Nightly sur laquelle les compiler ;
+  - `game/` : le monde de départ et les réglages ;
+  - `VERSION.txt` et les scripts de `scripts/windows/`.
+- **`scripts/windows.sh`** met le dossier à jour après un changement :
+  - il lance `scripts/pack.sh` : rien n'est publié si les mods ne compilent pas sur le Mac ;
+  - il recopie ensuite les mods. Un fichier `MAJ-EN-COURS` fait attendre `Jouer.bat` pendant la copie.
 - **`Jouer.bat`**, côté Windows, se lance depuis le partage ou d'une copie sur le Bureau :
-  - il recopie le jeu dans `%LOCALAPPDATA%\nexus-windows` par `robocopy`. Le jeu de base n'est recopié que si `base.txt` a changé ; le reste à chaque lancement, seulement ce qui a changé ;
+  - il recopie les mods dans `%LOCALAPPDATA%\nexus-windows\mods` par `robocopy` ;
   - il pose le monde de départ dans l'instance `%APPDATA%\horizon\instances\mon-horizon` s'il y manque ;
-  - il lance le jeu avec `HORIZON_HOME` sur l'instance, comme le lanceur le fait.
-- **Prérequis sur le Mac** : rustup 1.99.1 avec la cible `x86_64-pc-windows-gnu`, MinGW (`brew install mingw-w64`) et le SDK Windows dans `~/Dev/modMC/horizon/.local/sdk-client-win`.
-  - Le SDK se construit avec une copie de `tools/prebuilt_game_cross.py` qui lit `HORIZON_SDK_TARGET`, gardée dans `~/Dev/modMC/horizon/.local/windows/`.
-  - Le jeu de base se reconstruit avec `cargo build --release --target x86_64-pc-windows-gnu` dans le fork. Il ne change qu'avec l'épingle d'Horizon.
-- **Si `pack.sh` échoue** sur « The mod tools for the … update were refused », l'instance `nexus-dev` a perdu sa version. Le lanceur prend alors la dernière Nightly installée. On la reconstruit une fois en nommant la base : `--version developer-…`, celle du champ `base` d'un `native-mods.json` de Nexus.
+  - il installe la Nightly de `HORIZON.txt` si le lanceur ne l'a pas ;
+  - il lance `native-build` avec `--version`, puis `play` avec la build obtenue, lue dans le journal (`build.log`).
+- Le lanceur Windows est cherché dans `%LOCALAPPDATA%\Programs\Horizon Launcher`, son dossier d'installation par défaut.
 
 ## En jeu
 
@@ -249,7 +253,7 @@ Porte : trois modpacks de test jouables de bout en bout. Ordre de travail :
    - Jeu : commandes `/nexus share` (`src/sharing.rs`). La sauvegarde passe en version 6, avec les liens.
 6. **Porte** (franchie avec le mod compagnon, 3 décembre 2026) : trois modpacks de test jouables de bout en bout.
    - Faute d'autres mods de contenu Horizon, le mod compagnon `src/testkit/` (`nexus_testkit`) joue « l'autre mod ». Il est compilé à part et dépend de Nexus par `horizon-mod.toml`.
-   - `scripts/pack.sh` construit les deux mods ensemble dans l'instance. Le compagnon vit sous `src/` : le lanceur refuse tout fichier `.rs` ou `.toml` ailleurs dans l'arborescence de Nexus. Rien ne le référence, donc il n'est pas compilé avec Nexus.
+   - `scripts/pack.sh` construit les deux mods ensemble dans l'instance. Il y ajoute LOI, le visualiseur de recettes (`../jei`, ou le dossier de `$LOI`), quand son dossier est là : les recettes de Nexus se consultent en jeu. Le compagnon vit sous `src/` : le lanceur refuse tout fichier `.rs` ou `.toml` ailleurs dans l'arborescence de Nexus. Rien ne le référence, donc il n'est pas compilé avec Nexus.
    - Trois modpacks, testés en jeu :
      1. **Usine** : un automate Nexus sert le broyeur de l'autre mod, qui n'expose que `ITEMS` (caillou → gravier). Une commande de 8 graviers passe de bout en bout.
      2. **Énergie** : un réseau sans onduleur créatif, alimenté par le générateur de l'autre mod, par `ENERGY`, environ 200 FE par tick.

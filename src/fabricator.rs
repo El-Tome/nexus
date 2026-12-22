@@ -19,13 +19,17 @@ const GRID_X: f32 = 62.0;
 const GRID_Y: f32 = 17.0;
 
 pub fn screen() -> Screen {
-    let slots = (0..9).map(|index| Some([GRID_X + (index % 3) as f32 * CELL, GRID_Y + (index / 3) as f32 * CELL])).collect();
+    let slots = (0..9).map(|index| Some(crate::blocks::slot([GRID_X + (index % 3) as f32 * CELL, GRID_Y + (index / 3) as f32 * CELL]))).collect();
     Screen {
         width: 176.0,
         height: 166.0,
         slots,
         inventory_y: 84.0,
         inventory_x: 8.0,
+        armor_x: 0.0,
+        armor_y: 0.0,
+        offhand_x: 0.0,
+        offhand_y: 0.0,
         own_labels: false,
         own_background: false,
         recipe_book: None,

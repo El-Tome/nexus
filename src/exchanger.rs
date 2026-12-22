@@ -54,7 +54,7 @@ const SLOTS_X: f32 = 52.0;
 const SLOTS_Y: f32 = 18.0;
 
 pub fn screen() -> Screen {
-    let slots = (0..EXCHANGER_MODULES).map(|index| Some([SLOTS_X + index as f32 * CELL, SLOTS_Y])).collect();
+    let slots = (0..EXCHANGER_MODULES).map(|index| Some(crate::blocks::slot([SLOTS_X + index as f32 * CELL, SLOTS_Y]))).collect();
     Screen {
         width: 176.0,
         height: 176.0,
@@ -62,6 +62,10 @@ pub fn screen() -> Screen {
         // Dix pixels de plus que l'écran d'un coffre : quatre lignes d'état sous les modules.
         inventory_y: 94.0,
         inventory_x: 8.0,
+        armor_x: 0.0,
+        armor_y: 0.0,
+        offhand_x: 0.0,
+        offhand_y: 0.0,
         own_labels: false,
         own_background: false,
         recipe_book: None,

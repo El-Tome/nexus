@@ -31,7 +31,7 @@ impl Hooks for Testkit {
         let grinder = r.block_key("nexus_testkit:grinder");
         r.block_container(
             &grinder,
-            ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![0, 1]), inputs: vec![0], outputs: vec![1], menu: None },
+            ModContainer { slots: 2, faces: std::array::from_fn(|_| vec![0, 1]), inputs: vec![0], outputs: vec![1], menu: None, facing: None },
         );
         let generator_type = r.block_entity_type("generator").blocks(&["generator"]).build();
         r.block_entity_part(&generator_type, Generator).expect("type du générateur");

@@ -63,6 +63,11 @@ pub fn acts_on_click(id: &str) -> bool {
         || id.strip_prefix("nexus:").is_some_and(|name| PORTS.contains(&name) || FABRICATORS.contains(&name))
 }
 
+/// Une case d'écran de bloc, son coin haut gauche en `position`, sans icône quand elle est vide.
+pub fn slot(position: [f32; 2]) -> mod_api::ScreenSlot {
+    mod_api::ScreenSlot { position, no_item_icon: None }
+}
+
 pub const AUTOMATE: &str = "nexus:automate";
 
 pub fn register(
@@ -92,6 +97,7 @@ pub fn register(
             inputs: Vec::new(),
             outputs: Vec::new(),
             menu: Some(terminal::MENU.to_owned()),
+            facing: None,
         },
     );
     for (key, label) in [
@@ -118,6 +124,7 @@ pub fn register(
                 inputs: Vec::new(),
                 outputs: Vec::new(),
                 menu: Some(rack::MENU.to_owned()),
+                facing: None,
             },
         );
     }
@@ -135,6 +142,7 @@ pub fn register(
                 inputs: Vec::new(),
                 outputs: Vec::new(),
                 menu: Some(port::MENU.to_owned()),
+                facing: None,
             },
         );
     }
@@ -152,6 +160,7 @@ pub fn register(
                 inputs: Vec::new(),
                 outputs: Vec::new(),
                 menu: Some(fabricator::MENU.to_owned()),
+                facing: None,
             },
         );
     }
@@ -167,6 +176,7 @@ pub fn register(
             inputs: Vec::new(),
             outputs: Vec::new(),
             menu: Some(fabricator::AUTOMATE_MENU.to_owned()),
+            facing: None,
         },
     );
     let exchanger_type = r.block_entity_type("exchanger").blocks(&["exchanger"]).build();
@@ -181,6 +191,7 @@ pub fn register(
             inputs: Vec::new(),
             outputs: Vec::new(),
             menu: Some(exchanger::MENU.to_owned()),
+            facing: None,
         },
     );
     let scheduler_type = r.block_entity_type("scheduler").blocks(&["scheduler"]).build();
@@ -190,7 +201,7 @@ pub fn register(
     let scheduler_block = r.block_key(scheduler::BLOCK);
     r.block_container(
         &scheduler_block,
-        ModContainer { slots: 1, faces: Default::default(), inputs: Vec::new(), outputs: Vec::new(), menu: Some(scheduler::MENU.to_owned()) },
+        ModContainer { slots: 1, faces: Default::default(), inputs: Vec::new(), outputs: Vec::new(), menu: Some(scheduler::MENU.to_owned()), facing: None },
     );
     let usb_key = r.item_key("nexus:usb_key");
     r.item_part(usb_key, KeyTooltip);
@@ -200,7 +211,7 @@ pub fn register(
     r.block_entity_part(&ups_type, SwitchPart { world: world.clone() }).expect("type de block entity des onduleurs");
     for name in ["nexus:ups_1", "nexus:ups_2"] {
         let block = r.block_key(name);
-        r.block_energy(&block, ModEnergyBuffer { capacity: 10_000, max_insert: 10_000, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6] });
+        r.block_energy(&block, ModEnergyBuffer { capacity: 10_000, max_insert: 10_000, max_extract: 0, insert_faces: [true; 6], extract_faces: [false; 6], facing: None });
     }
     let switch_type = r.block_entity_type("switch").blocks(&SWITCHES).build();
     r.block_entity_part(&switch_type, SwitchPart { world: world.clone() }).expect("type de block entity des switchs");
@@ -224,7 +235,7 @@ pub fn register(
     let charger = r.block_key(phone::CHARGER);
     r.block_container(
         &charger,
-        ModContainer { slots: 1, faces: Default::default(), inputs: Vec::new(), outputs: Vec::new(), menu: Some(phone::CHARGER_MENU.to_owned()) },
+        ModContainer { slots: 1, faces: Default::default(), inputs: Vec::new(), outputs: Vec::new(), menu: Some(phone::CHARGER_MENU.to_owned()), facing: None },
     );
     let phone_item = r.item_key(phone::ITEM);
     r.item_part(phone_item, PhonePart { world: world.clone() });
@@ -244,6 +255,7 @@ fn energy_buffer() -> ModEnergyBuffer {
         max_extract: 0,
         insert_faces: [true; 6],
         extract_faces: [false; 6],
+        facing: None,
     }
 }
 

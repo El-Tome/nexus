@@ -26,11 +26,15 @@ pub fn register(r: &mut dyn Registrar, world: &Arc<World>, blocks: &[&str]) {
     for id in blocks {
         let block = r.block_key(id);
         let world = world.clone();
-        r.block_capability(&NETWORK, &block, move |host: &mut dyn ServerHost, side: BlockSide, _, _| {
-            let dimension = side.level.dimension().id(&*host)?;
-            let handle: Box<dyn NexusNetwork> =
-                Box::new(NetworkHandle { world: world.clone(), dimension, pos: Pos::new(side.pos[0], side.pos[1], side.pos[2]) });
-            Some(handle)
+        r.block_capability(&NETWORK, &block, move |_, _, _, _, _, offer| {
+            let world = world.clone();
+            offer.offer(move |host: &mut dyn ServerHost, side: BlockSide| {
+                // Une dimension sans nom ne trouve aucun réseau : chaque appel répond alors une erreur.
+                let dimension = side.level.dimension().id(&*host).unwrap_or_default();
+                let handle: Box<dyn NexusNetwork> =
+                    Box::new(NetworkHandle { world, dimension, pos: Pos::new(side.pos[0], side.pos[1], side.pos[2]) });
+                handle
+            });
         });
     }
 }

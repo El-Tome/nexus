@@ -1,29 +1,33 @@
-Nexus pour Windows (x64), version de développement
-==================================================
+Nexus pour Windows, version de développement
+============================================
 
-Ce dossier vit sur le Mac. Il contient Horizon compilé pour Windows, avec Nexus et son mod
-compagnon de test. Le Mac le met à jour (scripts/windows.sh) après chaque changement ;
-VERSION.txt indique le commit et l'heure de la dernière mise à jour.
+Ce dossier vit sur le Mac. Le Mac y publie les mods (scripts/windows.sh) après chaque
+changement : Nexus, son mod compagnon de test et LOI, dans mods\. VERSION.txt indique le
+commit, l'heure et la version d'Horizon sur laquelle ils se compilent (HORIZON.txt).
 
 Pour jouer
 ----------
 Double-cliquez sur Jouer.bat, ici, sur le partage (\\192.168.1.16\modMC\nexus-windows) :
-1. il recopie la dernière version sur le PC, dans %LOCALAPPDATA%\nexus-windows (la première
-   fois, environ 1 Go, ensuite seulement ce qui a changé) ;
-2. il lance le jeu dans l'instance %APPDATA%\horizon\instances\mon-horizon, sur le monde
-   NexusTest. Jouer-ecran-titre.bat ouvre l'écran titre à la place.
+1. il recopie les mods sur le PC, dans %LOCALAPPDATA%\nexus-windows\mods ;
+2. il installe la version d'Horizon de HORIZON.txt si le lanceur ne l'a pas ;
+3. il fait compiler les mods par le lanceur Horizon du PC (quelques secondes quand rien n'a
+   changé, plus longtemps la première fois) ;
+4. il lance le jeu dans l'instance mon-horizon, sur le monde NexusTest.
+   Jouer-ecran-titre.bat ouvre l'écran titre à la place.
 
 Le monde NexusTest et les réglages ne sont copiés dans l'instance que s'ils y manquent : vos
 parties et vos options restent. Pour repartir du monde de départ, supprimez
-saves\NexusTest dans l'instance.
+saves\NexusTest dans l'instance (%APPDATA%\horizon\instances\mon-horizon).
 
-Jouer.bat peut aussi être copié sur le Bureau : il va toujours chercher le jeu sur le Mac.
+Jouer.bat peut aussi être copié sur le Bureau : il va toujours chercher les mods sur le Mac.
 
 À savoir
 --------
-- Lancez cette instance par Jouer.bat, pas par le launcher Horizon de Windows : le launcher la
-  lancerait avec sa propre version d'Horizon, sans Nexus.
-- Si Windows demande une confirmation pour un fichier venant du réseau, acceptez.
-- Les journaux sont dans le dossier logs de l'instance (et crash-reports en cas de plantage).
+- Le lanceur doit être celui de Horizon, installé à l'endroit habituel
+  (%LOCALAPPDATA%\Programs\Horizon Launcher). Sinon, corrigez la ligne LANCEUR de Jouer.bat.
+- Si la compilation échoue, la fenêtre montre le journal du lanceur (aussi dans
+  %LOCALAPPDATA%\nexus-windows\build.log) : envoyez-en une capture.
+- Lancez de préférence l'instance par Jouer.bat : il nomme la version avec les mods. Lancée
+  autrement, elle pourrait démarrer sans Nexus, et un monde ouvert sans Nexus perd ses blocs.
 - En mode créatif, Horizon duplique parfois les objets déposés : pour vérifier les comptes,
   passez en survie (/gamemode survival).

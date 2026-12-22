@@ -1,19 +1,22 @@
 @echo off
-rem Nexus pour Windows : recupere la derniere version construite sur le Mac, puis lance le jeu.
-rem Le jeu tourne depuis une copie locale (%LOCALAPPDATA%\nexus-windows) ; mondes, reglages et
-rem journaux vivent dans l'instance. "Jouer.bat titre" ouvre l'ecran titre au lieu de NexusTest.
+rem Nexus pour Windows : recupere les mods publies par le Mac, les fait compiler par le lanceur
+rem Horizon du PC, puis lance le jeu dans l'instance mon-horizon, sur le monde NexusTest.
+rem "Jouer.bat titre" ouvre l'ecran titre au lieu de NexusTest.
 rem Genere par scripts/windows.sh : le modifier dans le depot Nexus, pas ici.
 setlocal
 
 set "SOURCE=\\192.168.1.16\modMC\nexus-windows"
-if exist "%~dp0Horizon\horizon-client.exe" set "SOURCE=%~dp0"
+if exist "%~dp0mods" set "SOURCE=%~dp0"
 if "%SOURCE:~-1%"=="\" set "SOURCE=%SOURCE:~0,-1%"
-set "INSTANCE=%APPDATA%\horizon\instances\mon-horizon"
-set "JEU=%LOCALAPPDATA%\nexus-windows"
+set "INSTANCE=mon-horizon"
+set "LANCEUR=%LOCALAPPDATA%\Programs\Horizon Launcher\horizon-launcher.exe"
+set "LOCAL=%LOCALAPPDATA%\nexus-windows"
+set "JOURNAL=%LOCALAPPDATA%\nexus-windows\build.log"
 set "MONDE=--world NexusTest"
 if /i "%~1"=="titre" set "MONDE="
 
-if not exist "%SOURCE%\Horizon\horizon-client.exe" goto sans_mac
+if not exist "%SOURCE%\mods" goto sans_mac
+if not exist "%LANCEUR%" goto sans_lanceur
 
 set /a ATTENTE=0
 :attente
@@ -26,24 +29,35 @@ goto attente
 
 :copie
 type "%SOURCE%\VERSION.txt"
-rem Le jeu de base (ressources de Minecraft, ~30 000 fichiers) ne se recopie que s'il a change.
-fc /b "%SOURCE%\base.txt" "%JEU%\base.txt" >nul 2>&1
-if not errorlevel 1 goto mods
-echo Premiere copie du jeu, environ 1 Go : quelques minutes...
-robocopy "%SOURCE%\Horizon" "%JEU%\Horizon" /MIR /MT:16 /R:2 /W:2 /NFL /NDL /NJH /NJS /NP
-if errorlevel 8 goto echec_copie
-copy /y "%SOURCE%\base.txt" "%JEU%\base.txt" >nul
-:mods
-robocopy "%SOURCE%\Horizon" "%JEU%\Horizon" /MIR /XD .local /MT:16 /R:2 /W:2 /NFL /NDL /NJH /NJS /NP
+set /p HORIZON=<"%SOURCE%\HORIZON.txt"
+rem L'ancien jeu compile sur le Mac ne sert plus.
+if exist "%LOCAL%\Horizon" rmdir /s /q "%LOCAL%\Horizon"
+if exist "%LOCAL%\base.txt" del "%LOCAL%\base.txt"
+robocopy "%SOURCE%\mods" "%LOCAL%\mods" /MIR /R:2 /W:2 /NFL /NDL /NJH /NJS /NP
 if errorlevel 8 goto echec_copie
 
 rem Le monde de depart et les reglages ne sont poses que s'ils manquent dans l'instance.
-robocopy "%SOURCE%\game" "%INSTANCE%" /E /XC /XN /XO /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul
+robocopy "%SOURCE%\game" "%APPDATA%\horizon\instances\%INSTANCE%" /E /XC /XN /XO /R:1 /W:1 /NFL /NDL /NJH /NJS /NP >nul
 
-cd /d "%INSTANCE%"
-set "HORIZON_HOME=%INSTANCE%"
-set "HORIZON_TELEMETRY_URL=off"
-"%JEU%\Horizon\horizon-client.exe" --resources "%JEU%\Horizon\.local\horizon-client\26.3" %MONDE%
+rem La version d'Horizon des mods, installee si elle manque.
+"%LANCEUR%" versions --installed | findstr /c:"%HORIZON%" >nul
+if not errorlevel 1 goto compile
+echo Installation d'Horizon %HORIZON%...
+"%LANCEUR%" install %HORIZON%
+if errorlevel 1 goto echec_horizon
+
+:compile
+echo Compilation des mods par le lanceur...
+"%LANCEUR%" native-build "%LOCAL%\mods" --instance %INSTANCE% --version %HORIZON% --trust-native-code >"%JOURNAL%" 2>&1
+set "ECHEC=%errorlevel%"
+type "%JOURNAL%"
+if not "%ECHEC%"=="0" goto echec_build
+rem Le nom de la version construite (native-...) : le lanceur la joue seulement si on la nomme.
+set "BUILD="
+for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "$m = [regex]::Matches((Get-Content -Raw '%JOURNAL%'), 'native-[0-9a-f]+-[0-9a-f]+'); if ($m.Count) { $m[$m.Count - 1].Value }"`) do set "BUILD=%%v"
+if not defined BUILD goto echec_build
+
+"%LANCEUR%" play --instance %INSTANCE% --version %BUILD% %MONDE%
 if errorlevel 1 pause
 exit /b
 
@@ -53,12 +67,29 @@ echo Verifie que le Mac est allume et que le partage modMC est accessible.
 pause
 exit /b 1
 
+:sans_lanceur
+echo Lanceur Horizon introuvable : %LANCEUR%
+echo Corrige la ligne LANCEUR en haut de Jouer.bat.
+pause
+exit /b 1
+
 :maj_bloquee
 echo La mise a jour sur le Mac n'a pas abouti : relance-la depuis le Mac.
 pause
 exit /b 1
 
 :echec_copie
-echo La copie a echoue. Si le jeu est deja ouvert, ferme-le puis relance.
+echo La copie des mods a echoue.
+pause
+exit /b 1
+
+:echec_horizon
+echo Impossible d'installer %HORIZON% : installe cette version depuis le lanceur Horizon, puis relance.
+pause
+exit /b 1
+
+:echec_build
+echo.
+echo La compilation des mods a echoue : le journal est ci-dessus, et dans %JOURNAL%.
 pause
 exit /b 1

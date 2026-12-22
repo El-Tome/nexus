@@ -83,9 +83,13 @@ impl Layout {
         Screen {
             width: self.width(),
             height: self.height(),
-            slots: vec![Some(self.deposit_slot())],
+            slots: vec![Some(crate::blocks::slot(self.deposit_slot()))],
             inventory_y: self.inventory_y(),
             inventory_x: self.inventory_x(),
+            armor_x: 0.0,
+            armor_y: 0.0,
+            offhand_x: 0.0,
+            offhand_y: 0.0,
             // Les onglets prennent la place du titre ; « Inventaire » est écrit par Nexus.
             own_labels: true,
             own_background: false,
