@@ -54,6 +54,26 @@ Les `eprintln!` du mod n'arrivent pas dans le journal du jeu. Côté serveur, on
 
 Pièges des tests scriptés : `tp` ne pose pas le joueur sur un bloc, il tombe s'il n'y a rien dessous et un écran ouvert se ferme dès qu'il est trop loin (prévoir un plancher). `click-at X Y [right]` prend des pixels d'interface : à l'échelle 4, un écran de 176 × 166 a son coin en (232, 97) sur une fenêtre de 2560 × 1440. `place` clique la face d'un voisin solide : contre un coffre, il ouvre le coffre au lieu de poser.
 
+## Tester sous Windows
+
+On développe sur le Mac et on joue sur un PC Windows du réseau local, qui n'a pas d'outils de développement. Le PC lit le dossier `~/Dev/modMC/nexus-windows` par le partage SMB `modMC` (`\\192.168.1.16\modMC\nexus-windows`).
+
+- **Le dossier** : Horizon `8c402229` compilé pour Windows (`Horizon/`, avec les ressources de Minecraft déjà préparées dans `Horizon/.local`), un monde de départ (`game/`), `base.txt` (le commit d'Horizon du jeu de base), `VERSION.txt` et les scripts de `scripts/windows/`.
+- **`scripts/windows.sh`** met le dossier à jour après un changement, en une demi-minute environ :
+  1. `scripts/pack.sh` construit les mods pour le Mac.
+  2. L'espace de build du lanceur est recompilé pour `x86_64-pc-windows-gnu`, contre le SDK Windows. Le lanceur sert de wrapper rustc, avec le plan rustc du Mac pointé sur les bibliothèques Windows.
+  3. Les DLL, `native-mods.json` (noms en `.dll`, sha256) et `horizon-native-mods/` sont remplacés.
+  - Pendant l'étape 3, un fichier `MAJ-EN-COURS` fait attendre `Jouer.bat`.
+- **L'espace de build** du lanceur dépend du chemin du pack, pas de son contenu : un autre build depuis `$TMPDIR/nexus-pack` (avec LOI, par exemple) l'écrase. Quand la version de Nexus était déjà construite (« Up to date »), le script le voit et force une recompilation pour le Mac.
+- **`Jouer.bat`**, côté Windows, se lance depuis le partage ou d'une copie sur le Bureau :
+  - il recopie le jeu dans `%LOCALAPPDATA%\nexus-windows` par `robocopy`. Le jeu de base n'est recopié que si `base.txt` a changé ; le reste à chaque lancement, seulement ce qui a changé ;
+  - il pose le monde de départ dans l'instance `%APPDATA%\horizon\instances\mon-horizon` s'il y manque ;
+  - il lance le jeu avec `HORIZON_HOME` sur l'instance, comme le lanceur le fait.
+- **Prérequis sur le Mac** : rustup 1.99.1 avec la cible `x86_64-pc-windows-gnu`, MinGW (`brew install mingw-w64`) et le SDK Windows dans `~/Dev/modMC/horizon/.local/sdk-client-win`.
+  - Le SDK se construit avec une copie de `tools/prebuilt_game_cross.py` qui lit `HORIZON_SDK_TARGET`, gardée dans `~/Dev/modMC/horizon/.local/windows/`.
+  - Le jeu de base se reconstruit avec `cargo build --release --target x86_64-pc-windows-gnu` dans le fork. Il ne change qu'avec l'épingle d'Horizon.
+- **Si `pack.sh` échoue** sur « The mod tools for the … update were refused », l'instance `nexus-dev` a perdu sa version. Le lanceur prend alors la dernière Nightly installée. On la reconstruit une fois en nommant la base : `--version developer-…`, celle du champ `base` d'un `native-mods.json` de Nexus.
+
 ## En jeu
 
 - **Blocs** : `nexus:copper_cable_1` à `_3`, `nexus:desktop_drive`. Un câble hors de portée a un cœur rouge (propriété d'état `out_of_range`, tenue à jour par `src/indicators.rs`). **Objets** : `nexus:floppy_disk_1` à `_3`. En créatif, tout est dans l'onglet « Nexus » (`data/nexus/horizon/creative_tab/nexus.json`, 2ᵉ page des onglets) ou avec `/give`. Un nouvel objet doit être ajouté à cet onglet et avoir sa recette (sauf l'onduleur créatif).
